@@ -8,13 +8,23 @@ export interface RoutingPolicyOptions {
   /**
    * Strategy used when nobody is expiring (`spread` mode).
    *
-   * Defaults to `order`: every request for a model pins to the head of the
-   * priority queue and only falls over when that account is blocked. That
-   * keeps prompt-prefix caching effective and latency predictable — both
-   * matter far more than spreading load, because a blocked account fails over
-   * anyway. Set `rotate` to restore round-robin sharing.
+   * Defaults to `rotate`: requests are shared across every account that can
+   * serve the model, so no account sits idle. Balance alone would throw away
+   * prompt-prefix caching (each turn lands on a different cold account), which
+   * is why `spreadSticky` defaults to `session` — see below.
    */
   spreadStrategy?: "order" | "rotate";
+  /**
+   * How long a session stays pinned to the account it first used.
+   *
+   * Rotation only pays off if consecutive turns of one conversation keep
+   * hitting the same account: the context prefix is identical every turn, so
+   * pinning restores full cache reuse while different sessions still spread
+   * over the fleet. `session` uses the client's `x-session-id` when present
+   * and the engine's content hash otherwise; the gateway stamps the header
+   * itself when the client does not send one.
+   */
+  spreadSticky?: "off" | "auto" | "session" | "turn";
   /**
    * Models the client actually calls, most-used first. The policy only manages
    * these: the engine caps per-model profiles at 500 while advertising ~880
@@ -120,9 +130,10 @@ function num(value: unknown): number | null {
  *   soonest expiry), everything else is excluded for that model, so the
  *   expiring balance is burned before it lapses.
  * - `spread` — nobody expires soon. Nothing is excluded; the strategy comes
- *   from `spreadStrategy` (default `order`, i.e. pin to the head of the queue
- *   and fail over only when blocked). `rotate` is still available for callers
- *   that prefer round-robin sharing over cache locality and latency.
+ *   from `spreadStrategy` (default `rotate`, so requests are shared across
+ *   every eligible account) and sessions are pinned per `spreadSticky`
+ *   (default `session`) to keep prompt-prefix caching effective while doing
+ *   so. Set `order` + `off` to go back to "head account until it breaks".
  *
  * The engine has no native two-tier mode, so the tiers are expressed as
  * per-model routing profiles (`excludedAccounts` + `strategy`). Profiles are
@@ -330,7 +341,8 @@ export class RoutingPolicy {
       const excluded = useExpiry
         ? carrierAccounts.filter((account) => !expiringIds.has(account.id)).map((account) => account.id)
         : [];
-      const strategy = useExpiry ? "order" : (this.options.spreadStrategy ?? "order");
+      const strategy = useExpiry ? "order" : (this.options.spreadStrategy ?? "rotate");
+      const sticky = this.options.spreadSticky ?? "session";
       const profile = {
         providerScope: "all",
         providers: [],
@@ -338,7 +350,7 @@ export class RoutingPolicy {
         accountOrder: {},
         excludedAccounts: excluded,
         strategy,
-        sticky: "off",
+        sticky,
       };
       const signature = JSON.stringify(profile);
       const key = id.toLowerCase();
