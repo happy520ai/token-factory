@@ -1,5 +1,5 @@
 {
-  "seq": 6,
+  "seq": 7,
   "sessions": [
     {
       "id": "S-0001",
@@ -155,6 +155,31 @@
         "WorkBuddy 国际版（workbuddy-ai）登录流仍在等待，需要时打开对应 URL 完成即可自动加入轮转",
         "继续把 trae / qoder / modelscope 等提供商接入 Magpie（market 里已有 opencode-*-auth 插件），扩大共享模型面",
         "T-003：补 engine-catalog 与 cascade 的单元测试"
+      ]
+    },
+    {
+      "id": "S-0007",
+      "date": "2026-11-14T07:35:43.916Z",
+      "author": "zcode",
+      "summary": "把「均衡」真正落地：spread 模式默认从 order 改为 rotate，让 47 个账号都参与轮转；同时新增会话粘性（spreadSticky=session），网关为请求盖稳定 x-session-id（客户端自带优先，否则用开头两条消息哈希），使同一对话钉在同一账号、不同对话分散到不同账号，兼顾均衡与前缀缓存。验证：会话 A 三轮同账号且缓存命中 512/384，会话 B 落到另一账号；policy 日志显示 19 个模型改为轮询（47 个账号参与）。expiry 模式不变。typecheck 通过、核心测试通过。",
+      "files": [
+        "platform/apps/server/src/routing-policy.ts",
+        "platform/apps/server/src/service.ts",
+        "platform/apps/server/src/gateway.ts",
+        "platform/README.md",
+        ".pm/decisions/ADR-006-路由策略：均衡轮询-+-会话粘性.md"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/routing-policy.ts": "0abb836b6d6837dcda50579cd94b3eade6ae11b052619033a6f29316f0d650e9",
+        "platform/apps/server/src/service.ts": "322e24ca01188ec49adcfeba5672ca314afc0cf6172f1328b8303773a2d19937",
+        "platform/apps/server/src/gateway.ts": "c4636bbd5a2c1b439694dcde134863996f939ae21e20bffdb95b8cf0dcecd12a",
+        "platform/README.md": "2b164361b5ce4518318b9ac0ea5c89e552c3b64ac22730b389dbbe3688fcf5d3",
+        ".pm/decisions/ADR-006-路由策略：均衡轮询-+-会话粘性.md": "446ad2ab4205cf247522f2510f468a473c6d16f35a3128ab12584398ad1ec783"
+      },
+      "next_steps": [
+        "观察 24h 内各账号出力分布是否均衡（agent2api.log 的 account= 计数）",
+        "关注大上下文首发的冷启动延迟变化",
+        "T-003：补 engine-catalog / cascade / sticky 相关单元测试"
       ]
     }
   ]
