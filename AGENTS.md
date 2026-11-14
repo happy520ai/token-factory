@@ -23,3 +23,11 @@
 ## 每个里程碑节点
 snapshot_codebase + audit_structure 对账；audit_security 安全体检；audit_license 许可证审计
 <!-- pm-mcp:agents-md:v1:end -->
+
+<!-- 以下为项目自定义段落，pm-mcp 增量合并时保留，不被覆盖 -->
+## 记忆约定（项目自定义 · ZCode 每次打开项目自动加载）
+- **AI 主动记账，不等用户提醒**：只要会话有实质产出（改配置、改代码、跑通验证、做出决策、得到结论），就自行 `update_task` / `log_session` / `record_decision` / `annotate_file`，不需要用户说「记一下」。
+- **记账三要素**：做了什么、证据是什么（命令/日志/文件）、下一步是什么。没核实的结论要标注「未核实」，不写成事实。
+- **不记账的情况**：纯问答、纯查询、只读浏览——不新建任务、不重复 log_session。
+- 台账（.pm/）是单一事实来源：陈述项目状态前先 `get_status` / `search_knowledge`，不要凭对话记忆。
+

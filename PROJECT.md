@@ -1,7 +1,7 @@
 # token管理工厂 — 项目仪表盘
 
 > ⚠️ 本文件由 pm-mcp 自动生成（勿手改）。状态账本写入后自动刷新；手动刷新用 regenerate_dashboard。
-> 生成时间: 2026-11-14T04:06:07.176Z
+> 生成时间: 2026-11-14T04:09:25.474Z
 > 统一 AI 账号与网关工作台：把 Magpie（Agent 接线）与 Agent2API（账号池/额度）组合成 Coding Hub 控制台，管理多平台账号、额度快照、模型路由与每日签到。
 
 ## 🗺️ 路线图
@@ -59,6 +59,7 @@ flowchart LR
 - 🧪 无测试 F-008 桌面与服务器形态 — Electron 壳 + 免安装服务器包：桌面端在 utility process 跑控制面并自动拉起引擎
 
 ## 🏛️ 架构决策（最近）
+- [ADR-002-AI-主动维护项目记忆，不等用户提醒](.pm/decisions/ADR-002-AI-主动维护项目记忆，不等用户提醒.md)
 - [ADR-001-CodeArts-账号改用「家内轮询」分摊流量](.pm/decisions/ADR-001-CodeArts-账号改用「家内轮询」分摊流量.md)
 
 ## 📜 最近会话
