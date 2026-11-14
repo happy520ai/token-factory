@@ -1,21 +1,21 @@
 # token管理工厂 — 项目仪表盘
 
 > ⚠️ 本文件由 pm-mcp 自动生成（勿手改）。状态账本写入后自动刷新；手动刷新用 regenerate_dashboard。
-> 生成时间: 2026-11-14T03:56:54.399Z
+> 生成时间: 2026-11-14T04:04:53.084Z
 > 统一 AI 账号与网关工作台：把 Magpie（Agent 接线）与 Agent2API（账号池/额度）组合成 Coding Hub 控制台，管理多平台账号、额度快照、模型路由与每日签到。
 
 ## 🗺️ 路线图
 
 ```mermaid
 flowchart LR
-  M1["M1 Coding Hub 平台上线运行"]:::planned
+  M1["M1 Coding Hub 平台上线运行"]:::active
   classDef done fill:#9ca3af,stroke:#6b7280
   classDef active fill:#86efac,stroke:#16a34a
   classDef planned fill:#e5e7eb,stroke:#9ca3af
   classDef paused fill:#fde68a,stroke:#d97706
 ```
 
-○ [░░░░░░░░░░] 0% M1 Coding Hub 平台上线运行（0/2）
+▶ [█████░░░░░] 50% M1 Coding Hub 平台上线运行（1/2）
 
 ## 🎯 当前焦点
 - （无进行中任务。从 backlog 挑一个开始，或 add_task 创建。）
@@ -28,8 +28,8 @@ flowchart LR
 | churn（变更率） | ✅ 无热点 |
 | 安全 | ✅ 无未处理发现 |
 | 调试知识 | 0 条记录 |
-| 测试背书 | — |
-| 语义治理 | 3 模块 / 0 接口 / 0 仓库 |
+| 测试背书 | 1/8 个功能带测试 |
+| 语义治理 | 4 模块 / 0 接口 / 0 仓库 |
 | 质量矩阵 | ⚠️ 尚无真实执行记录 |
 | 标准化验收 | ⚠️ 尚无正式评价报告 |
 | 自动编排 | — no-goal（尚未设置最终目标（set_goal））· 并发 3 · 轮次 0/40 |
@@ -38,14 +38,25 @@ flowchart LR
 - deploy [ops] Markdown+PowerShell · owner Administrator · roots _share
 - engines [engine] Binary+JSON · owner Administrator · roots platform/engines
 - platform [app] TypeScript+React+SQLite · owner Administrator · roots platform
+- tooling [tooling] Python · owner Administrator · roots _download_tools
 - 策略: ownership=true · declared-deps=true · public-interfaces=true · unresolved=true · source-coverage≥80% · semantic≥heuristic · regex-fallback=allowed · quality=test,build
 - 实时语义结果：pm://architecture / audit_governance；跨仓：pm://portfolio。
 
 ## 📋 任务
-- 总览: backlog 2
+- 总览: backlog 1 · done 1
 
 ## 🧩 功能清单
-- （暂无登记。功能落地后用 register_feature 登记，回答「这个项目有哪些功能」。）
+### platform
+- 🧪 无测试 F-001 统一模型网关 — /gw/v1/* 同时兼容 OpenAI Chat/Responses 与 Anthropic Messages，按 pool/、magpie/ 前缀与规则路由
+- 🧪 无测试 F-002 双引擎状态聚合 — 控制面聚合两个引擎的展示用快照：引擎状态、账号数、额度、Token、路由，供控制台与 API 读取
+- 🧪 无测试 F-004 账号池管理 — 账号新增/启停/删除、OAuth 与令牌接入、每日定时签到与补签、余额刷新
+- ✅ F-005 项目台账存储 — SQLite 台账：密钥信封、客户端 Token、模型路由、网关请求日志、用量与事件
+- 🧪 无测试 F-006 路由策略自动化 — 按真实流量自动生成并下发 per-model 路由 profile，处理过期额度与重复模型
+- 🧪 无测试 F-007 Web 控制台 — 浏览器控制台：总览、账号、福利、网关、配置、用量、设置
+### engines
+- 🧪 无测试 F-003 引擎进程监督 — 独立进程拉起 Magpie 与 Agent2API，健康检查、崩溃重启、启动前端口守卫
+### deploy
+- 🧪 无测试 F-008 桌面与服务器形态 — Electron 壳 + 免安装服务器包：桌面端在 utility process 跑控制面并自动拉起引擎
 
 ## 🏛️ 架构决策（最近）
 - [ADR-001-CodeArts-账号改用「家内轮询」分摊流量](.pm/decisions/ADR-001-CodeArts-账号改用「家内轮询」分摊流量.md)

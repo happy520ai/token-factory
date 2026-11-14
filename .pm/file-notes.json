@@ -1,3 +1,94 @@
 {
-  "notes": {}
+  "notes": {
+    "platform/apps/server/src/routes.ts": {
+      "purpose": "控制面全部管理 API 路由（登录/状态/账号/签到/插件/引擎日志/网关调试/Token 等）",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-14T04:04:16.897Z"
+    },
+    "platform/apps/server/src/service.ts": {
+      "purpose": "平台服务装配：密钥箱、双引擎适配器、子进程监督器、定时任务与路由策略的枢纽",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-14T04:04:16.908Z"
+    },
+    "platform/apps/server/src/config.ts": {
+      "purpose": "运行配置加载：端口、数据目录、引擎端口与环境变量覆盖",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-14T04:04:16.919Z"
+    },
+    "platform/apps/server/src/onboard.ts": {
+      "purpose": "账号接入统一入口：按 provider 能力选择 oauth / token / sms 三种模式",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-14T04:04:16.931Z"
+    },
+    "platform/apps/server/src/gateway.ts": {
+      "purpose": "统一模型网关 /gw/v1/*：OpenAI/Anthropic 兼容转发与原始请求体读取",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-14T04:04:16.945Z"
+    },
+    "platform/apps/server/src/auth.ts": {
+      "purpose": "鉴权：管理员 Bearer Token 与 Cookie 会话的签发/校验",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-14T04:04:16.957Z"
+    },
+    "platform/apps/server/src/routing-policy.ts": {
+      "purpose": "自动路由策略：按真实流量生成并下发 per-model 路由 profile 给引擎",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-14T04:04:16.970Z"
+    },
+    "platform/packages/engines/src/agent2api.ts": {
+      "purpose": "Agent2API 引擎适配器：账号池读写、provider/插件、登录流、用量快照、路由队列",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-14T04:04:30.414Z"
+    },
+    "platform/packages/core/src/store.ts": {
+      "purpose": "SQLite 台账存储：kv、账号、Token、路由、网关请求、用量、事件等表结构与会话",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-14T04:04:30.427Z"
+    },
+    "platform/packages/core/src/crypto.ts": {
+      "purpose": "AES-256-GCM 密钥信封：master.key 生成与平台密钥的加解密",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-14T04:04:30.438Z"
+    },
+    "platform/packages/core/src/supervisor.ts": {
+      "purpose": "子进程监督器：拉起两个引擎、健康检查、自动重启与端口守卫",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-14T04:04:30.450Z"
+    },
+    "platform/packages/core/src/aggregator.ts": {
+      "purpose": "定时聚合器：周期性拉取两个引擎的展示用快照写入台账",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-14T04:04:30.462Z"
+    },
+    "platform/scripts/fetch-engines.mjs": {
+      "purpose": "下载并 SHA-256 校验官方 Magpie / Agent2API 二进制（含镜像与分块续传）",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-14T04:04:30.475Z"
+    },
+    "platform/apps/desktop/main.js": {
+      "purpose": "Electron 桌面壳主进程：在 utility process 启动控制面并拉起两个引擎",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-14T04:04:30.487Z"
+    },
+    "platform/packages/ui/src/App.tsx": {
+      "purpose": "控制台主界面：总览/账号/福利/网关/配置/用量/设置各页与账号创建、OAuth 接入流程",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-14T04:04:30.498Z"
+    }
+  }
 }

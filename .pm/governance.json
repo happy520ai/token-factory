@@ -60,6 +60,24 @@
       ],
       "allowed_dependencies": [],
       "denied_dependencies": []
+    },
+    {
+      "id": "tooling",
+      "name": "下载与提取工具",
+      "roots": [
+        "_download_tools"
+      ],
+      "kind": "tooling",
+      "owners": [
+        "Administrator"
+      ],
+      "languages": [
+        "Python"
+      ],
+      "public_interfaces": [],
+      "depends_on": [],
+      "allowed_dependencies": [],
+      "denied_dependencies": []
     }
   ],
   "interfaces": [],

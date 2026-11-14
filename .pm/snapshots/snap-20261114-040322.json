@@ -1,0 +1,151 @@
+{
+  "taken_at": "2026-11-14T04:03:22.527Z",
+  "file": ".pm/snapshots/snap-20261114-040322.json",
+  "total_files": 73,
+  "total_loc": 12846,
+  "test_files": 1,
+  "skip_markers": 0,
+  "deps": [],
+  "by_ext": [
+    {
+      "ext": "ts",
+      "files": 26,
+      "loc": 6471
+    },
+    {
+      "ext": "tsx",
+      "files": 11,
+      "loc": 3851
+    },
+    {
+      "ext": "mjs",
+      "files": 8,
+      "loc": 933
+    },
+    {
+      "ext": "md",
+      "files": 5,
+      "loc": 803
+    },
+    {
+      "ext": "json",
+      "files": 11,
+      "loc": 200
+    },
+    {
+      "ext": "css",
+      "files": 1,
+      "loc": 158
+    },
+    {
+      "ext": "js",
+      "files": 1,
+      "loc": 136
+    },
+    {
+      "ext": "(无扩展名)",
+      "files": 4,
+      "loc": 99
+    },
+    {
+      "ext": "py",
+      "files": 1,
+      "loc": 88
+    },
+    {
+      "ext": "ps1",
+      "files": 1,
+      "loc": 45
+    },
+    {
+      "ext": "cmd",
+      "files": 1,
+      "loc": 25
+    },
+    {
+      "ext": "yml",
+      "files": 1,
+      "loc": 23
+    },
+    {
+      "ext": "html",
+      "files": 1,
+      "loc": 14
+    }
+  ],
+  "top_dirs": [
+    {
+      "dir": "platform/packages",
+      "files": 32,
+      "loc": 7469
+    },
+    {
+      "dir": "platform/apps",
+      "files": 17,
+      "loc": 3310
+    },
+    {
+      "dir": "platform/scripts",
+      "files": 10,
+      "loc": 1003
+    },
+    {
+      "dir": ".",
+      "files": 5,
+      "loc": 586
+    },
+    {
+      "dir": "platform",
+      "files": 8,
+      "loc": 390
+    },
+    {
+      "dir": "_download_tools",
+      "files": 1,
+      "loc": 88
+    }
+  ],
+  "largest_files": [
+    {
+      "path": "platform/packages/ui/src/App.tsx",
+      "loc": 1231
+    },
+    {
+      "path": "platform/apps/server/src/routes.ts",
+      "loc": 990
+    },
+    {
+      "path": "platform/packages/core/src/store.ts",
+      "loc": 940
+    },
+    {
+      "path": "platform/packages/engines/src/agent2api.ts",
+      "loc": 690
+    },
+    {
+      "path": "platform/packages/ui/src/api.ts",
+      "loc": 607
+    },
+    {
+      "path": "platform/packages/ui/src/MagpieConfig.tsx",
+      "loc": 534
+    },
+    {
+      "path": "platform/apps/server/src/routing-policy.ts",
+      "loc": 379
+    },
+    {
+      "path": "platform/packages/ui/src/CheckinSchedulePanel.tsx",
+      "loc": 377
+    },
+    {
+      "path": "部署方案-香港ECS.md",
+      "loc": 374
+    },
+    {
+      "path": "platform/apps/server/src/benefits.ts",
+      "loc": 348
+    }
+  ],
+  "index_coverage_pct": 0
+}

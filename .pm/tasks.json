@@ -44,24 +44,26 @@
       "title": "给项目建 git 仓库以启用 pm-mcp Git 对账",
       "detail": "F:\\token管理工厂 与 platform/ 目前都不是 git 仓库，pm-mcp 的 Git 对账（防止 AI 凭空宣称文件改动）处于未启用状态。\\n步骤：确认是否要把整个工厂纳入 git，还是只给 platform/ 建仓；建仓后做首次提交，并把 .pm/ 一并纳入版本管理。\\n注意：.pm/.gitignore 已生成，会排除 .runtime 等运行态文件。",
       "type": "chore",
-      "status": "backlog",
+      "status": "done",
       "priority": "P2",
       "milestone": "M1",
       "steps": [],
       "checkpoint": null,
-      "files": [],
+      "files": [
+        ".gitignore"
+      ],
       "acceptance": "",
-      "result_note": "",
-      "verification": "",
+      "result_note": "已在 F:\\token管理工厂 初始化 git 仓库（main 分支）并完成首次提交 b464d61（79 个文件）。新增根 .gitignore：隔离 .zcode/ 本地计划、.pm/.runtime/、上游下载缓存（magpie|Agent2API/download-main）、_share 发布包，以及 *.zip/*.exe/*.db/*.key/*token*.txt 等密钥与大文件兜底；platform/ 沿用其已有规则（node_modules/data/engines/dist/release）。密钥（admin-token.txt、master.key、zcode-token.txt）与数据库均未进入提交。",
+      "verification": "git log --oneline 显示初始提交 b464d61；git status --short 为空；暂存清单 79 个文件均为源码/文档/台账，无任何密钥或大体积二进制。",
       "tags": [
         "git",
         "governance"
       ],
       "author": "",
       "created": "2026-11-14T03:56:38.691Z",
-      "updated": "2026-11-14T03:56:38.691Z",
+      "updated": "2026-11-14T04:02:21.906Z",
       "started_at": null,
-      "completed_at": null
+      "completed_at": "2026-11-14T04:02:21.906Z"
     }
   ]
 }

@@ -1,4 +1,113 @@
 {
-  "seq": 0,
-  "features": []
+  "seq": 8,
+  "features": [
+    {
+      "id": "F-001",
+      "name": "统一模型网关",
+      "description": "/gw/v1/* 同时兼容 OpenAI Chat/Responses 与 Anthropic Messages，按 pool/、magpie/ 前缀与规则路由到两个引擎",
+      "module": "platform",
+      "entry_files": [
+        "platform/apps/server/src/gateway.ts"
+      ],
+      "test_files": [],
+      "status": "implemented",
+      "created": "2026-11-14T04:04:52.997Z",
+      "updated": "2026-11-14T04:04:52.997Z"
+    },
+    {
+      "id": "F-002",
+      "name": "双引擎状态聚合",
+      "description": "控制面聚合两个引擎的展示用快照：引擎状态、账号数、额度、Token、路由，供控制台与 API 读取",
+      "module": "platform",
+      "entry_files": [
+        "platform/packages/core/src/aggregator.ts"
+      ],
+      "test_files": [],
+      "status": "implemented",
+      "created": "2026-11-14T04:04:53.009Z",
+      "updated": "2026-11-14T04:04:53.009Z"
+    },
+    {
+      "id": "F-003",
+      "name": "引擎进程监督",
+      "description": "独立进程拉起 Magpie 与 Agent2API，健康检查、崩溃重启、启动前端口守卫",
+      "module": "engines",
+      "entry_files": [
+        "platform/packages/core/src/supervisor.ts"
+      ],
+      "test_files": [],
+      "status": "implemented",
+      "created": "2026-11-14T04:04:53.022Z",
+      "updated": "2026-11-14T04:04:53.022Z"
+    },
+    {
+      "id": "F-004",
+      "name": "账号池管理",
+      "description": "账号新增/启停/删除、OAuth 与令牌接入、每日定时签到与补签、余额刷新",
+      "module": "platform",
+      "entry_files": [
+        "platform/packages/engines/src/agent2api.ts",
+        "platform/apps/server/src/onboard.ts"
+      ],
+      "test_files": [],
+      "status": "implemented",
+      "created": "2026-11-14T04:04:53.033Z",
+      "updated": "2026-11-14T04:04:53.033Z"
+    },
+    {
+      "id": "F-005",
+      "name": "项目台账存储",
+      "description": "SQLite 台账：密钥信封、客户端 Token、模型路由、网关请求日志、用量与事件",
+      "module": "platform",
+      "entry_files": [
+        "platform/packages/core/src/store.ts"
+      ],
+      "test_files": [
+        "platform/packages/core/test/store.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-14T04:04:53.046Z",
+      "updated": "2026-11-14T04:04:53.046Z"
+    },
+    {
+      "id": "F-006",
+      "name": "路由策略自动化",
+      "description": "按真实流量自动生成并下发 per-model 路由 profile，处理过期额度与重复模型",
+      "module": "platform",
+      "entry_files": [
+        "platform/apps/server/src/routing-policy.ts"
+      ],
+      "test_files": [],
+      "status": "implemented",
+      "created": "2026-11-14T04:04:53.058Z",
+      "updated": "2026-11-14T04:04:53.058Z"
+    },
+    {
+      "id": "F-007",
+      "name": "Web 控制台",
+      "description": "浏览器控制台：总览、账号、福利、网关、配置、用量、设置",
+      "module": "platform",
+      "entry_files": [
+        "platform/packages/ui/src/App.tsx"
+      ],
+      "test_files": [],
+      "status": "implemented",
+      "created": "2026-11-14T04:04:53.070Z",
+      "updated": "2026-11-14T04:04:53.070Z"
+    },
+    {
+      "id": "F-008",
+      "name": "桌面与服务器形态",
+      "description": "Electron 壳 + 免安装服务器包：桌面端在 utility process 跑控制面并自动拉起引擎",
+      "module": "deploy",
+      "entry_files": [
+        "platform/apps/desktop/main.js",
+        "platform/scripts/build-server-zip.mjs"
+      ],
+      "test_files": [],
+      "status": "implemented",
+      "created": "2026-11-14T04:04:53.082Z",
+      "updated": "2026-11-14T04:04:53.082Z"
+    }
+  ]
 }

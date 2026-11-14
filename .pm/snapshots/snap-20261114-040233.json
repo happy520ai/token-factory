@@ -1,0 +1,516 @@
+{
+  "taken_at": "2026-11-14T04:02:33.031Z",
+  "file": ".pm/snapshots/snap-20261114-040233.json",
+  "total_files": 11975,
+  "total_loc": 2181513,
+  "test_files": 1416,
+  "skip_markers": 36,
+  "deps": [],
+  "by_ext": [
+    {
+      "ext": "go",
+      "files": 5894,
+      "loc": 1217331
+    },
+    {
+      "ext": "cjs",
+      "files": 1396,
+      "loc": 315163
+    },
+    {
+      "ext": "rs",
+      "files": 519,
+      "loc": 166283
+    },
+    {
+      "ext": "js",
+      "files": 728,
+      "loc": 129443
+    },
+    {
+      "ext": "tsx",
+      "files": 288,
+      "loc": 67729
+    },
+    {
+      "ext": "json",
+      "files": 435,
+      "loc": 65076
+    },
+    {
+      "ext": "css",
+      "files": 144,
+      "loc": 53423
+    },
+    {
+      "ext": "html",
+      "files": 153,
+      "loc": 47737
+    },
+    {
+      "ext": "ts",
+      "files": 239,
+      "loc": 45006
+    },
+    {
+      "ext": "md",
+      "files": 73,
+      "loc": 27536
+    },
+    {
+      "ext": "mjs",
+      "files": 43,
+      "loc": 13632
+    },
+    {
+      "ext": "txt",
+      "files": 26,
+      "loc": 8324
+    },
+    {
+      "ext": "pem",
+      "files": 2,
+      "loc": 5141
+    },
+    {
+      "ext": "(无扩展名)",
+      "files": 72,
+      "loc": 3830
+    },
+    {
+      "ext": "jsonl",
+      "files": 105,
+      "loc": 2210
+    },
+    {
+      "ext": "yml",
+      "files": 24,
+      "loc": 1714
+    },
+    {
+      "ext": "sh",
+      "files": 12,
+      "loc": 1472
+    },
+    {
+      "ext": "ps1",
+      "files": 8,
+      "loc": 1369
+    },
+    {
+      "ext": "svg",
+      "files": 361,
+      "loc": 1236
+    },
+    {
+      "ext": "nsi",
+      "files": 1,
+      "loc": 1027
+    },
+    {
+      "ext": "java",
+      "files": 7,
+      "loc": 746
+    },
+    {
+      "ext": "s",
+      "files": 2,
+      "loc": 582
+    },
+    {
+      "ext": "toml",
+      "files": 5,
+      "loc": 508
+    },
+    {
+      "ext": "pbxproj",
+      "files": 1,
+      "loc": 385
+    },
+    {
+      "ext": "webmanifest",
+      "files": 9,
+      "loc": 362
+    },
+    {
+      "ext": "sse",
+      "files": 5,
+      "loc": 333
+    },
+    {
+      "ext": "patch",
+      "files": 4,
+      "loc": 319
+    },
+    {
+      "ext": "sql",
+      "files": 8,
+      "loc": 318
+    },
+    {
+      "ext": "h",
+      "files": 2,
+      "loc": 308
+    },
+    {
+      "ext": "xml",
+      "files": 13,
+      "loc": 291
+    },
+    {
+      "ext": "lock",
+      "files": 11,
+      "loc": 290
+    },
+    {
+      "ext": "bak",
+      "files": 8,
+      "loc": 256
+    },
+    {
+      "ext": "c",
+      "files": 2,
+      "loc": 229
+    },
+    {
+      "ext": "py",
+      "files": 2,
+      "loc": 206
+    },
+    {
+      "ext": "gradle",
+      "files": 6,
+      "loc": 195
+    },
+    {
+      "ext": "cpp",
+      "files": 1,
+      "loc": 195
+    },
+    {
+      "ext": "m",
+      "files": 2,
+      "loc": 184
+    },
+    {
+      "ext": "swift",
+      "files": 5,
+      "loc": 162
+    },
+    {
+      "ext": "plist",
+      "files": 2,
+      "loc": 128
+    },
+    {
+      "ext": "cmd",
+      "files": 6,
+      "loc": 126
+    },
+    {
+      "ext": "bat",
+      "files": 2,
+      "loc": 112
+    },
+    {
+      "ext": "example",
+      "files": 3,
+      "loc": 92
+    },
+    {
+      "ext": "xcscheme",
+      "files": 1,
+      "loc": 79
+    },
+    {
+      "ext": "mod",
+      "files": 2,
+      "loc": 73
+    },
+    {
+      "ext": "sha256",
+      "files": 13,
+      "loc": 68
+    },
+    {
+      "ext": "service",
+      "files": 1,
+      "loc": 62
+    },
+    {
+      "ext": "storyboard",
+      "files": 2,
+      "loc": 53
+    },
+    {
+      "ext": "properties",
+      "files": 2,
+      "loc": 36
+    },
+    {
+      "ext": "jsonc",
+      "files": 1,
+      "loc": 32
+    },
+    {
+      "ext": "qml",
+      "files": 1,
+      "loc": 30
+    },
+    {
+      "ext": "nsh",
+      "files": 1,
+      "loc": 26
+    },
+    {
+      "ext": "pro",
+      "files": 1,
+      "loc": 22
+    },
+    {
+      "ext": "cmake",
+      "files": 1,
+      "loc": 12
+    },
+    {
+      "ext": "tsv",
+      "files": 1,
+      "loc": 5
+    },
+    {
+      "ext": "key",
+      "files": 4,
+      "loc": 4
+    },
+    {
+      "ext": "xcconfig",
+      "files": 1,
+      "loc": 2
+    },
+    {
+      "ext": "zstd",
+      "files": 3,
+      "loc": 0
+    },
+    {
+      "ext": "zip",
+      "files": 8,
+      "loc": 0
+    },
+    {
+      "ext": "webp",
+      "files": 660,
+      "loc": 0
+    },
+    {
+      "ext": "webm",
+      "files": 2,
+      "loc": 0
+    },
+    {
+      "ext": "png",
+      "files": 508,
+      "loc": 0
+    },
+    {
+      "ext": "pile",
+      "files": 6,
+      "loc": 0
+    },
+    {
+      "ext": "pak",
+      "files": 58,
+      "loc": 0
+    },
+    {
+      "ext": "npm",
+      "files": 1,
+      "loc": 0
+    },
+    {
+      "ext": "new",
+      "files": 3,
+      "loc": 0
+    },
+    {
+      "ext": "mlmodel",
+      "files": 1,
+      "loc": 0
+    },
+    {
+      "ext": "map",
+      "files": 2,
+      "loc": 0
+    },
+    {
+      "ext": "jpg",
+      "files": 3,
+      "loc": 0
+    },
+    {
+      "ext": "jar",
+      "files": 1,
+      "loc": 0
+    },
+    {
+      "ext": "ico",
+      "files": 2,
+      "loc": 0
+    },
+    {
+      "ext": "icns",
+      "files": 1,
+      "loc": 0
+    },
+    {
+      "ext": "heic",
+      "files": 2,
+      "loc": 0
+    },
+    {
+      "ext": "gz",
+      "files": 1,
+      "loc": 0
+    },
+    {
+      "ext": "exe",
+      "files": 12,
+      "loc": 0
+    },
+    {
+      "ext": "dll",
+      "files": 6,
+      "loc": 0
+    },
+    {
+      "ext": "db-wal",
+      "files": 4,
+      "loc": 0
+    },
+    {
+      "ext": "db-shm",
+      "files": 4,
+      "loc": 0
+    },
+    {
+      "ext": "db",
+      "files": 5,
+      "loc": 0
+    },
+    {
+      "ext": "dat",
+      "files": 1,
+      "loc": 0
+    },
+    {
+      "ext": "bin",
+      "files": 8,
+      "loc": 0
+    },
+    {
+      "ext": "bak-routingprofiles-20261113-170601",
+      "files": 1,
+      "loc": 0
+    },
+    {
+      "ext": "asar",
+      "files": 1,
+      "loc": 0
+    }
+  ],
+  "top_dirs": [
+    {
+      "dir": "magpie/download-main",
+      "files": 9119,
+      "loc": 1631582
+    },
+    {
+      "dir": "Agent2API/download-main",
+      "files": 1592,
+      "loc": 333517
+    },
+    {
+      "dir": "platform/apps",
+      "files": 742,
+      "loc": 153446
+    },
+    {
+      "dir": "platform/data",
+      "files": 129,
+      "loc": 21968
+    },
+    {
+      "dir": "platform/engines",
+      "files": 265,
+      "loc": 19217
+    },
+    {
+      "dir": "_share/coding-hub-src",
+      "files": 68,
+      "loc": 12243
+    },
+    {
+      "dir": "platform/packages",
+      "files": 32,
+      "loc": 7469
+    },
+    {
+      "dir": "platform/scripts",
+      "files": 10,
+      "loc": 1003
+    },
+    {
+      "dir": ".",
+      "files": 5,
+      "loc": 586
+    },
+    {
+      "dir": "platform",
+      "files": 8,
+      "loc": 390
+    }
+  ],
+  "largest_files": [
+    {
+      "path": "platform/apps/desktop/release/Coding-Hub-home/server.cjs",
+      "loc": 52756
+    },
+    {
+      "path": "platform/apps/desktop/release/win-unpacked/Coding Hub/resources/platform/server.cjs",
+      "loc": 51280
+    },
+    {
+      "path": "magpie/download-main/source/internal/gui/assets/app.js",
+      "loc": 24573
+    },
+    {
+      "path": "magpie/download-main/source/internal/gateway/gateway.go",
+      "loc": 10821
+    },
+    {
+      "path": "magpie/download-main/source/internal/gui/assets/plugins/routing/client.js",
+      "loc": 9308
+    },
+    {
+      "path": "magpie/download-main/source/internal/gui/assets/plugins/library/client.js",
+      "loc": 8091
+    },
+    {
+      "path": "magpie/download-main/source/internal/gateway/claude_subscription.go",
+      "loc": 7624
+    },
+    {
+      "path": "magpie/download-main/source/site/public/llms-full.txt",
+      "loc": 5598
+    },
+    {
+      "path": "magpie/download-main/source/internal/gui/assets/app.css",
+      "loc": 5211
+    },
+    {
+      "path": "magpie/download-main/source/internal/gateway/fallback.go",
+      "loc": 4806
+    }
+  ],
+  "index_coverage_pct": 0
+}
