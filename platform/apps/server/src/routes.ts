@@ -79,7 +79,8 @@ export function registerControlRoutes(app: FastifyInstance, service: PlatformSer
       engines,
       gateway: {
         ...service.store.gatewaySummary(),
-        // Requests rerouted between engines by the cross-engine cascade.
+        // Cross-engine cascade behaviour and how often it had to retry.
+        cascadeMode: service.cascadeMode,
         failovers: service.gatewayFailovers,
       },
       federation: {

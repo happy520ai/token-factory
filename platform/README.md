@@ -134,7 +134,9 @@ export ANTHROPIC_API_KEY=cp_xxx
 
 - **裸模型名**（`glm-5.3`、`hy4free`…）会同时查两边的模型目录，谁有就交给谁；两边都有时优先交给**启用账号更多**的那一侧——缓存命中余量和并发余量都更大。
 - **显式规则与 `pool/` `magpie/` 前缀仍然权威**，指了哪台就是哪台，不会被改写。
-- **接力**：裸名请求在主引擎返回 `404 / 429 / 5xx` 或根本连不上时，自动改用另一套引擎的同名模型再试一次，并写 `WARN [gateway] cascade …`。可观测口径见 `/api/status` 的 `gateway.failovers`（接力次数）与 `federation.catalogModels / sharedModels`（目录规模、两边都有的模型数）。
+- **分担与接力**：默认 `balance` 模式——按模型把请求**轮流分给每一个能服务它的引擎**（每个引擎内部仍是顺序固定选路，缓存不受影响），主候选不可用时自动顺延到下一个。`failover` 模式则只用一台、失败才切换。切换方式：`PLATFORM_CASCADE_MODE=balance|failover`。
+- **失败熔断**：某个引擎刚拒绝过某模型（余额不足、登录失效等）后，60 秒内不会再被选中，避免对着死账号空转；冷却到期会自动再探一次。
+- 接力会写 `WARN [gateway] cascade …`。可观测口径见 `/api/status` 的 `gateway.cascadeMode`、`gateway.failovers` 与 `federation.catalogModels / sharedModels`。
 
 > 现状与前提：Magpie 目前只接入 zcode 一家提供商（4 个模型），其余近 900 个模型都由 Agent2API 的账号池提供。所以真正能「两边互接」的只有 GLM 系列；要让两边的账号真正汇成一个池，需要在 Magpie 里接入更多提供商。
 
@@ -152,6 +154,7 @@ export ANTHROPIC_API_KEY=cp_xxx
 | 环境变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `PLATFORM_ROUTING_POLICY` | `on` | 设为 `off` 停用自动策略（已下发的配置不会自动清除） |
+| `PLATFORM_CASCADE_MODE` | `balance` | 跨引擎模式：`balance`（两边分担）/ `failover`（失败才接力） |
 | `PLATFORM_ROUTING_SPREAD_STRATEGY` | `order` | `order`（顺序固定，推荐）或 `rotate`（轮询分摊） |
 | `PLATFORM_EXPIRY_PRIORITY_DAYS` | `3` | 多少天内到期的额度进入「到期优先」 |
 | `PLATFORM_ROUTING_POLICY_INTERVAL_MS` | `30000` | 策略重算间隔（下限 15 秒） |
