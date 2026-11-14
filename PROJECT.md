@@ -1,7 +1,7 @@
 # token管理工厂 — 项目仪表盘
 
 > ⚠️ 本文件由 pm-mcp 自动生成（勿手改）。状态账本写入后自动刷新；手动刷新用 regenerate_dashboard。
-> 生成时间: 2026-11-14T06:28:46.416Z
+> 生成时间: 2026-11-14T06:58:15.311Z
 > 统一 AI 账号与网关工作台：把 Magpie（Agent 接线）与 Agent2API（账号池/额度）组合成 Coding Hub 控制台，管理多平台账号、额度快照、模型路由与每日签到。
 
 ## 🗺️ 路线图
@@ -67,6 +67,8 @@ flowchart LR
 - [ADR-001-CodeArts-账号改用「家内轮询」分摊流量](.pm/decisions/ADR-001-CodeArts-账号改用「家内轮询」分摊流量.md)
 
 ## 📜 最近会话
+- 2026-11-14 [zcode] 在 Magpie 接入 WorkBuddy：安装社区插件 @magpie-community/opencode-workbuddy-auth（POST /api/plugins/add），通过 plugin-signin 完成国内版登录（账号 Lucky_谦谦）。Magpie 模型数 4→24，其中 WorkBuddy 提供 17 个模型；平台 federation.sharedModels 由 3 升至 17。实测裸名 glm-5.3-flash 在两个引擎间交替承接（magpie/auto/glm-5.3-flash 与 agent2api/glm-5.3-flash 轮流，全部 200），证明 balance 模式下两套引擎的账号确实在共同接单。国际版 workbuddy-ai 登录流已发起但尚未完成。本次仅改动引擎运行时配置，未改代码。
+  - 改动: .pm/decisions/ADR-004-两套引擎互通：裸模型名跨引擎解析-+-失败接力.md, .pm/decisions/ADR-005-跨引擎默认-balance-分担-+-失败熔断.md
 - 2026-11-14 [zcode] 把跨引擎互通推进到「所有账号共同接单」：cascadeMode 默认 balance，裸名请求按模型轮流分给每个能服务它的引擎（引擎内仍顺序固定，缓存不受影响）；新增 60 秒失败熔断，刚拒绝过该模型的引擎不再入选，冷却到期自动再探。实测 6 个 glm-5.3 请求仅 1 次 failover（zcode 429 后立刻冷却），其余直达 agent2api。/api/status 暴露 cascadeMode。typecheck 通过、核心测试通过。已提交 f522763。
   - 改动: platform/apps/server/src/service.ts, platform/apps/server/src/gateway.ts, platform/apps/server/src/routes.ts, platform/README.md, .pm/decisions/ADR-005-跨引擎默认 balance 分担 + 失败熔断.md
 - 2026-11-14 [zcode] 实现「两套引擎相互衔接、所有账号共同接单」：新增 engine-catalog 把两边模型目录归一化合并；网关对裸模型名跨引擎选路（两边都有时优先账号多的一侧），主引擎 404/429/5xx/连不上时自动改用另一套同名模型重试一次并写 cascade 日志；/api/status 暴露 failovers 与 catalog/shared 计数。验证：裸名 glm-5.3 由 agent2api 成功承接（此前直接 404）；magpie-only 的 GLM-5-Turbo 正确落到 zcode；停掉 agent2api 后裸名 glm-5.3 自动接力 magpie（failovers=1，日志明确列出两次尝试）。typecheck 通过、6 个核心测试通过。已登记 F-009、ADR-004、债务 T-003。
@@ -75,8 +77,6 @@ flowchart LR
   - 改动: platform/apps/server/src/routing-policy.ts, platform/apps/server/src/service.ts, platform/apps/server/src/gateway.ts, platform/README.md, .pm/decisions/ADR-003-自动路由策略默认改为「顺序固定」，不再无脑轮询.md
 - 2026-11-14 [zcode] 完成 T-002：在 F:\token管理工厂 初始化 git 仓库（main），首次提交 b464d61（79 个源码/文档/台账文件）；新增根 .gitignore 隔离运行态数据、上游下载缓存、发布包与密钥，platform/ 沿用其已有规则，密钥与数据库均未入库。随后按 pm-mcp 建议完善治理：update_project 配置 scan_ignore 排除下载缓存/运行数据/引擎二进制与产物，重新快照得到干净基线（73 文件 / 12846 行，此前混入 magpie 上游源码 1.6M 行）；登记 F-001~F-008 功能与 tooling/deploy 模块；annotate_file 登记 15 个核心文件用途（索引覆盖率 21%）。audit_structure 全绿，Git 对账已启用并核对一致。
   - 改动: .gitignore, .pm/governance.json, .pm/project.json, .pm/features.json, .pm/file-notes.json, .pm/tasks.json, .pm/snapshots/snap-20261114-040322.json, PROJECT.md
-- 2026-11-14 [zcode] 为 Coding Hub 接入两个华为云 CodeArts 账号（OAuth 网页授权），建立每日 12:10 的 CodeArts 定时签到任务并验证通过；实测统一网关可路由到 CodeArts 独占模型（openpangu-2.0-flash），确认两账号可用性后把引擎全局路由策略改为「家内轮询 + 会话粘性=session」，使两个账号开始交替承接流量。最后在 F:\token管理工厂 初始化 pm-mcp 项目台账（.pm/、PROJECT.md、AGENTS.md），登记 3 个模块与 M1 里程碑、T-001/T-002 任务及 ADR-001。本次未改动任何源码，全部为运行时配置与台账写入。
-  - 改动: .pm/project.json, .pm/governance.json, .pm/roadmap.json, .pm/tasks.json, .pm/decisions/ADR-001-CodeArts-账号改用「家内轮询」分摊流量.md, PROJECT.md, AGENTS.md
 
 ---
 stack: TypeScript, Node.js, React, Fastify, SQLite, Electron, Docker · modules: platform, engines, deploy · exposure: local · license: 未声明

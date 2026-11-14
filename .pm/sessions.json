@@ -1,5 +1,5 @@
 {
-  "seq": 5,
+  "seq": 6,
   "sessions": [
     {
       "id": "S-0001",
@@ -136,6 +136,25 @@
         "接入更多提供商到 Magpie（trae/qoder/workbuddy 等），让 balance 覆盖的模型不止 GLM 系列",
         "观察 gateway.failovers 是否在熔断生效后维持低位",
         "T-003：补 engine-catalog / cascade 的单元测试"
+      ]
+    },
+    {
+      "id": "S-0006",
+      "date": "2026-11-14T06:58:15.310Z",
+      "author": "zcode",
+      "summary": "在 Magpie 接入 WorkBuddy：安装社区插件 @magpie-community/opencode-workbuddy-auth（POST /api/plugins/add），通过 plugin-signin 完成国内版登录（账号 Lucky_谦谦）。Magpie 模型数 4→24，其中 WorkBuddy 提供 17 个模型；平台 federation.sharedModels 由 3 升至 17。实测裸名 glm-5.3-flash 在两个引擎间交替承接（magpie/auto/glm-5.3-flash 与 agent2api/glm-5.3-flash 轮流，全部 200），证明 balance 模式下两套引擎的账号确实在共同接单。国际版 workbuddy-ai 登录流已发起但尚未完成。本次仅改动引擎运行时配置，未改代码。",
+      "files": [
+        ".pm/decisions/ADR-004-两套引擎互通：裸模型名跨引擎解析-+-失败接力.md",
+        ".pm/decisions/ADR-005-跨引擎默认-balance-分担-+-失败熔断.md"
+      ],
+      "file_hashes": {
+        ".pm/decisions/ADR-004-两套引擎互通：裸模型名跨引擎解析-+-失败接力.md": "5235111375a4c8067b8214b9595fa16d64f2e9fd7fc0b6be24a7fad69bdbc4e8",
+        ".pm/decisions/ADR-005-跨引擎默认-balance-分担-+-失败熔断.md": "7d8cea9fc07042e1cb12dca4d332953b648fd8ed87b11728fd02c06046ba44e7"
+      },
+      "next_steps": [
+        "WorkBuddy 国际版（workbuddy-ai）登录流仍在等待，需要时打开对应 URL 完成即可自动加入轮转",
+        "继续把 trae / qoder / modelscope 等提供商接入 Magpie（market 里已有 opencode-*-auth 插件），扩大共享模型面",
+        "T-003：补 engine-catalog 与 cascade 的单元测试"
       ]
     }
   ]
