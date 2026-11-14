@@ -2,6 +2,14 @@
 
 ## 2026-11-14 — zcode
 
+实现「两套引擎相互衔接、所有账号共同接单」：新增 engine-catalog 把两边模型目录归一化合并；网关对裸模型名跨引擎选路（两边都有时优先账号多的一侧），主引擎 404/429/5xx/连不上时自动改用另一套同名模型重试一次并写 cascade 日志；/api/status 暴露 failovers 与 catalog/shared 计数。验证：裸名 glm-5.3 由 agent2api 成功承接（此前直接 404）；magpie-only 的 GLM-5-Turbo 正确落到 zcode；停掉 agent2api 后裸名 glm-5.3 自动接力 magpie（failovers=1，日志明确列出两次尝试）。typecheck 通过、6 个核心测试通过。已登记 F-009、ADR-004、债务 T-003。
+
+改动文件（6）: platform/apps/server/src/engine-catalog.ts, platform/apps/server/src/gateway.ts, platform/apps/server/src/service.ts, platform/apps/server/src/routes.ts, platform/README.md, .pm/decisions/ADR-004-两套引擎互通：裸模型名跨引擎解析-+-失败接力.md
+
+下一步: 若要把两套引擎真正汇成一个池，需在 Magpie 接入更多提供商（当前仅 zcode，4 个模型）；T-003：补 engine-catalog 与接力逻辑的单元测试（server 包还没有测试框架）；观察 federation.sharedModels 与 gateway.failovers 的变化
+
+## 2026-11-14 — zcode
+
 诊断并修复网关「任务做着做着会断、显得笨」：定位到控制台自动路由策略在 spread 模式下强制下发 strategy=rotate + sticky=off，覆盖引擎全局设置，导致同一会话的连续请求严格轮换 4 个账号、前缀缓存命中率归零、TTFB 从 1–5 秒涨到几十秒；客户端等不及即断开。修复：routing-policy 的 spreadStrategy 默认改为 order（可用 PLATFORM_ROUTING_SPREAD_STRATEGY=rotate 恢复轮询）；网关流式请求 ms 改为完整耗时、客户端断开记为 499 并写 WARN 日志；客户端断开时 cancel 上游流并加 500ms 看门狗，避免泵悬挂和引擎空转。验证：hy4free 缓存命中恢复、同模型账号固定、499 记录与日志均生效；typecheck 与 6 个测试通过。控制面已重启（PID 29940，双引擎健康）。
 
 改动文件（5）: platform/apps/server/src/routing-policy.ts, platform/apps/server/src/service.ts, platform/apps/server/src/gateway.ts, platform/README.md, .pm/decisions/ADR-003-自动路由策略默认改为「顺序固定」，不再无脑轮询.md

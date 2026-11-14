@@ -1,5 +1,5 @@
 {
-  "seq": 8,
+  "seq": 9,
   "features": [
     {
       "id": "F-001",
@@ -108,6 +108,20 @@
       "status": "implemented",
       "created": "2026-11-14T04:04:53.082Z",
       "updated": "2026-11-14T04:04:53.082Z"
+    },
+    {
+      "id": "F-009",
+      "name": "跨引擎互通（裸名解析 + 接力）",
+      "description": "裸模型名同时查两套引擎的模型目录并自动选择；主引擎不可用时（404/429/5xx/连不上）自动改用另一套的同名模型重试一次",
+      "module": "platform",
+      "entry_files": [
+        "platform/apps/server/src/engine-catalog.ts",
+        "platform/apps/server/src/gateway.ts"
+      ],
+      "test_files": [],
+      "status": "implemented",
+      "created": "2026-11-14T06:03:15.768Z",
+      "updated": "2026-11-14T06:03:15.768Z"
     }
   ]
 }

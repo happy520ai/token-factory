@@ -1,5 +1,5 @@
 {
-  "seq": 3,
+  "seq": 4,
   "sessions": [
     {
       "id": "S-0001",
@@ -84,6 +84,33 @@
         "T-001：观察 order 策略下的账号一致性、缓存命中率与 499 断开率变化",
         "用户若要恢复多账号分摊，设 PLATFORM_ROUTING_SPREAD_STRATEGY=rotate 并重启控制面",
         "CodeArts 两个账号在 order 下只有优先级高的出力；若希望两个都消耗积分，需要单独设计（如模型级 profile）"
+      ]
+    },
+    {
+      "id": "S-0004",
+      "date": "2026-11-14T06:03:28.964Z",
+      "author": "zcode",
+      "summary": "实现「两套引擎相互衔接、所有账号共同接单」：新增 engine-catalog 把两边模型目录归一化合并；网关对裸模型名跨引擎选路（两边都有时优先账号多的一侧），主引擎 404/429/5xx/连不上时自动改用另一套同名模型重试一次并写 cascade 日志；/api/status 暴露 failovers 与 catalog/shared 计数。验证：裸名 glm-5.3 由 agent2api 成功承接（此前直接 404）；magpie-only 的 GLM-5-Turbo 正确落到 zcode；停掉 agent2api 后裸名 glm-5.3 自动接力 magpie（failovers=1，日志明确列出两次尝试）。typecheck 通过、6 个核心测试通过。已登记 F-009、ADR-004、债务 T-003。",
+      "files": [
+        "platform/apps/server/src/engine-catalog.ts",
+        "platform/apps/server/src/gateway.ts",
+        "platform/apps/server/src/service.ts",
+        "platform/apps/server/src/routes.ts",
+        "platform/README.md",
+        ".pm/decisions/ADR-004-两套引擎互通：裸模型名跨引擎解析-+-失败接力.md"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/engine-catalog.ts": "ed7c5cc1ad18368bf8012aa5cf4bf0e46093b52b0a87b8391c72a4a4ace1cff2",
+        "platform/apps/server/src/gateway.ts": "6c5475f6b02dec3d6a4e84d675f5427a9ea3cc46938042149dd817d58fa8146d",
+        "platform/apps/server/src/service.ts": "434f57c924b5582aac0001a7a0f41873147974bf6b4ec9614ec884b8ba6df546",
+        "platform/apps/server/src/routes.ts": "6706dae018220f45e61e714216a62e098aa99c4c96fc29f655e0cf9a231e4296",
+        "platform/README.md": "ca9182ccde905a2efafafd28f4de8fcc9b071d08f98020e162d2136f9aa8ae4e",
+        ".pm/decisions/ADR-004-两套引擎互通：裸模型名跨引擎解析-+-失败接力.md": "5235111375a4c8067b8214b9595fa16d64f2e9fd7fc0b6be24a7fad69bdbc4e8"
+      },
+      "next_steps": [
+        "若要把两套引擎真正汇成一个池，需在 Magpie 接入更多提供商（当前仅 zcode，4 个模型）",
+        "T-003：补 engine-catalog 与接力逻辑的单元测试（server 包还没有测试框架）",
+        "观察 federation.sharedModels 与 gateway.failovers 的变化"
       ]
     }
   ]

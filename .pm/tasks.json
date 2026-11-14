@@ -1,5 +1,5 @@
 {
-  "seq": 2,
+  "seq": 3,
   "tasks": [
     {
       "id": "T-001",
@@ -64,6 +64,31 @@
       "updated": "2026-11-14T04:02:21.906Z",
       "started_at": null,
       "completed_at": "2026-11-14T04:02:21.906Z"
+    },
+    {
+      "id": "T-003",
+      "title": "补 engine-catalog 与网关接力逻辑的单元测试",
+      "detail": "engine-catalog.ts 的 modelKey/catalogName/orderCandidates/shouldFailover 是纯函数，gateway 的接力循环也有明确分支（404/429/5xx/连接失败/成功），但目前只有人工验证，没有自动化测试。server 包当前没有测试框架（根 npm test 只跑 core）。",
+      "type": "debt",
+      "status": "backlog",
+      "priority": "P3",
+      "milestone": "M1",
+      "steps": [],
+      "checkpoint": null,
+      "files": [],
+      "acceptance": "",
+      "result_note": "",
+      "verification": "",
+      "tags": [
+        "test",
+        "routing",
+        "federation"
+      ],
+      "author": "",
+      "created": "2026-11-14T06:03:15.797Z",
+      "updated": "2026-11-14T06:03:15.797Z",
+      "started_at": null,
+      "completed_at": null
     }
   ]
 }
