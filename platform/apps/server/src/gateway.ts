@@ -1,6 +1,6 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { authenticateGateway } from "./auth.js";
-import { shouldFailover, type EngineCandidate } from "./engine-catalog.js";
+import { modelKey, shouldFailover, type EngineCandidate } from "./engine-catalog.js";
 import type { PlatformService } from "./service.js";
 
 const HOP_BY_HOP = new Set([
@@ -150,9 +150,26 @@ export async function handleGatewayForward(
   // cascaded to the peer.
   const bareName = Boolean(requestedModel) && !requestedModel.includes("/");
   const federated = bareName ? await service.engineCandidates(requestedModel as string) : [];
-  const candidates: EngineCandidate[] = federated.length
+  let candidates: EngineCandidate[] = federated.length
     ? federated
     : [{ engine: explicit.engine, model: explicit.model }];
+  // Balance mode spreads requests over every engine that carries the model, so
+  // the accounts on both sides take turns instead of only covering for a
+  // failure. The slot is per model key and stateless; a restart just reshuffles.
+  if (candidates.length > 1) {
+    const key = modelKey(requestedModel as string);
+    // An engine that just refused this model goes to the back of the queue and
+    // is left out of the rotation until its cooldown expires.
+    const healthy = candidates.filter((candidate) => !service.enginePenalized(key, candidate.engine));
+    const pool = healthy.length ? healthy : candidates;
+    const rest = candidates.filter((candidate) => !pool.includes(candidate));
+    if (service.cascadeMode === "balance") {
+      const start = service.nextCascadeSlot(key) % pool.length;
+      candidates = [...pool.slice(start), ...pool.slice(0, start), ...rest];
+    } else {
+      candidates = [...pool, ...rest];
+    }
+  }
   const cascading = candidates.length > 1;
   const requestedBody = parsed && requestedModel ? parsed : null;
 
@@ -221,6 +238,7 @@ export async function handleGatewayForward(
       const remaining = candidates.length - candidates.indexOf(candidate) - 1;
       attempts.push(`${candidate.engine}/${candidate.model}: HTTP ${response.status}`);
       service.noteFailover();
+      service.noteEngineFailure(modelKey(requestedModel as string), candidate.engine);
       service.logger.warn(
         "gateway",
         `cascade ${requestedModel || "(none)"}: ${candidate.engine}/${candidate.model} unusable (HTTP ${response.status})${remaining > 0 ? `, ${remaining} more candidate(s)` : ", no candidate left"}`,

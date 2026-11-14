@@ -40,6 +40,13 @@ export class PlatformService {
   private catalogCache: { at: number; entries: Map<string, EngineCandidate[]> } | null = null;
   /** Requests that had to be retried on the other engine. */
   private failovers = 0;
+  /**
+   * `failover` sticks to one engine until it cannot serve the request;
+   * `balance` shares load across every engine carrying the model. Within an
+   * engine selection stays priority-ordered, so prefix caching still works.
+   */
+  readonly cascadeMode: "failover" | "balance";
+  private cascadeCursor = new Map<string, number>();
 
   /** How many requests were rerouted between engines by the cascade. */
   get gatewayFailovers(): number {
@@ -50,8 +57,34 @@ export class PlatformService {
     this.failovers += 1;
   }
 
+  /** Next round-robin slot for a model key; only used in balance mode. */
+  nextCascadeSlot(key: string): number {
+    const slot = this.cascadeCursor.get(key) ?? 0;
+    if (this.cascadeCursor.size > 512) this.cascadeCursor.clear();
+    this.cascadeCursor.set(key, slot + 1);
+    return slot;
+  }
+
+  /**
+   * Circuit breaker for the cascade: an engine that just refused a model is
+   * skipped for a while, so a side with no balance or a dead login stops
+   * eating half the attempts instead of being retried on every request.
+   */
+  private enginePenalty = new Map<string, number>();
+  private static readonly ENGINE_PENALTY_MS = 60_000;
+
+  noteEngineFailure(key: string, engine: EngineId): void {
+    this.enginePenalty.set(`${key}|${engine}`, Date.now() + PlatformService.ENGINE_PENALTY_MS);
+    if (this.enginePenalty.size > 2048) this.enginePenalty.clear();
+  }
+
+  enginePenalized(key: string, engine: EngineId): boolean {
+    return (this.enginePenalty.get(`${key}|${engine}`) ?? 0) > Date.now();
+  }
+
   private constructor(
     readonly config: RuntimeConfig,
+    cascadeMode: "failover" | "balance",
     store: Store,
     logger: Logger,
     secretBox: SecretBox,
@@ -63,6 +96,7 @@ export class PlatformService {
     readiness: Record<"magpie" | "agent2api", string | null>,
     routingPolicyOptions: RoutingPolicyOptions,
   ) {
+    this.cascadeMode = cascadeMode;
     this.store = store;
     this.logger = logger;
     this.secrets = secretBox;
@@ -198,9 +232,15 @@ export class PlatformService {
     // round-robin sharing for those who prefer it.
     const spreadRaw = (env.PLATFORM_ROUTING_SPREAD_STRATEGY ?? "order").trim().toLowerCase();
     const spreadStrategy: "order" | "rotate" = spreadRaw === "rotate" ? "rotate" : "order";
+    // Cross-engine cascade: share every request across both engines by default
+    // so the whole fleet can take it; `failover` keeps one engine until it
+    // cannot serve.
+    const cascadeRaw = (env.PLATFORM_CASCADE_MODE ?? "balance").trim().toLowerCase();
+    const cascadeMode: "failover" | "balance" = cascadeRaw === "failover" ? "failover" : "balance";
 
     return new PlatformService(
       config,
+      cascadeMode,
       store,
       logger,
       secretBox,
