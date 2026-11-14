@@ -77,7 +77,17 @@ export function registerControlRoutes(app: FastifyInstance, service: PlatformSer
     const accounts = service.store.listAccounts();
     return {
       engines,
-      gateway: service.store.gatewaySummary(),
+      gateway: {
+        ...service.store.gatewaySummary(),
+        // Requests rerouted between engines by the cross-engine cascade.
+        failovers: service.gatewayFailovers,
+      },
+      federation: {
+        // Bare model names are matched against both engines; `sharedModels` are
+        // the ones both sides carry and the cascade can therefore split.
+        catalogModels: await service.catalogSize(),
+        sharedModels: await service.sharedModelCount(),
+      },
       summaries,
       accounts: {
         magpie: accounts.filter((item) => item.engine === "magpie").length,

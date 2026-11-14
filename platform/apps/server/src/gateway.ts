@@ -1,5 +1,6 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { authenticateGateway } from "./auth.js";
+import { shouldFailover, type EngineCandidate } from "./engine-catalog.js";
 import type { PlatformService } from "./service.js";
 
 const HOP_BY_HOP = new Set([
@@ -142,116 +143,156 @@ export async function handleGatewayForward(
   const gemini = endpoint.match(/^\/v1beta\/models\/([^:]+?)(:.*)?$/);
   if (!requestedModel && gemini?.[1]) requestedModel = decodeURIComponent(gemini[1]);
 
-  const resolved = service.store.resolveRoute(requestedModel || "default");
-  // Gemini names the model in the path, so the namespace prefix has to be
-  // stripped there too; rewriting only the JSON body would send the upstream
-  // a model it has never heard of.
-  if (gemini?.[1] && requestedModel) {
-    const modelPath = resolved.model.split("/").map(encodeURIComponent).join("/");
-    endpoint = `/v1beta/models/${modelPath}${gemini[2] ?? ""}`;
-  }
-  const allowed = FORWARD_ONLY_ENDPOINTS[endpoint];
-  if (allowed && allowed !== "any" && allowed !== resolved.engine) {
-    return gatewayError(
-      reply,
-      400,
-      `Endpoint ${endpoint} is only served by ${allowed}; model ${requestedModel || "(none)"} resolved to ${resolved.engine}`,
-      "endpoint_engine_mismatch",
-    );
-  }
-  if (resolved.engine === "agent2api" && !isAgent2ApiEndpoint(endpoint)) {
-    return gatewayError(
-      reply,
-      400,
-      `Agent2API does not expose ${endpoint}. Route this model to Magpie instead (pool/ prefix means Agent2API).`,
-      "unsupported_endpoint",
-    );
-  }
+  const explicit = service.store.resolveRoute(requestedModel || "default");
+  // A bare model name is looked up across BOTH engines, so a client never has
+  // to know which side owns a model. Explicit rules and `pool/` `magpie/`
+  // prefixes stay authoritative: they name an engine on purpose and are never
+  // cascaded to the peer.
+  const bareName = Boolean(requestedModel) && !requestedModel.includes("/");
+  const federated = bareName ? await service.engineCandidates(requestedModel as string) : [];
+  const candidates: EngineCandidate[] = federated.length
+    ? federated
+    : [{ engine: explicit.engine, model: explicit.model }];
+  const cascading = candidates.length > 1;
+  const requestedBody = parsed && requestedModel ? parsed : null;
 
-  if (parsed && requestedModel) {
-    parsed.model = resolved.model;
+  let resolved: EngineCandidate | null = null;
+  let upstream: Response | null = null;
+  let upstreamBody: Buffer = body;
+  const attempts: string[] = [];
+
+  for (const candidate of candidates) {
+    // Gemini names the model in the path, so the namespace has to be rewritten
+    // per candidate too — sending only the JSON body would leave the upstream
+    // looking for a model it has never heard of.
+    let candidateEndpoint = endpoint;
+    if (gemini?.[1] && requestedModel) {
+      const modelPath = candidate.model.split("/").map(encodeURIComponent).join("/");
+      candidateEndpoint = `/v1beta/models/${modelPath}${gemini[2] ?? ""}`;
+    }
+    const allowed = FORWARD_ONLY_ENDPOINTS[candidateEndpoint];
+    if (allowed && allowed !== "any" && allowed !== candidate.engine) {
+      attempts.push(`${candidate.engine}/${candidate.model}: endpoint is only served by ${allowed}`);
+      continue;
+    }
+    if (candidate.engine === "agent2api" && !isAgent2ApiEndpoint(candidateEndpoint)) {
+      attempts.push(`${candidate.engine}/${candidate.model}: endpoint not exposed by this engine`);
+      continue;
+    }
+
+    const candidateParsed = requestedBody ? { ...requestedBody, model: candidate.model } : null;
+    const candidateBody = candidateParsed ? Buffer.from(JSON.stringify(candidateParsed)) : body;
+
+    const base =
+      candidate.engine === "magpie"
+        ? service.adapters.magpie.gatewayBase
+        : service.adapters.agent2api.gatewayBase;
+    const upstreamUrl = `${base}${candidateEndpoint}${request.url.includes("?") ? "?" + request.url.split("?")[1] : ""}`;
+
+    const headers = new Headers();
+    for (const [key, value] of Object.entries(request.headers)) {
+      if (value == null || HOP_BY_HOP.has(key.toLowerCase())) continue;
+      if (key.toLowerCase() === "accept-encoding") continue;
+      if (Array.isArray(value)) headers.set(key, value.join(", "));
+      else headers.set(key, String(value));
+    }
+    if (candidate.engine === "agent2api") {
+      headers.set("authorization", `Bearer ${service.engineKeys.agent2apiApiKey}`);
+      headers.set("x-api-key", service.engineKeys.agent2apiApiKey);
+    }
+    // Magpie trusts loopback callers without a gateway key and only forwards
+    // client credentials to upstream providers itself. Sending a made-up bearer
+    // here would make Magpie treat the request as a named-key call if it ever
+    // learns that name, so leave both auth headers off.
+
+    let response: Response;
+    try {
+      response = await fetch(upstreamUrl, {
+        method: request.method,
+        headers,
+        body: request.method === "GET" || request.method === "HEAD" ? undefined : new Uint8Array(candidateBody),
+        signal: AbortSignal.timeout(15 * 60 * 1000),
+      });
+    } catch (error) {
+      attempts.push(`${candidate.engine}/${candidate.model}: ${(error as Error).message}`);
+      continue;
+    }
+    if (cascading && shouldFailover(response.status)) {
+      const remaining = candidates.length - candidates.indexOf(candidate) - 1;
+      attempts.push(`${candidate.engine}/${candidate.model}: HTTP ${response.status}`);
+      service.noteFailover();
+      service.logger.warn(
+        "gateway",
+        `cascade ${requestedModel || "(none)"}: ${candidate.engine}/${candidate.model} unusable (HTTP ${response.status})${remaining > 0 ? `, ${remaining} more candidate(s)` : ", no candidate left"}`,
+      );
+      await response.body?.cancel().catch(() => {});
+      continue;
+    }
+    resolved = candidate;
+    upstream = response;
+    upstreamBody = candidateBody;
+    break;
   }
-  const upstreamBody =
-    parsed && requestedModel ? Buffer.from(JSON.stringify(parsed)) : body;
 
   // Body capture is opt-in and bounded. It records prompts/responses verbatim,
   // so it stays off unless an admin explicitly enables it in Settings.
   const debugSettings = service.store.gatewayDebugSettings();
-  const debugRequest = debugSettings.enabled
-    ? requestCapture(upstreamBody, contentType, debugSettings.maxBytes)
-    : null;
 
-  const base =
-    resolved.engine === "magpie"
-      ? service.adapters.magpie.gatewayBase
-      : service.adapters.agent2api.gatewayBase;
-  const upstreamUrl = `${base}${endpoint}${request.url.includes("?") ? "?" + request.url.split("?")[1] : ""}`;
-
-  const headers = new Headers();
-  for (const [key, value] of Object.entries(request.headers)) {
-    if (value == null || HOP_BY_HOP.has(key.toLowerCase())) continue;
-    if (key.toLowerCase() === "accept-encoding") continue;
-    if (Array.isArray(value)) headers.set(key, value.join(", "));
-    else headers.set(key, String(value));
-  }
-  if (resolved.engine === "agent2api") {
-    headers.set("authorization", `Bearer ${service.engineKeys.agent2apiApiKey}`);
-    headers.set("x-api-key", service.engineKeys.agent2apiApiKey);
-  }
-  // Magpie trusts loopback callers without a gateway key and only forwards
-  // client credentials to upstream providers itself. Sending a made-up bearer
-  // here would make Magpie treat the request as a named-key call if it ever
-  // learns that name, so leave both auth headers off.
-
-  let upstream: Response;
-  try {
-    upstream = await fetch(upstreamUrl, {
-      method: request.method,
-      headers,
-      body: request.method === "GET" || request.method === "HEAD" ? undefined : new Uint8Array(upstreamBody),
-      signal: AbortSignal.timeout(15 * 60 * 1000),
-    });
-  } catch (error) {
-    const message = (error as Error).message;
+  if (!resolved || !upstream) {
+    const detail = attempts.length ? ` · ${attempts.join("; ")}` : "";
     service.store.recordGatewayRequest({
       ts: started,
       tokenId: principal.id,
-      engine: resolved.engine,
-      model: resolved.model,
+      engine: explicit.engine,
+      model: explicit.model,
       status: 502,
       ms: Date.now() - started,
       stream: false,
     });
-    if (debugRequest) {
+    if (debugSettings.enabled) {
+      const capture = requestCapture(body, contentType, debugSettings.maxBytes);
       service.store.recordGatewayDebug({
         ts: started,
         requestId: String(request.id),
         tokenId: principal.id,
-        engine: resolved.engine,
-        model: resolved.model,
+        engine: explicit.engine,
+        model: explicit.model,
         status: 502,
         ms: Date.now() - started,
         stream: false,
-        requestBody: debugRequest.text,
-        responseBody: `Upstream ${resolved.engine} unavailable: ${message}`,
-        truncated: debugRequest.truncated,
+        requestBody: capture.text,
+        responseBody: `No engine could serve this request${detail}`,
+        truncated: capture.truncated,
       });
     }
-    return gatewayError(reply, 502, `Upstream ${resolved.engine} unavailable: ${message}`, "upstream_unavailable");
+    return gatewayError(
+      reply,
+      502,
+      `No engine could serve ${requestedModel || "(none)"}${detail}`,
+      "all_engines_unavailable",
+    );
   }
+
+  const debugRequest = debugSettings.enabled
+    ? requestCapture(upstreamBody, contentType, debugSettings.maxBytes)
+    : null;
+
+  // The guard above returned unless both were chosen.
+  const finalTarget = resolved as EngineCandidate;
+  const finalUpstream = upstream as Response;
 
   reply.hijack();
   const responseHeaders: Record<string, string> = {};
-  upstream.headers.forEach((value, key) => {
+  finalUpstream.headers.forEach((value, key) => {
     if (["content-length", "content-encoding", "transfer-encoding", "connection"].includes(key.toLowerCase())) return;
     responseHeaders[key] = value;
   });
   responseHeaders["access-control-allow-origin"] = "*";
-  reply.raw.writeHead(upstream.status, responseHeaders);
+  reply.raw.writeHead(finalUpstream.status, responseHeaders);
 
-  const isStream = (upstream.headers.get("content-type") ?? "").includes("text/event-stream") || parsed?.stream === true;
+  const isStream = (finalUpstream.headers.get("content-type") ?? "").includes("text/event-stream") || parsed?.stream === true;
   const debugResponse = debugRequest
-    ? new BodyCapture(debugSettings.maxBytes, upstream.headers.get("content-type") ?? "")
+    ? new BodyCapture(debugSettings.maxBytes, finalUpstream.headers.get("content-type") ?? "")
     : null;
   let debugRecorded = false;
   const recordDebug = () => {
@@ -261,9 +302,9 @@ export async function handleGatewayForward(
       ts: started,
       requestId: String(request.id),
       tokenId: principal.id,
-      engine: resolved.engine,
-      model: resolved.model,
-      status: upstream.status,
+      engine: finalTarget.engine,
+      model: finalTarget.model,
+      status: finalUpstream.status,
       ms: Date.now() - started,
       stream: isStream,
       requestBody: debugRequest.text,
@@ -282,22 +323,22 @@ export async function handleGatewayForward(
     service.store.recordGatewayRequest({
       ts: started,
       tokenId: principal.id,
-      engine: resolved.engine,
-      model: resolved.model,
+      engine: finalTarget.engine,
+      model: finalTarget.model,
       status,
       ms: Date.now() - started,
       stream: isStream,
     });
   };
 
-  if (upstream.body) {
+  if (finalUpstream.body) {
     // Write the upstream bytes straight through instead of wrapping them in a
     // Readable: that wrapper adds a second buffer between upstream and client,
     // which coalesces SSE chunks (measured 91 chunks in, 27 out) and holds
     // tokens back. On a token stream that is exactly the "feels laggy" symptom.
     // Manual backpressure keeps memory bounded the same way pipe() did.
     reply.raw.socket?.setNoDelay(true);
-    const reader = upstream.body.getReader();
+    const reader = finalUpstream.body.getReader();
     const abort = new AbortController();
     // Release the upstream body as soon as the client is gone. Stopping only
     // our own loop left the engine working for nobody (observed as an endless
@@ -352,17 +393,17 @@ export async function handleGatewayForward(
         if (clientAborted) {
           service.logger.warn(
             "gateway",
-            `stream cut by client after ${Date.now() - started}ms · ${resolved.engine}/${resolved.model}`,
+            `stream cut by client after ${Date.now() - started}ms · ${finalTarget.engine}/${finalTarget.model}`,
           );
         }
-        recordOnce(clientAborted ? 499 : upstream.status);
+        recordOnce(clientAborted ? 499 : finalUpstream.status);
         if (!reply.raw.destroyed) reply.raw.end();
       }
     })();
   } else {
     reply.raw.end();
     recordDebug();
-    recordOnce(upstream.status);
+    recordOnce(finalUpstream.status);
   }
 }
 

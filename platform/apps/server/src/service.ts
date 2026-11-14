@@ -7,6 +7,13 @@ import type { RuntimeConfig } from "./config.js";
 import { syncBenefits } from "./benefits.js";
 import { syncAihotDeals } from "./aihot-deals.js";
 import { RoutingPolicy, type RoutingPolicyOptions } from "./routing-policy.js";
+import {
+  catalogName,
+  modelKey,
+  orderCandidates,
+  type EngineCandidate,
+  type EngineId,
+} from "./engine-catalog.js";
 
 export interface PlatformSecrets {
   magpieWebKey: string;
@@ -29,6 +36,19 @@ export class PlatformService {
   private started = false;
   private debugPruneTimer: NodeJS.Timeout | null = null;
   private benefitsTimer: NodeJS.Timeout | null = null;
+  /** Normalised model catalog across both engines, refreshed lazily. */
+  private catalogCache: { at: number; entries: Map<string, EngineCandidate[]> } | null = null;
+  /** Requests that had to be retried on the other engine. */
+  private failovers = 0;
+
+  /** How many requests were rerouted between engines by the cascade. */
+  get gatewayFailovers(): number {
+    return this.failovers;
+  }
+
+  noteFailover(): void {
+    this.failovers += 1;
+  }
 
   private constructor(
     readonly config: RuntimeConfig,
@@ -282,6 +302,63 @@ export class PlatformService {
       magpie: `${this.adapters.magpie.webBase}/?k=${encodeURIComponent(this.engineKeys.magpieWebKey)}`,
       agent2api: `http://127.0.0.1:${this.config.agent2api.port}/`,
     };
+  }
+
+  /**
+   * Every engine that can serve `model`, best first. Bare names are matched
+   * against both catalogs so a client does not have to know which engine owns
+   * a model; the ordering favours the side with more enabled accounts.
+   */
+  async engineCandidates(model: string): Promise<EngineCandidate[]> {
+    const entries = await this.engineCatalog();
+    const exact = entries.get(modelKey(model)) ?? [];
+    if (exact.length === 0) return [];
+    const counts: Record<EngineId, number> = { magpie: 0, agent2api: 0 };
+    for (const account of this.store.listAccounts()) {
+      if (account.enabled) counts[account.engine] += 1;
+    }
+    return orderCandidates(exact, counts, this.store.defaultEngine());
+  }
+
+  /** Normalised cross-engine catalog; cached briefly because engines change slowly. */
+  private async engineCatalog(ttlMs = 60_000): Promise<Map<string, EngineCandidate[]>> {
+    if (this.catalogCache && Date.now() - this.catalogCache.at < ttlMs) return this.catalogCache.entries;
+    const [magpieModels, poolModels] = await Promise.all([
+      this.adapters.magpie.models().catch(() => []),
+      this.adapters.agent2api.models().catch(() => []),
+    ]);
+    const entries = new Map<string, EngineCandidate[]>();
+    const add = (engine: EngineId, id: string): void => {
+      const key = modelKey(catalogName(engine, id));
+      const list = entries.get(key) ?? [];
+      // A provider namespace can repeat a model name (e.g. two zcode entries);
+      // one candidate per engine is enough, the engine picks the account.
+      if (!list.some((candidate) => candidate.engine === engine)) list.push({ engine, model: id });
+      entries.set(key, list);
+    };
+    for (const model of magpieModels) add("magpie", model.id);
+    for (const model of poolModels) add("agent2api", model.id);
+    this.catalogCache = { at: Date.now(), entries };
+    return entries;
+  }
+
+  /** Drop the catalog cache so the next lookup sees freshly synced engines. */
+  refreshEngineCatalog(): void {
+    this.catalogCache = null;
+  }
+
+  /** Distinct models known across both engines (console health readout). */
+  async catalogSize(): Promise<number> {
+    return (await this.engineCatalog()).size;
+  }
+
+  /** How many of those models exist on BOTH engines — the cascade-able ones. */
+  async sharedModelCount(): Promise<number> {
+    let shared = 0;
+    for (const candidates of (await this.engineCatalog()).values()) {
+      if (new Set(candidates.map((candidate) => candidate.engine)).size > 1) shared += 1;
+    }
+    return shared;
   }
 
   async mergedModels(): Promise<EngineModel[]> {
