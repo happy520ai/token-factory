@@ -6,6 +6,16 @@ export interface RoutingPolicyOptions {
   intervalMs: number;
   enabled: boolean;
   /**
+   * Strategy used when nobody is expiring (`spread` mode).
+   *
+   * Defaults to `order`: every request for a model pins to the head of the
+   * priority queue and only falls over when that account is blocked. That
+   * keeps prompt-prefix caching effective and latency predictable — both
+   * matter far more than spreading load, because a blocked account fails over
+   * anyway. Set `rotate` to restore round-robin sharing.
+   */
+  spreadStrategy?: "order" | "rotate";
+  /**
    * Models the client actually calls, most-used first. The policy only manages
    * these: the engine caps per-model profiles at 500 while advertising ~880
    * models, so sweeping everything both failed en masse and starved the SQLite
@@ -109,9 +119,10 @@ function num(value: unknown): number | null {
  *   expire inside the window. Only those accounts stay eligible (ordered by
  *   soonest expiry), everything else is excluded for that model, so the
  *   expiring balance is burned before it lapses.
- * - `spread` — nobody expires soon. Nothing is excluded and the strategy is
- *   `rotate`, so requests are shared round-robin across all usable accounts
- *   instead of hammering the head of the priority queue.
+ * - `spread` — nobody expires soon. Nothing is excluded; the strategy comes
+ *   from `spreadStrategy` (default `order`, i.e. pin to the head of the queue
+ *   and fail over only when blocked). `rotate` is still available for callers
+ *   that prefer round-robin sharing over cache locality and latency.
  *
  * The engine has no native two-tier mode, so the tiers are expressed as
  * per-model routing profiles (`excludedAccounts` + `strategy`). Profiles are
@@ -319,7 +330,7 @@ export class RoutingPolicy {
       const excluded = useExpiry
         ? carrierAccounts.filter((account) => !expiringIds.has(account.id)).map((account) => account.id)
         : [];
-      const strategy = useExpiry ? "order" : "rotate";
+      const strategy = useExpiry ? "order" : (this.options.spreadStrategy ?? "order");
       const profile = {
         providerScope: "all",
         providers: [],
@@ -369,9 +380,12 @@ export class RoutingPolicy {
       this.log("info", `routing policy: 跳过 ${skipped.size} 个上次下发失败的模型（冷却中）`);
     }
     if (changed) {
+      const spreadStrategy = this.options.spreadStrategy ?? "order";
       const summary = expiring.length
-        ? `到期优先：${expiring.length} 个账号（${this.options.expiryDays} 天内到期）先烧，其余转分摊只在它被限流/耗尽时回落`
-        : `分摊：${modelStates.length} 个模型改为轮询（${accounts.filter((a) => a.enabled).length} 个账号参与）`;
+        ? `到期优先：${expiring.length} 个账号（${this.options.expiryDays} 天内到期）先烧，其余转${spreadStrategy === "rotate" ? "分摊" : "顺序"}只在它被限流/耗尽时回落`
+        : spreadStrategy === "rotate"
+          ? `分摊：${modelStates.length} 个模型改为轮询（${accounts.filter((a) => a.enabled).length} 个账号参与）`
+          : `顺序：${modelStates.length} 个模型按优先级固定选路，被限流/耗尽时自动顺延（${accounts.filter((a) => a.enabled).length} 个账号参与）`;
       this.log("info", `routing policy 已更新 ${changed} 个模型 · ${summary}`);
     }
   }
