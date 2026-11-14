@@ -1,0 +1,17 @@
+{
+  "name": "@coding-hub/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Coding Hub desktop shell for Magpie and Agent2API",
+  "author": "Coding Hub",
+  "main": "main.js",
+  "scripts": {
+    "dev": "npm --prefix ../.. run build:server && cross-env HUB_DEV=1 electron .",
+    "start": "electron .",
+    "dist": "npm --prefix ../.. run build:server && npm --prefix ../.. run build:ui && node ../../scripts/build-desktop-zip.mjs"
+  },
+  "devDependencies": {
+    "cross-env": "^7.0.3",
+    "electron": "45.3.0"
+  }
+}
