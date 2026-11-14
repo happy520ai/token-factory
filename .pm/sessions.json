@@ -1,5 +1,5 @@
 {
-  "seq": 4,
+  "seq": 5,
   "sessions": [
     {
       "id": "S-0001",
@@ -111,6 +111,31 @@
         "若要把两套引擎真正汇成一个池，需在 Magpie 接入更多提供商（当前仅 zcode，4 个模型）",
         "T-003：补 engine-catalog 与接力逻辑的单元测试（server 包还没有测试框架）",
         "观察 federation.sharedModels 与 gateway.failovers 的变化"
+      ]
+    },
+    {
+      "id": "S-0005",
+      "date": "2026-11-14T06:28:46.414Z",
+      "author": "zcode",
+      "summary": "把跨引擎互通推进到「所有账号共同接单」：cascadeMode 默认 balance，裸名请求按模型轮流分给每个能服务它的引擎（引擎内仍顺序固定，缓存不受影响）；新增 60 秒失败熔断，刚拒绝过该模型的引擎不再入选，冷却到期自动再探。实测 6 个 glm-5.3 请求仅 1 次 failover（zcode 429 后立刻冷却），其余直达 agent2api。/api/status 暴露 cascadeMode。typecheck 通过、核心测试通过。已提交 f522763。",
+      "files": [
+        "platform/apps/server/src/service.ts",
+        "platform/apps/server/src/gateway.ts",
+        "platform/apps/server/src/routes.ts",
+        "platform/README.md",
+        ".pm/decisions/ADR-005-跨引擎默认 balance 分担 + 失败熔断.md"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/service.ts": "de72d675081511a27ddaae285c4f9090bd3fb044d5e01920cf6563418d31871c",
+        "platform/apps/server/src/gateway.ts": "6a22677c87e6b59b5bc4a931dac618e3e2b25ce36b6f7df65bb88b1ea019172c",
+        "platform/apps/server/src/routes.ts": "5ef21300bff91a420200bc3aa37462bde1d3a19f242000155684e2c16de4c562",
+        "platform/README.md": "43b860ca5f4fec10863bb657f3c8c2f1fb0cf0b7444256a8e61d90ff19ec15c6",
+        ".pm/decisions/ADR-005-跨引擎默认 balance 分担 + 失败熔断.md": "ffa63583dfa6706b87d284b86b0d693a161e4840aad2c5cf6b5d27c3b9621f7d"
+      },
+      "next_steps": [
+        "接入更多提供商到 Magpie（trae/qoder/workbuddy 等），让 balance 覆盖的模型不止 GLM 系列",
+        "观察 gateway.failovers 是否在熔断生效后维持低位",
+        "T-003：补 engine-catalog / cascade 的单元测试"
       ]
     }
   ]
