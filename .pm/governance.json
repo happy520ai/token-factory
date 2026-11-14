@@ -5,6 +5,7 @@
       "id": "deploy",
       "name": "部署与运维",
       "roots": [
+        "platform/scripts",
         "_share"
       ],
       "kind": "ops",
@@ -13,7 +14,8 @@
       ],
       "languages": [
         "Markdown",
-        "PowerShell"
+        "PowerShell",
+        "JavaScript"
       ],
       "public_interfaces": [],
       "depends_on": [],

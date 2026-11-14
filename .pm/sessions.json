@@ -1,5 +1,5 @@
 {
-  "seq": 1,
+  "seq": 2,
   "sessions": [
     {
       "id": "S-0001",
@@ -28,6 +28,37 @@
         "T-001：观察 CodeArts 在家内轮询下的 429 队尾表现，必要时关闭 routingSink 或调回 order",
         "T-002：决定是否给工厂/platform 建 git 仓库以启用 pm-mcp 的 Git 对账",
         "按需继续接入其它平台账号并纳入定时签到；后续用 get_status 恢复上下文"
+      ]
+    },
+    {
+      "id": "S-0002",
+      "date": "2026-11-14T04:06:07.175Z",
+      "author": "zcode",
+      "summary": "完成 T-002：在 F:\\token管理工厂 初始化 git 仓库（main），首次提交 b464d61（79 个源码/文档/台账文件）；新增根 .gitignore 隔离运行态数据、上游下载缓存、发布包与密钥，platform/ 沿用其已有规则，密钥与数据库均未入库。随后按 pm-mcp 建议完善治理：update_project 配置 scan_ignore 排除下载缓存/运行数据/引擎二进制与产物，重新快照得到干净基线（73 文件 / 12846 行，此前混入 magpie 上游源码 1.6M 行）；登记 F-001~F-008 功能与 tooling/deploy 模块；annotate_file 登记 15 个核心文件用途（索引覆盖率 21%）。audit_structure 全绿，Git 对账已启用并核对一致。",
+      "files": [
+        ".gitignore",
+        ".pm/governance.json",
+        ".pm/project.json",
+        ".pm/features.json",
+        ".pm/file-notes.json",
+        ".pm/tasks.json",
+        ".pm/snapshots/snap-20261114-040322.json",
+        "PROJECT.md"
+      ],
+      "file_hashes": {
+        ".gitignore": "8767aa80407df39ff271b0e3a40b5137eb61efca66d5026352acee12785c6026",
+        ".pm/governance.json": "505d491bcf9d27679f21ad0a79bafca7c27e57976182ede76dc11b760edd6f24",
+        ".pm/project.json": "6b1edbceb16079c000e611e13598cebce6990208204818acd673fed6f74b1691",
+        ".pm/features.json": "51a65e288d586ac0a089b2ade48cabc182fd578cde0739486ea5e23497f0a032",
+        ".pm/file-notes.json": "fd032a304cbce73a73d295e13c81dec4b33fd3ddc76c17711504f2d8213ed528",
+        ".pm/tasks.json": "0911ee65df0289322daaf107cd39024efb8c777e8dad0d9461eef9e4757092df",
+        ".pm/snapshots/snap-20261114-040322.json": "2da3309622a3e5c72ba80c6ec5a54cfb5f0cc792316f7f18ecee8e8be883c4e9",
+        "PROJECT.md": "a8082d20ba4fe50ff7e50de45b01247938652107c926c1c500ae16f04b2529b0"
+      },
+      "next_steps": [
+        "T-001：观察 CodeArts 家内轮询下的 429 队尾表现（看 data/logs/agent2api.log 的 account= 分布）",
+        "复杂度预算超限的 6 个文件尚未登记债务，需要时用 add_task(type=debt) 补录并排重构配额",
+        "文件用途索引覆盖率 21%，可继续对高频阅读的文件调用 annotate_file"
       ]
     }
   ]
