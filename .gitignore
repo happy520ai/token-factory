@@ -1,0 +1,30 @@
+# ── 运行态与本地会话状态 ─────────────────────────────
+# ZCode 的本地计划文件（每人每机不同，不进仓库）
+.zcode/
+
+# pm-mcp 运行态缓存（账本本身要提交，.runtime 不提交）
+.pm/.runtime/
+
+# ── 下载缓存 / 上游源码包 / 发布分享包 ─────────────────
+# magpie/ 与 Agent2API/ 下只有 download-main（上游源码压缩包），不是本项目代码
+magpie/download-main/
+Agent2API/download-main/
+
+# _share 是导出/分享区（含数十 MB 的成品 zip 与源码快照）
+_share/
+
+# ── 大文件与密钥兜底 ──────────────────────────────────
+# platform/ 目录另有更细的 .gitignore（node_modules / data / engines / dist / release）
+*.zip
+*.exe
+*.db
+*.db-shm
+*.db-wal
+*.key
+.env
+.env.*
+*token*.txt
+
+# ── 操作系统噪音 ──────────────────────────────────────
+.DS_Store
+Thumbs.db

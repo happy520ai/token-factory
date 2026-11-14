@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "modules": [
+    {
+      "id": "deploy",
+      "name": "部署与运维",
+      "roots": [
+        "_share"
+      ],
+      "kind": "ops",
+      "owners": [
+        "Administrator"
+      ],
+      "languages": [
+        "Markdown",
+        "PowerShell"
+      ],
+      "public_interfaces": [],
+      "depends_on": [],
+      "allowed_dependencies": [],
+      "denied_dependencies": []
+    },
+    {
+      "id": "engines",
+      "name": "引擎层（Magpie / Agent2API）",
+      "roots": [
+        "platform/engines"
+      ],
+      "kind": "engine",
+      "owners": [
+        "Administrator"
+      ],
+      "languages": [
+        "Binary",
+        "JSON"
+      ],
+      "public_interfaces": [],
+      "depends_on": [],
+      "allowed_dependencies": [],
+      "denied_dependencies": []
+    },
+    {
+      "id": "platform",
+      "name": "Coding Hub 控制台",
+      "roots": [
+        "platform"
+      ],
+      "kind": "app",
+      "owners": [
+        "Administrator"
+      ],
+      "languages": [
+        "TypeScript",
+        "React",
+        "SQLite"
+      ],
+      "public_interfaces": [],
+      "depends_on": [
+        "engines"
+      ],
+      "allowed_dependencies": [],
+      "denied_dependencies": []
+    }
+  ],
+  "interfaces": [],
+  "repositories": [],
+  "policies": {
+    "enforce_ownership": true,
+    "enforce_declared_dependencies": true,
+    "enforce_public_interfaces": true,
+    "fail_on_unresolved": true,
+    "minimum_coverage_pct": 80,
+    "minimum_semantic_assurance": "heuristic",
+    "fail_on_semantic_fallback": false,
+    "required_quality_kinds": [
+      "test",
+      "build"
+    ]
+  }
+}

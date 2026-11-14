@@ -1,0 +1,67 @@
+{
+  "seq": 2,
+  "tasks": [
+    {
+      "id": "T-001",
+      "title": "观察 CodeArts 家内轮询与 429 队尾行为",
+      "detail": "已把 Agent2API 全局路由策略从 order 改为 provider（家内轮询）+ 会话粘性=session，两个 CodeArts 账号开始交替承接请求。需要观察：\\n1) CodeArts 账号是否频繁吃上游 429；\\n2) routingSink=true 时「整家沉到队尾 30 分钟」是否导致 CodeArts 长时间轮不到；\\n3) 若出现上述情况，关闭 routingSink 或把策略调回 order。\\n验证方式：看 data/logs/agent2api.log 里 openpangu-2.0-flash 的 account= 分布是否均匀。",
+      "type": "chore",
+      "status": "backlog",
+      "priority": "P1",
+      "milestone": "M1",
+      "steps": [
+        {
+          "text": "观察 1-2 天 CodeArts 账号的 429/限流情况",
+          "done": false
+        },
+        {
+          "text": "确认家内轮询下两个账号流量分布均匀",
+          "done": false
+        },
+        {
+          "text": "如整家频繁沉底则关闭 routingSink 或调回顺序优先",
+          "done": false
+        }
+      ],
+      "checkpoint": null,
+      "files": [],
+      "acceptance": "",
+      "result_note": "",
+      "verification": "",
+      "tags": [
+        "codearts",
+        "routing",
+        "agent2api"
+      ],
+      "author": "",
+      "created": "2026-11-14T03:56:38.679Z",
+      "updated": "2026-11-14T03:56:38.679Z",
+      "started_at": null,
+      "completed_at": null
+    },
+    {
+      "id": "T-002",
+      "title": "给项目建 git 仓库以启用 pm-mcp Git 对账",
+      "detail": "F:\\token管理工厂 与 platform/ 目前都不是 git 仓库，pm-mcp 的 Git 对账（防止 AI 凭空宣称文件改动）处于未启用状态。\\n步骤：确认是否要把整个工厂纳入 git，还是只给 platform/ 建仓；建仓后做首次提交，并把 .pm/ 一并纳入版本管理。\\n注意：.pm/.gitignore 已生成，会排除 .runtime 等运行态文件。",
+      "type": "chore",
+      "status": "backlog",
+      "priority": "P2",
+      "milestone": "M1",
+      "steps": [],
+      "checkpoint": null,
+      "files": [],
+      "acceptance": "",
+      "result_note": "",
+      "verification": "",
+      "tags": [
+        "git",
+        "governance"
+      ],
+      "author": "",
+      "created": "2026-11-14T03:56:38.691Z",
+      "updated": "2026-11-14T03:56:38.691Z",
+      "started_at": null,
+      "completed_at": null
+    }
+  ]
+}

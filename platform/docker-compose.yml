@@ -1,0 +1,22 @@
+services:
+  coding-hub:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: coding-hub:local
+    restart: unless-stopped
+    ports:
+      - "8480:8480"
+    environment:
+      # Or mount a secret file and set PLATFORM_MASTER_KEY here.
+      # PLATFORM_MASTER_KEY: "64-hex-characters"
+      # PLATFORM_ADMIN_TOKEN: "cp_admin_..."
+      NODE_ENV: production
+    volumes:
+      - ./data/docker:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8480/api/healthz"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
+      start_period: 45s

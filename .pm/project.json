@@ -1,0 +1,35 @@
+{
+  "name": "token管理工厂",
+  "description": "统一 AI 账号与网关工作台：把 Magpie（Agent 接线）与 Agent2API（账号池/额度）组合成 Coding Hub 控制台，管理多平台账号、额度快照、模型路由与每日签到。",
+  "stack": [
+    "TypeScript",
+    "Node.js",
+    "React",
+    "Fastify",
+    "SQLite",
+    "Electron",
+    "Docker"
+  ],
+  "goals": [
+    "搭建并运维 Coding Hub 统一控制台（引擎状态 / 统一 Token / 模型路由 / 账号台账 / 用量看板）",
+    "维护多平台账号池与每日自动签到（WorkBuddy / Qoder / Trae / ModelScope / CodeArts）",
+    "保障统一网关稳定可用，对外提供 OpenAI / Anthropic 兼容接口",
+    "管理香港 ECS 部署与引擎升级，保持两个引擎独立进程与数据隔离"
+  ],
+  "phase": "",
+  "modules": [
+    "platform",
+    "engines",
+    "deploy"
+  ],
+  "exposure": "local",
+  "license": "",
+  "budgets": {
+    "maxFileLoc": 500,
+    "refactorQuotaPct": 20,
+    "sessionBlastRadius": 15,
+    "outputBudgetLines": 150
+  },
+  "created": "2026-11-14T03:54:45.385Z",
+  "updated": "2026-11-14T03:54:45.390Z"
+}

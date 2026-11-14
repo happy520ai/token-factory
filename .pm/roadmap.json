@@ -1,0 +1,14 @@
+{
+  "seq": 1,
+  "milestones": [
+    {
+      "id": "M1",
+      "title": "Coding Hub 平台上线运行",
+      "goal": "Coding Hub 控制台 + Magpie/Agent2API 双引擎 + 多平台账号池 + 统一网关稳定运行，每日签到自动化",
+      "status": "planned",
+      "order": 1,
+      "created": "2026-11-14T03:56:38.664Z",
+      "updated": "2026-11-14T03:56:38.664Z"
+    }
+  ]
+}
