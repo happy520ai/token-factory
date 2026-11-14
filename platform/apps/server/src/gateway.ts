@@ -1,7 +1,35 @@
+import { createHash } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { authenticateGateway } from "./auth.js";
 import { modelKey, shouldFailover, type EngineCandidate } from "./engine-catalog.js";
 import type { PlatformService } from "./service.js";
+
+/**
+ * Opening messages used to derive a session id. Only the persona and the first
+ * question: later turns must not change the key, and a longer window would
+ * eventually grow past them. Different people starting the same way is fine —
+ * they share an account, which also shares the cached prefix.
+ */
+const SESSION_HEAD_MESSAGES = 2;
+const SESSION_HEAD_BYTES = 8192;
+
+/**
+ * Identity of a conversation for the engines' session stickiness.
+ *
+ * Rotation spreads requests over every account, which only keeps its cache
+ * advantage if consecutive turns of one conversation land on the same account:
+ * the context prefix is identical each turn, so pinning preserves reuse while
+ * different conversations still rotate across the fleet. Clients rarely send
+ * `x-session-id`, so we derive one from the opening messages — stable across
+ * turns, different for unrelated chats.
+ */
+function stableSessionKey(messages: unknown): string | null {
+  if (!Array.isArray(messages) || messages.length === 0) return null;
+  const head = messages.slice(0, SESSION_HEAD_MESSAGES);
+  const text = JSON.stringify(head).slice(0, SESSION_HEAD_BYTES);
+  if (!text || text === "[]") return null;
+  return createHash("sha256").update(text).digest("hex").slice(0, 16);
+}
 
 const HOP_BY_HOP = new Set([
   "connection",
@@ -173,6 +201,14 @@ export async function handleGatewayForward(
   const cascading = candidates.length > 1;
   const requestedBody = parsed && requestedModel ? parsed : null;
 
+  // The client's own identifier wins; otherwise derive one from the opening
+  // messages so the engines can pin this conversation to a single account.
+  const clientSession = request.headers["x-session-id"];
+  const sessionKey =
+    typeof clientSession === "string" && clientSession.trim()
+      ? clientSession.trim().slice(0, 128)
+      : stableSessionKey(parsed?.messages);
+
   let resolved: EngineCandidate | null = null;
   let upstream: Response | null = null;
   let upstreamBody: Buffer = body;
@@ -213,6 +249,9 @@ export async function handleGatewayForward(
       if (Array.isArray(value)) headers.set(key, value.join(", "));
       else headers.set(key, String(value));
     }
+    // Session stickiness: one conversation keeps one account so the cached
+    // context prefix is reused instead of reprocessed on a fresh account.
+    if (sessionKey) headers.set("x-session-id", sessionKey);
     if (candidate.engine === "agent2api") {
       headers.set("authorization", `Bearer ${service.engineKeys.agent2apiApiKey}`);
       headers.set("x-api-key", service.engineKeys.agent2apiApiKey);
