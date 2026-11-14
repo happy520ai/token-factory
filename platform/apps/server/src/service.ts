@@ -173,6 +173,11 @@ export class PlatformService {
     const routingPolicyEnabled = (env.PLATFORM_ROUTING_POLICY ?? "on").trim().toLowerCase() !== "off";
     const expiryDays = Math.max(1, Number(env.PLATFORM_EXPIRY_PRIORITY_DAYS ?? 3) || 3);
     const intervalMs = Math.max(15_000, Number(env.PLATFORM_ROUTING_POLICY_INTERVAL_MS ?? 30_000) || 30_000);
+    // `order` pins each model to the head of its priority queue so prompt-prefix
+    // caching stays effective and latency stays predictable; `rotate` restores
+    // round-robin sharing for those who prefer it.
+    const spreadRaw = (env.PLATFORM_ROUTING_SPREAD_STRATEGY ?? "order").trim().toLowerCase();
+    const spreadStrategy: "order" | "rotate" = spreadRaw === "rotate" ? "rotate" : "order";
 
     return new PlatformService(
       config,
@@ -185,7 +190,7 @@ export class PlatformService {
       sessionSecret,
       adminToken,
       readiness,
-      { enabled: routingPolicyEnabled, expiryDays, intervalMs },
+      { enabled: routingPolicyEnabled, expiryDays, intervalMs, spreadStrategy },
     );
   }
 

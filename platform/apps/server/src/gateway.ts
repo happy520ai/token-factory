@@ -272,6 +272,24 @@ export async function handleGatewayForward(
     });
   };
 
+  // One record per request, written when the response has actually finished (or
+  // the client went away). Recording at dispatch time made `ms` a time-to-first-
+  // byte reading for streams, which hid the real duration from the console.
+  let recorded = false;
+  const recordOnce = (status: number): void => {
+    if (recorded) return;
+    recorded = true;
+    service.store.recordGatewayRequest({
+      ts: started,
+      tokenId: principal.id,
+      engine: resolved.engine,
+      model: resolved.model,
+      status,
+      ms: Date.now() - started,
+      stream: isStream,
+    });
+  };
+
   if (upstream.body) {
     // Write the upstream bytes straight through instead of wrapping them in a
     // Readable: that wrapper adds a second buffer between upstream and client,
@@ -281,12 +299,34 @@ export async function handleGatewayForward(
     reply.raw.socket?.setNoDelay(true);
     const reader = upstream.body.getReader();
     const abort = new AbortController();
-    reply.raw.on("close", () => abort.abort());
+    // Release the upstream body as soon as the client is gone. Stopping only
+    // our own loop left the engine working for nobody (observed as an endless
+    // stream of billing calls) and kept this pump from ever reaching its finally
+    // block, so the request went unrecorded.
+    const onClose = (): void => {
+      abort.abort();
+      void reader.cancel().catch(() => {});
+    };
+    reply.raw.on("close", onClose);
+    // Some clients vanish without ever emitting "close" on a hijacked response.
+    // Poll the socket so the pump always terminates instead of hanging forever.
+    const watchdog = setInterval(() => {
+      if (reply.raw.destroyed) onClose();
+    }, 500);
+    watchdog.unref?.();
     void (async () => {
+      // Set when the client hangs up first: the stream never completes, so the
+      // row is booked as 499 instead of the upstream's 200 — otherwise drops are
+      // invisible in the usage board.
+      let clientAborted = false;
       try {
         for (;;) {
           const { done, value } = await reader.read();
-          if (done || abort.signal.aborted) break;
+          if (abort.signal.aborted || reply.raw.destroyed) {
+            clientAborted = true;
+            break;
+          }
+          if (done) break;
           if (!value) continue;
           debugResponse?.push(value);
           if (!reply.raw.write(value)) {
@@ -306,23 +346,24 @@ export async function handleGatewayForward(
         // the socket is the correct outcome; no retry is possible mid-stream.
         reply.raw.destroy();
       } finally {
+        clearInterval(watchdog);
+        reply.raw.off("close", onClose);
         recordDebug();
+        if (clientAborted) {
+          service.logger.warn(
+            "gateway",
+            `stream cut by client after ${Date.now() - started}ms · ${resolved.engine}/${resolved.model}`,
+          );
+        }
+        recordOnce(clientAborted ? 499 : upstream.status);
         if (!reply.raw.destroyed) reply.raw.end();
       }
     })();
   } else {
     reply.raw.end();
     recordDebug();
+    recordOnce(upstream.status);
   }
-  service.store.recordGatewayRequest({
-    ts: started,
-    tokenId: principal.id,
-    engine: resolved.engine,
-    model: resolved.model,
-    status: upstream.status,
-    ms: Date.now() - started,
-    stream: isStream,
-  });
 }
 
 function isAgent2ApiEndpoint(endpoint: string): boolean {
