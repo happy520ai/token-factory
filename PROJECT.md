@@ -1,7 +1,7 @@
 # token管理工厂 — 项目仪表盘
 
 > ⚠️ 本文件由 pm-mcp 自动生成（勿手改）。状态账本写入后自动刷新；手动刷新用 regenerate_dashboard。
-> 生成时间: 2026-11-14T07:35:43.919Z
+> 生成时间: 2026-11-14T09:48:27.182Z
 > 统一 AI 账号与网关工作台：把 Magpie（Agent 接线）与 Agent2API（账号池/额度）组合成 Coding Hub 控制台，管理多平台账号、额度快照、模型路由与每日签到。
 
 ## 🗺️ 路线图
@@ -60,11 +60,11 @@ flowchart LR
 - 🧪 无测试 F-008 桌面与服务器形态 — Electron 壳 + 免安装服务器包：桌面端在 utility process 跑控制面并自动拉起引擎
 
 ## 🏛️ 架构决策（最近）
+- [ADR-007-不集成-unified-ai-system](.pm/decisions/ADR-007-不集成-unified-ai-system.md)
 - [ADR-006-路由策略：均衡轮询-+-会话粘性](.pm/decisions/ADR-006-路由策略：均衡轮询-+-会话粘性.md)
 - [ADR-005-跨引擎默认-balance-分担-+-失败熔断](.pm/decisions/ADR-005-跨引擎默认-balance-分担-+-失败熔断.md)
 - [ADR-004-两套引擎互通：裸模型名跨引擎解析-+-失败接力](.pm/decisions/ADR-004-两套引擎互通：裸模型名跨引擎解析-+-失败接力.md)
 - [ADR-003-自动路由策略默认改为「顺序固定」，不再无脑轮询](.pm/decisions/ADR-003-自动路由策略默认改为「顺序固定」，不再无脑轮询.md)
-- [ADR-002-AI-主动维护项目记忆，不等用户提醒](.pm/decisions/ADR-002-AI-主动维护项目记忆，不等用户提醒.md)
 
 ## 📜 最近会话
 - 2026-11-14 [zcode] 把「均衡」真正落地：spread 模式默认从 order 改为 rotate，让 47 个账号都参与轮转；同时新增会话粘性（spreadSticky=session），网关为请求盖稳定 x-session-id（客户端自带优先，否则用开头两条消息哈希），使同一对话钉在同一账号、不同对话分散到不同账号，兼顾均衡与前缀缓存。验证：会话 A 三轮同账号且缓存命中 512/384，会话 B 落到另一账号；policy 日志显示 19 个模型改为轮询（47 个账号参与）。expiry 模式不变。typecheck 通过、核心测试通过。
