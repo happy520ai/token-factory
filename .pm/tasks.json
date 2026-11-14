@@ -4,7 +4,7 @@
     {
       "id": "T-001",
       "title": "观察 CodeArts 家内轮询与 429 队尾行为",
-      "detail": "已把 Agent2API 全局路由策略从 order 改为 provider（家内轮询）+ 会话粘性=session，两个 CodeArts 账号开始交替承接请求。需要观察：\\n1) CodeArts 账号是否频繁吃上游 429；\\n2) routingSink=true 时「整家沉到队尾 30 分钟」是否导致 CodeArts 长时间轮不到；\\n3) 若出现上述情况，关闭 routingSink 或把策略调回 order。\\n验证方式：看 data/logs/agent2api.log 里 openpangu-2.0-flash 的 account= 分布是否均匀。",
+      "detail": "背景：原先 spread 模式强制 rotate + sticky off，导致缓存命中率归零、TTFB 暴涨。已改为默认 order（ADR-003）。\\n\\n现在需要观察：\\n1) 各模型是否稳定落在同一个账号（看 data/logs/agent2api.log 的 account= 是否一致）；\\n2) 支持缓存的模型（hy4free/LongCat-2.5/GLM-5.3）缓存命中率是否维持在高位；\\n3) 网关 499 记录是否明显减少（客户端不再因等不及而断开）；\\n4) CodeArts 两个账号在 order 下的使用分布——只有 priority 高的那个会出力，若希望两个都消耗积分，需要另行处理。\\n\\n验证方式：grep data/logs/platform.log 的 \"stream cut by client\"；查 platform.db 的 gateway_requests 状态分布；看 agent2api.log 的「缓存 N」字段。",
       "type": "chore",
       "status": "backlog",
       "priority": "P1",
@@ -35,7 +35,7 @@
       ],
       "author": "",
       "created": "2026-11-14T03:56:38.679Z",
-      "updated": "2026-11-14T03:56:38.679Z",
+      "updated": "2026-11-14T05:22:22.123Z",
       "started_at": null,
       "completed_at": null
     },

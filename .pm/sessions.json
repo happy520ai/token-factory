@@ -1,5 +1,5 @@
 {
-  "seq": 2,
+  "seq": 3,
   "sessions": [
     {
       "id": "S-0001",
@@ -59,6 +59,31 @@
         "T-001：观察 CodeArts 家内轮询下的 429 队尾表现（看 data/logs/agent2api.log 的 account= 分布）",
         "复杂度预算超限的 6 个文件尚未登记债务，需要时用 add_task(type=debt) 补录并排重构配额",
         "文件用途索引覆盖率 21%，可继续对高频阅读的文件调用 annotate_file"
+      ]
+    },
+    {
+      "id": "S-0003",
+      "date": "2026-11-14T05:22:42.855Z",
+      "author": "zcode",
+      "summary": "诊断并修复网关「任务做着做着会断、显得笨」：定位到控制台自动路由策略在 spread 模式下强制下发 strategy=rotate + sticky=off，覆盖引擎全局设置，导致同一会话的连续请求严格轮换 4 个账号、前缀缓存命中率归零、TTFB 从 1–5 秒涨到几十秒；客户端等不及即断开。修复：routing-policy 的 spreadStrategy 默认改为 order（可用 PLATFORM_ROUTING_SPREAD_STRATEGY=rotate 恢复轮询）；网关流式请求 ms 改为完整耗时、客户端断开记为 499 并写 WARN 日志；客户端断开时 cancel 上游流并加 500ms 看门狗，避免泵悬挂和引擎空转。验证：hy4free 缓存命中恢复、同模型账号固定、499 记录与日志均生效；typecheck 与 6 个测试通过。控制面已重启（PID 29940，双引擎健康）。",
+      "files": [
+        "platform/apps/server/src/routing-policy.ts",
+        "platform/apps/server/src/service.ts",
+        "platform/apps/server/src/gateway.ts",
+        "platform/README.md",
+        ".pm/decisions/ADR-003-自动路由策略默认改为「顺序固定」，不再无脑轮询.md"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/routing-policy.ts": "fd53370552d80641d51e8c827deec9637a8bbf8fc67e76a6b6e61052409cfc06",
+        "platform/apps/server/src/service.ts": "39e10c9bde31df324f6f398c61837e22d6ef13b1472ef6eb0ddb4675b4a1893d",
+        "platform/apps/server/src/gateway.ts": "583f98bd0363d9578a9828a19d1d7626e4eefc9ba025142a0fd9258c0609fa78",
+        "platform/README.md": "9a71011b46e917401656978b42084272e8d418e720ef35712ef6c720433e1dc4",
+        ".pm/decisions/ADR-003-自动路由策略默认改为「顺序固定」，不再无脑轮询.md": "0c162d220622cae0688e7b798b7297668ed196a870bc969d2bbffb938f56f8e0"
+      },
+      "next_steps": [
+        "T-001：观察 order 策略下的账号一致性、缓存命中率与 499 断开率变化",
+        "用户若要恢复多账号分摊，设 PLATFORM_ROUTING_SPREAD_STRATEGY=rotate 并重启控制面",
+        "CodeArts 两个账号在 order 下只有优先级高的出力；若希望两个都消耗积分，需要单独设计（如模型级 profile）"
       ]
     }
   ]
