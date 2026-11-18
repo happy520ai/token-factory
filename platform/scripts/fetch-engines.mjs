@@ -172,7 +172,9 @@ async function extractAgent2Api(asset) {
   if (asset.platform === "win32") {
     run("unzip", ["-o", "-q", archive, "-d", serverDir]);
   } else {
-    run("tar", ["-xzf", archive, "-C", serverDir, "--strip-components=1"]);
+    // The v3.4.2+ tarball keeps the binary and ui/ at the archive root, so no
+    // --strip-components here: stripping would remove `agent2api-server` entirely.
+    run("tar", ["-xzf", archive, "-C", serverDir]);
   }
   if (!existsSync(exe)) {
     // Some packages keep everything under one directory; flatten it.
