@@ -1,10 +1,10 @@
 {
   "notes": {
     "platform/apps/server/src/routes.ts": {
-      "purpose": "控制面全部管理 API 路由（登录/状态/账号/签到/插件/引擎日志/网关调试/Token 等）",
+      "purpose": "控制面路由表；POST /api/agent2api/models/refresh 触发引擎重拉上游模型目录并立即失效本地合并缓存",
       "source": "",
       "license": "",
-      "updated": "2026-11-14T04:04:16.897Z"
+      "updated": "2026-11-16T05:51:41.627Z"
     },
     "platform/apps/server/src/service.ts": {
       "purpose": "平台服务装配：密钥箱、双引擎适配器、子进程监督器、定时任务与路由策略的枢纽",
@@ -43,10 +43,10 @@
       "updated": "2026-11-14T04:04:16.970Z"
     },
     "platform/packages/engines/src/agent2api.ts": {
-      "purpose": "Agent2API 引擎适配器：账号池读写、provider/插件、登录流、用量快照、路由队列",
+      "purpose": "Agent2API 引擎适配器；models() 从 /v1/models 透传 id/name/owned_by 与可选思考挡位（reasoning_efforts/reasoning_source → supportsReasoning/reasoningLevels/reasoningSource）；映射的写入一律走引擎 HTTP API，不直接改其 SQLite",
       "source": "",
       "license": "",
-      "updated": "2026-11-14T04:04:30.414Z"
+      "updated": "2026-11-17T03:01:31.260Z"
     },
     "platform/packages/core/src/store.ts": {
       "purpose": "SQLite 台账存储：kv、账号、Token、路由、网关请求、用量、事件等表结构与会话",
@@ -85,10 +85,46 @@
       "updated": "2026-11-14T04:04:30.487Z"
     },
     "platform/packages/ui/src/App.tsx": {
-      "purpose": "控制台主界面：总览/账号/福利/网关/配置/用量/设置各页与账号创建、OAuth 接入流程",
+      "purpose": "控制台主界面；Gateway 组件「模型目录」面板含「立即同步上游目录」按钮与筛选/目录展示",
       "source": "",
       "license": "",
-      "updated": "2026-11-14T04:04:30.498Z"
+      "updated": "2026-11-16T05:51:41.646Z"
+    },
+    "platform/packages/ui/src/ModelMappingsPanel.tsx": {
+      "purpose": "设置页「模型别名」面板：列出/新增/删除 Agent2API 模型映射（旧名→新名），custom-* 与默认绑定只读",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-16T02:47:12.449Z"
+    },
+    "platform/packages/ui/src/CheckinRecordsPanel.tsx": {
+      "purpose": "账号页「最近签到记录」面板：代理 /api/agent2api/checkin-records，展示逐次签到结果与备注",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-16T03:58:13.456Z"
+    },
+    "platform/packages/ui/src/api.ts": {
+      "purpose": "控制台 API 客户端；refreshAgent2ApiModels() 对应新增的模型目录同步接口",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-16T05:59:47.978Z"
+    },
+    "隧道托管方案-Cloudflare.md": {
+      "purpose": "Coding Hub Cloudflare Tunnel 托管执行手册：前置条件、ECS Docker 部署、R2 加密快照备份、Tunnel/DNS API 配置、验收与回滚",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-16T10:19:56.251Z"
+    },
+    "platform/packages/engines/src/types.ts": {
+      "purpose": "引擎目录模型类型 EngineModel 与推理挡位归一化函数 normaliseReasoningLevels（合并 Magpie/Agent2API 的不同挡位拼写）",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-17T03:01:23.088Z"
+    },
+    "platform/packages/engines/src/magpie.ts": {
+      "purpose": "Magpie 引擎适配器；models() 从 /v1/models 透传 id/name/owned_by 与可选思考挡位（reasoning_levels/supported_reasoning_levels → supportsReasoning/reasoningLevels）",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-17T03:01:31.237Z"
     }
   }
 }

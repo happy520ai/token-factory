@@ -26,6 +26,8 @@
     "magpie/download-main/**",
     "Agent2API/download-main/**",
     "_share/**",
+    "_probe/**",
+    "_status_tmp.json",
     ".zcode/**",
     "platform/data/**",
     "platform/engines/**",
@@ -41,5 +43,5 @@
     "outputBudgetLines": 150
   },
   "created": "2026-11-14T03:54:45.385Z",
-  "updated": "2026-11-14T04:03:16.776Z"
+  "updated": "2026-11-16T06:52:46.413Z"
 }

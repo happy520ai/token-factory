@@ -1,4 +1,167 @@
 {
-  "seq": 0,
-  "entries": []
+  "seq": 13,
+  "entries": [
+    {
+      "id": "D-0001",
+      "date": "2026-11-16T01:36:25.586Z",
+      "author": "",
+      "symptom": "ZCode 调用 Coding Hub 网关报错 provider_code=model_not_found、model=pool/hy4free、status=404 retryable=false；同机 agent2api 日志记为「模型不存在: hy4free」。",
+      "root_cause": "上游 WorkBuddy 把模型别名 hy4free 下线/改名，当前有效 id 为 hy4std（旧客户端配置仍写死 pool/hy4free）。机器重启后 Agent2API 重新拉取 WorkBuddy 模型目录（41 个），别名的映射消失，引擎本地即返回 404，并非网络/VPN 或平台端口问题。",
+      "fix": "把客户端模型从 pool/hy4free 改为 pool/hy4std（位置：~/.zcode/v2/provider_config.json 中 coding-hub provider 的 personalModelIds/modelOrder/modelConfigRules；或在 ZCode 里换用其他可用模型）。本次仅完成诊断，未代改用户级配置。",
+      "verified_how": "解密平台密钥直连 Agent2API GET /v1/models：898 个 id 中只有 hy4std/tencent-Hy4 等，无 hy4free。经平台网关实测：pool/hy4std、pool/auto、pool/标准、pool/高级 均 HTTP 200；pool/hy4free 仍 404。测试用临时 client token 已删除。",
+      "files": [],
+      "task_id": ""
+    },
+    {
+      "id": "D-0002",
+      "date": "2026-11-16T03:06:25.126Z",
+      "author": "",
+      "symptom": "用 PowerShell Invoke-RestMethod POST 更新 Agent2API 定时签到任务后，label 变成「WorkBuddy ????」（中文丢失），任务时间本身已正确写入。",
+      "root_cause": "Windows PowerShell 5.1 的 Invoke-RestMethod 在 -Body 传入字符串时按 ANSI/默认代码页序列化，中文被替换成 '?'；Node 侧 fetch 发送的是 UTF-8，无此问题。",
+      "fix": "改用 Node fetch + JSON.stringify 发送含中文的请求体到平台 /api/agent2api/checkin-schedules（平台再转发引擎）。",
+      "verified_how": "重发后从 agent2api.db 的 kv.autoCheckin 读取 schedule-1794453254957，label 恢复为「WorkBuddy 每日签到」；控制台账号页该行也显示正常。",
+      "files": [],
+      "task_id": ""
+    },
+    {
+      "id": "D-0003",
+      "date": "2026-11-16T07:11:48.149Z",
+      "author": "",
+      "symptom": "`npm run meoo` 登录授权成功后报错：开通云服务失败：云服务实例数已达上限，请提醒升级套餐或释放实例后再试（免费版上限 1 个）。",
+      "root_cause": "Meoo 免费版每个账号只允许 1 个云服务实例；本次使用的阿里云账号已占用名额。onboard.mjs 的 meoo 流程每次都新建项目并开通云服务，不支持复用既有实例，因此必然撞上限。",
+      "fix": "三条路可选：① 在 Meoo 控制台释放旧实例后重跑命令；② 用已有项目的服务 AK 走 `npm run meoo -- --ak meoo_ak_…`（跳过登录与建项目）；③ 不再新增账号——池中已有 2 个 Meoo 账号且调用正常。",
+      "verified_how": "查 agent2api 池确认已有 custom-dc282ea90086（秒悟 Meoo）及 2 个启用账号；经平台网关 POST /gw/v1/chat/completions（pool/meoo-qwen3.8-flash）返回 200「OK」。",
+      "files": [],
+      "task_id": "T-012"
+    },
+    {
+      "id": "D-0004",
+      "date": "2026-11-16T07:56:40.192Z",
+      "author": "",
+      "symptom": "onboard.mjs meoo 每次运行都会新建一个同名「秒悟 Meoo」自定义提供商，账号被加到重复提供商下；且登录后无法列出项目（403 缺少 project.read）。",
+      "root_cause": "两处：① 引擎 GET /api/custom-providers 返回 {success:true,data:{providers:[…]}}，而 ensureMeooProvider 只读 body.providers（undefined），永远判定“不存在”，于是每次都创建；② OAuth scope 只有 cli.compat，标准项目接口需要 project.read。",
+      "fix": "解析兼容 data.providers/providers 两种形状并优先按 baseUrl 匹配既有提供商；scope 增加 project.read；新增 listMeooProjects/findReusableProject，开通云服务撞免费上限时复用账号下已开通云的项目服务 AK。",
+      "verified_how": "修复后重跑 npm run meoo：日志显示复用项目 cvh9sjj8kvqq、找到既有提供商；对已持同一 AK 的账号 POST 时引擎去重并返回既有账号（账号总数不变），证明该阿里云账号凭证早已在池中。",
+      "files": [
+        "platform/scripts/onboard.mjs",
+        "platform/README.md"
+      ],
+      "task_id": "T-013"
+    },
+    {
+      "id": "D-0005",
+      "date": "2026-11-16T08:54:54.963Z",
+      "author": "",
+      "symptom": "经 Coding Hub 网关调用 pool/modelbest-ocr-jev（或引擎直连 /v1/chat/completions），HTTP 200 但 choices[0].message.content 为空、usage=null；同一请求直连 api.modelbest.cn 则正常返回评分 JSON",
+      "root_cause": "Agent2API 引擎对「自定义提供商」出站时无条件把请求体的 stream 改写为 true（抓包实证：入站 stream=false，转发 stream=true）。ModelBest OCR 端点不支持 SSE——stream=true 时返回 Content-Type: text/event-stream 但 body 是单包裸 JSON，引擎按 SSE 增量解析取不到任何 delta，聚合结果即为空内容",
+      "fix": "在引擎与上游之间加一层本地密钥池代理（D:\\密钥\\modelbest-pool\\proxy.mjs）：强制以 stream=false 调上游，拿到整包结果后按调用方原始意图改写成 OpenAI 标准 delta chunk 帧（head 带 delta.content、tail 带 finish_reason+usage、末尾 [DONE]）回给引擎，引擎即可正常聚合",
+      "verified_how": "① 本地中继抓包确认入站 stream=false / 出站 stream=true 且上游响应头为 text/event-stream+裸 JSON；② 网关 pool/modelbest-ocr-jev 非流式调用返回 verdict=scored、prob_yes=0.9957、usage.prompt_tokens=237；③ 客户端 stream=true 时 SSE 帧拼接后同样解析出 scored；④ 同池的 MiniCPM5-2B 文本模型经代理正常",
+      "files": [
+        "platform/scripts/onboard.mjs"
+      ],
+      "task_id": "T-014"
+    },
+    {
+      "id": "D-0006",
+      "date": "2026-11-16T09:56:33.628Z",
+      "author": "",
+      "symptom": "4 个 cfat_ 令牌调用 Cloudflare /user/tokens/verify 全部返回 HTTP 401、code=1000 \"Invalid API Token\"，重试一致，初步误判为令牌失效",
+      "root_cause": "/user/tokens/verify 只校验用户级令牌（cfut_）；cfat_ 是 Account API Token（账号级令牌），该端点不识别、固定返回 Invalid API Token。令牌本身完全有效：同一令牌访问其所属账号的 /zones、/accounts、/workers/scripts、/d1/database、/cfd_tunnel 全部 200",
+      "fix": "排查 cfat_/cfoat_/cfut_ 前缀令牌时不能只用 /user/tokens/verify；应改用目标账号内的实际读接口（/zones、/accounts/{aid}/workers/scripts 等）验证有效性；写权限可用「故意缺参数的 POST」探测：授权通过会返回参数校验错误（如 D1 POST {} → 400 name Required），未授权则 403",
+      "verified_how": "4 个令牌分别访问各自账号的 workers/scripts、d1/database、cfd_tunnel 均 200；D1 POST {} 返回 400 Invalid property: name => Required；wrangler containers list 用同一令牌可达账号并返回业务级错误（提示需 Workers Paid），证明认证链路正常",
+      "files": [],
+      "task_id": "T-016"
+    },
+    {
+      "id": "D-0007",
+      "date": "2026-11-16T10:50:04.924Z",
+      "author": "",
+      "symptom": "Docker 构建 Step 7/26 失败：COPY failed: stat packages/engines/package.json: file does not exist",
+      "root_cause": ".dockerignore 里未锚定的 `engines` 模式会匹配任意层级的同名目录；新增的 packages/engines/（引擎适配包）被整体排除，Dockerfile COPY 失败",
+      "fix": ".dockerignore 中把 engines 改为 /engines（锚定仓库根）；同理建议后续把 data 也锚定为 /data",
+      "verified_how": "修正后重新打包构建通过 COPY 阶段",
+      "files": [
+        "platform/.dockerignore"
+      ],
+      "task_id": "T-016"
+    },
+    {
+      "id": "D-0008",
+      "date": "2026-11-16T10:50:19.957Z",
+      "author": "",
+      "symptom": "Docker 构建 fetch-engines 阶段报 Error: extracted package is missing /app/engines/agent2api/linux/server/agent2api-server",
+      "root_cause": "agent2api v3.4.2 的 linux tar.gz 把二进制与 ui/ 平铺在压缩包根目录；脚本沿用旧布局假设加了 --strip-components=1，导致根级文件 agent2api-server 被整体剥掉",
+      "fix": "linux 解压去掉 --strip-components=1，直接解到 server/（包内根级即 agent2api-server + ui/）",
+      "verified_how": "本地下载该 tar.gz 并 tar -tzf 列出根级成员确认布局；修正后重新构建验证",
+      "files": [
+        "platform/scripts/fetch-engines.mjs"
+      ],
+      "task_id": "T-016"
+    },
+    {
+      "id": "D-0009",
+      "date": "2026-11-16T10:57:34.008Z",
+      "author": "",
+      "symptom": "容器日志告警 WARN [magpie] binary incomplete (73900194/74564096 bytes)，magpie 引擎未通过就绪检查",
+      "root_cause": "service.ts 只读顶层 manifest.magpie.bytes（该字段仅镜像 win32 记录），Linux 构建的 manifest 只有 assets[\"magpie-linux\"]，导致回退到 Windows 默认大小 74564096，与实际 Linux 二进制 73900194 不符",
+      "fix": "service.ts 改为优先读取 manifest.assets[\"magpie-<当前平台>\"].bytes，回退顶层 magpie（win32 桌面端）再回退硬编码默认值",
+      "verified_how": "本地 tsc 编译通过；远端重建后容器日志应无该告警且 magpie 就绪",
+      "files": [
+        "platform/apps/server/src/service.ts"
+      ],
+      "task_id": "T-016"
+    },
+    {
+      "id": "D-0010",
+      "date": "2026-11-16T11:43:05.771Z",
+      "author": "",
+      "symptom": "试图通过控制台「停止实例（节省停机模式）」来省下 ¥12.9/天额度时，用户发消息说还连着外网 iedian",
+      "root_cause": "我把「停服务器省额度」当作纯成本问题处理，忽略了部署方案里已明确记录的 :443 Xray 既有节点（用户的 iedian 机场出口）；用户及时提醒才避免断网事故",
+      "fix": "立即放弃停机，恢复容器；将「本台 ECS 承载用户外网代理节点，禁止整体停机/重启」写入项目记忆，下次涉及关机操作前必须先确认",
+      "verified_how": "检查实例仍为运行中、代理未中断；容器已恢复 healthy",
+      "files": [
+        "部署方案-香港ECS.md"
+      ],
+      "task_id": "T-016"
+    },
+    {
+      "id": "D-0011",
+      "date": "2026-11-17T01:12:16.662Z",
+      "author": "",
+      "symptom": "AIHOT「接入」向导对千问办公（qwenwork）误显示为「只能粘贴令牌」，无法走网页授权；onboard.ts 的 TOKEN_ONLY/OAUTH_CAPABLE 名单与引擎实际能力不一致。",
+      "root_cause": "接入方式名单是手工维护的静态集合，未随引擎 provider 插件能力更新：qwenwork/zcode/officeace/codearts/atomcode/lobsterai/doubaowork 等已实现 OAuth 却被归入 TOKEN_ONLY；autoclaw 两家实测明确不支持网页登录，onboard.mjs 却列为 oauth。缺少以引擎实测为准的校验。",
+      "fix": "逐个调用引擎 /api/session/login/start 实测（返回授权 URL 即 oauth），据此重写 onboard.ts 的 TOKEN_ONLY（modelscope/modelscope-intl/autoclaw/autoclaw-intl/astudio/qwenwork-intl）与 OAUTH_CAPABLE（新增 zcode/zcode-intl/officeace/qwenwork/codearts/atomcode/lobsterai/doubaowork），并在注释里写明实测日期与判据。",
+      "verified_how": "server workspace tsc 构建通过；npm test 6/6 通过；tsx 直接调用 onboardModeFor 对 21 个 provider 逐一比对预期分类，全部 OK。",
+      "files": [
+        "platform/apps/server/src/onboard.ts"
+      ],
+      "task_id": "T-018"
+    },
+    {
+      "id": "D-0012",
+      "date": "2026-11-18T08:43:18.749Z",
+      "author": "",
+      "symptom": "Coding Hub 引擎面板 Magpie 显示 failed / gave up after 11 restarts / PID — / 重启 11；platform.log 连续 11 次 ERROR：port 127.0.0.1:3425 is already in use by another process; refusing to adopt it。",
+      "root_cause": "magpie 在 16:04:47 通过自身 update 升级到 0.1.4445，旧进程 exit code=0 后由 magpie 自己拉起新进程（PID 35408）占用 3425/3430。Supervisor 的 guardPorts 按设计拒绝接管「外来」进程，于是重启一直失败，11 次后放弃。实际新进程是健康的，只是不受平台监管（UI 误报 failed）。",
+      "fix": "taskkill /PID 35408 /T /F 结束孤儿进程树（含 bun 子进程），释放 3425/3430；再 POST /api/engines/magpie/restart 让 Supervisor 重新 spawn 并接管。未改任何源码。",
+      "verified_how": "GET /api/status → magpie running pid=39304 restarts=0 detail=healthy；GET 127.0.0.1:3425/api/hello → version 0.1.4445；tasklist 仅剩 39304；platform.log 出现 starting/healthy；npm test 6/6 通过。",
+      "files": [
+        "platform/data/logs/platform.log",
+        "platform/data/logs/magpie.log",
+        "platform/packages/core/src/supervisor.ts"
+      ],
+      "task_id": "T-023"
+    },
+    {
+      "id": "D-0013",
+      "date": "2026-11-18T11:40:29.766Z",
+      "author": "",
+      "symptom": "用户报 Coding Hub 用不了：控制台 8480 打不开。实测 19:32 时 8480/3425/3065/3430 全部无监听，进程列表无 main.ts / magpie-cli / agent2api-server；platform.log 与 agent2api.log 同时停在 19:09（本地），magpie.log 停在 18:43。",
+      "root_cause": "两层原因叠加。1) 平台+引擎进程在 2026-11-18 19:09 左右被整体终止：platform.log/agent2api.log 同时断写，platform.log 无优雅退出、无错误栈，Windows Application/System 事件日志在 18:50-19:15 无崩溃/电源事件，系统未重启（8:39 开机）——终止来源未核实。2) magpie 于 16:04 通过自带 update 升级到 0.1.4445，二进制变为 95770624 字节；engines/manifest.json 仍记录官方 v0.1.3711（74564096 字节），service.ts:242 按字节数精确相等判定 readiness，于是 magpie 被判 binary incomplete（面板误报来源）。",
+      "fix": "1) schtasks /run /tn CodingHub-Autostart 走标准入口重启平台（19:34 listening 8480，agent2api healthy）。2) 因 supervisor.restart 不校验 readiness（readiness 只在 service.startEngine 拦截），直接 POST /api/engines/magpie/restart 拉起 magpie，3425/3430 恢复。未改任何源码。",
+      "verified_how": "GET 127.0.0.1:8480/api/healthz → 200 {\"ok\":true}；GET 3425/api/hello → {\"name\":\"magpie\",\"version\":\"0.1.4445\"}；GET 3065/health → {\"status\":\"ok\"}；GET /api/status（Bearer admin token）→ magpie {status:running,pid:35684,restarts:0,detail:healthy}、agent2api {status:running,pid:43372,restarts:0,detail:healthy}。",
+      "files": [],
+      "task_id": "T-024"
+    }
+  ]
 }

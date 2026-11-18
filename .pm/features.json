@@ -1,5 +1,5 @@
 {
-  "seq": 9,
+  "seq": 18,
   "features": [
     {
       "id": "F-001",
@@ -122,6 +122,127 @@
       "status": "implemented",
       "created": "2026-11-14T06:03:15.768Z",
       "updated": "2026-11-14T06:03:15.768Z"
+    },
+    {
+      "id": "F-010",
+      "name": "F-010 模型别名管理",
+      "description": "设置页「模型别名」面板 + /api/agent2api/model-mappings 三个端点，透传 Agent2API mapping API；添加/删除立即对所有客户端生效，并在写操作后刷新平台模型目录缓存。",
+      "module": "platform",
+      "entry_files": [
+        "platform/apps/server/src/routes.ts",
+        "platform/packages/engines/src/agent2api.ts",
+        "platform/packages/ui/src/ModelMappingsPanel.tsx",
+        "platform/packages/ui/src/api.ts"
+      ],
+      "test_files": [],
+      "status": "implemented",
+      "created": "2026-11-16T02:47:12.421Z",
+      "updated": "2026-11-16T02:47:12.421Z"
+    },
+    {
+      "id": "F-011",
+      "name": "账号页签到状态与积分变化可视化",
+      "description": "控制面代理 Agent2API checkin-center/checkin-records；账号页展示今日签到概览、每账号签到列、最近签到记录；刷新余额返回前后数值变化；额度快照显示行级查询时间。",
+      "module": "accounts",
+      "entry_files": [
+        "platform/packages/ui/src/App.tsx",
+        "platform/packages/ui/src/CheckinRecordsPanel.tsx",
+        "platform/apps/server/src/routes.ts"
+      ],
+      "test_files": [],
+      "status": "implemented",
+      "created": "2026-11-16T03:57:25.908Z",
+      "updated": "2026-11-16T03:57:25.908Z"
+    },
+    {
+      "id": "F-012",
+      "name": "F-012 模型目录一键同步",
+      "description": "控制台「网关 → 模型目录」的「立即同步上游目录」按钮 + POST /api/agent2api/models/refresh：透传引擎 POST /api/models/refresh 重拉各家上游模型清单（WorkBuddy、Trae、ModelScope…），刷新后控制面立即 refreshEngineCatalog() 使缓存当次失效，新模型随即出现在 /gw/v1/models 与 /api/models。被引擎 modelRules.disabled 禁用的模型不会出现。",
+      "module": "platform",
+      "entry_files": [
+        "platform/apps/server/src/routes.ts",
+        "platform/packages/engines/src/agent2api.ts",
+        "platform/packages/ui/src/api.ts",
+        "platform/packages/ui/src/App.tsx"
+      ],
+      "test_files": [],
+      "status": "implemented",
+      "created": "2026-11-16T06:47:13.638Z",
+      "updated": "2026-11-16T06:58:45.794Z"
+    },
+    {
+      "id": "F-014",
+      "name": "秒悟 Meoo 一键接入（含免费额度复用）",
+      "description": "npm run meoo 一键接入秒悟 Meoo：OAuth 登录（cli.compat + project.read）、优先复用账号下已开通云服务的项目、否则新建、取项目服务 AK 注册进账号池；--ak/--no-open/--name/--project/--timeout 可选。",
+      "module": "platform",
+      "entry_files": [
+        "platform/scripts/onboard.mjs"
+      ],
+      "test_files": [],
+      "status": "implemented",
+      "created": "2026-11-16T07:56:40.213Z",
+      "updated": "2026-11-16T07:56:40.213Z"
+    },
+    {
+      "id": "F-015",
+      "name": "ModelBest OCR 接入（本地池代理 + onboard.mjs modelbest）",
+      "description": "把 ModelBest（含 MiniCPM-OCR-Jev OCR 质量评估）接入 Coding Hub：onboard.mjs modelbest 子命令校验 sk-live key、写入 D:\\密钥\\modelbest-pool\\pool.json、确保自定义提供商与模型清单/别名；本地池代理负责流式归一化与多 key 轮转。经网关 pool/modelbest-ocr-jev 可调用。",
+      "module": "platform",
+      "entry_files": [
+        "platform/scripts/onboard.mjs"
+      ],
+      "test_files": [],
+      "status": "implemented",
+      "created": "2026-11-16T08:56:04.101Z",
+      "updated": "2026-11-16T08:56:04.101Z"
+    },
+    {
+      "id": "F-016",
+      "name": "网关模型广告可选思考挡位",
+      "description": "/gw/v1/models 在 id/name/ownedBy 之外，向客户端广告每个模型的可选推理挡位：supportsReasoning、reasoningLevels（归一化后的 low/medium/high/xhigh/max 等）、reasoningSource（如 modelsdev）。数据分别来自 Magpie 的 reasoning_levels/supported_reasoning_levels 与 Agent2API 的 reasoning_efforts/reasoning_source，由 normaliseReasoningLevels 统一。客户端可据此按挡位发起请求。",
+      "module": "gateway",
+      "entry_files": [
+        "platform/apps/server/src/gateway.ts",
+        "platform/packages/engines/src/types.ts",
+        "platform/packages/engines/src/magpie.ts",
+        "platform/packages/engines/src/agent2api.ts"
+      ],
+      "test_files": [],
+      "status": "implemented",
+      "created": "2026-11-17T03:01:23.061Z",
+      "updated": "2026-11-17T03:01:23.061Z"
+    },
+    {
+      "id": "F-017",
+      "name": "F-021 每日推荐模型（临期积分优先 + 账号分摊）",
+      "description": "总览页「今日推荐」：实时聚合 Agent2API 账号池积分包，按临期紧急度 + 可用账号数（兼顾分摊速度）打分，给出 3+ 个候选模型，每项标注优先账号、到期时间、可用账号数与理由。接口 GET /api/recommendations（60 秒缓存）与 POST /api/recommendations/refresh。推荐窗口默认 30 天，独立于路由策略的 3 天应急窗口。",
+      "module": "platform",
+      "entry_files": [
+        "platform/apps/server/src/recommendations.ts",
+        "platform/packages/ui/src/RecommendationsPanel.tsx"
+      ],
+      "test_files": [
+        "platform/apps/server/test/recommendations.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-18T02:57:43.392Z",
+      "updated": "2026-11-18T02:57:43.392Z"
+    },
+    {
+      "id": "F-018",
+      "name": "F-022 密钥池全量托管（自定义提供商）",
+      "description": "把外部密钥池迁入 Coding Hub：Agent2API 自定义 provider + 账号池托管多把上游 key（引擎按优先级轮换），控制台「配置 → 自定义提供商」面板支持新建/追加 key/拉取并保存模型清单/删除。已托管：书端 OpenXLab(21 key)、讯飞(2)、LyRouter(1)、sim密钥池(本地代理入口)。",
+      "module": "platform",
+      "entry_files": [
+        "platform/packages/ui/src/CustomProvidersPanel.tsx",
+        "platform/apps/server/src/routes.ts"
+      ],
+      "test_files": [
+        "platform/apps/server/test/recommendations.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-18T03:42:05.798Z",
+      "updated": "2026-11-18T03:42:05.798Z"
     }
   ]
 }
