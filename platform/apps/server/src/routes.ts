@@ -26,6 +26,10 @@ function engineError(reply: FastifyReply, error: unknown): void {
   reply.code(502).send({ error: message });
 }
 
+function count(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
 export function requireAdmin(service: PlatformService) {
   return async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
     if (!authenticateAdmin(request, service)) unauthorized(reply);
@@ -117,6 +121,11 @@ export function registerControlRoutes(app: FastifyInstance, service: PlatformSer
 
   app.post("/api/routing-policy/run", async () => service.routingPolicy.runNow());
 
+  // 每日推荐：GET 走 60 秒缓存，POST 强制重算（控制台「刷新」按钮）。
+  app.get("/api/recommendations", async () => service.recommendationEngine.snapshot(false));
+
+  app.post("/api/recommendations/refresh", async () => service.recommendationEngine.snapshot(true));
+
   app.get("/api/usage", async (request) => {
     const query = request.query as { engine?: string; limit?: string };
     const engine = query.engine && ENGINE_IDS.has(query.engine as EngineId) ? (query.engine as EngineId) : undefined;
@@ -141,6 +150,158 @@ export function registerControlRoutes(app: FastifyInstance, service: PlatformSer
   app.get("/api/agent2api/providers", async (_request, reply) => {
     try {
       return { providers: await service.adapters.agent2api.providerOptions() };
+    } catch (error) {
+      return engineError(reply, error);
+    }
+  });
+
+  // ── 自定义提供商（密钥池托管入口：一个 provider 可挂多把 key）────────
+
+  app.get("/api/agent2api/custom-providers", async (_request, reply) => {
+    try {
+      const providers = await service.adapters.agent2api.customProviders();
+      const accounts = await service.adapters.agent2api.accountRecords();
+      return {
+        providers: providers.map((provider) => ({
+          ...provider,
+          accountCount: accounts.filter((account) => String(account.provider) === String(provider.id)).length,
+        })),
+      };
+    } catch (error) {
+      return engineError(reply, error);
+    }
+  });
+
+  app.post("/api/agent2api/custom-providers", async (request, reply) => {
+    const body = jsonBody<{ name?: string; baseUrl?: string; apiKey?: string; protocol?: string }>(request);
+    const name = body.name?.trim();
+    const baseUrl = body.baseUrl?.trim();
+    if (!name || !baseUrl) return reply.code(400).send({ error: "name and baseUrl required" });
+    try {
+      const result = await service.adapters.agent2api.createCustomProvider({
+        name,
+        baseUrl,
+        apiKey: body.apiKey?.trim() ?? "",
+        protocol: body.protocol ?? "chat_completions",
+      });
+      await service.aggregator.tick();
+      service.refreshEngineCatalog();
+      return result;
+    } catch (error) {
+      return engineError(reply, error);
+    }
+  });
+
+  app.post("/api/agent2api/custom-providers/models", async (request, reply) => {
+    const body = jsonBody<{ providerId?: string; models?: Array<Record<string, unknown>> }>(request);
+    const providerId = body.providerId?.trim();
+    if (!providerId) return reply.code(400).send({ error: "providerId required" });
+    if (!Array.isArray(body.models)) return reply.code(400).send({ error: "models must be an array" });
+    try {
+      const result = await service.adapters.agent2api.setCustomModels(providerId, body.models);
+      service.refreshEngineCatalog();
+      return result;
+    } catch (error) {
+      return engineError(reply, error);
+    }
+  });
+
+  app.post("/api/agent2api/custom-providers/fetch-models", async (request, reply) => {
+    const body = jsonBody<{ providerId?: string }>(request);
+    const providerId = body.providerId?.trim();
+    if (!providerId) return reply.code(400).send({ error: "providerId required" });
+    try {
+      return await service.adapters.agent2api.fetchCustomModels(providerId);
+    } catch (error) {
+      return engineError(reply, error);
+    }
+  });
+
+  app.post("/api/agent2api/custom-providers/remove", async (request, reply) => {
+    const body = jsonBody<{ providerId?: string }>(request);
+    const providerId = body.providerId?.trim();
+    if (!providerId) return reply.code(400).send({ error: "providerId required" });
+    try {
+      const result = await service.adapters.agent2api.removeCustomProvider(providerId);
+      await service.aggregator.tick();
+      service.refreshEngineCatalog();
+      return result;
+    } catch (error) {
+      return engineError(reply, error);
+    }
+  });
+
+  // ── 模型别名（透传 Agent2API mapping，改动立即对所有客户端生效）──────
+
+  app.get("/api/agent2api/model-mappings", async (_request, reply) => {
+    try {
+      return { mappings: await service.adapters.agent2api.modelMappings() };
+    } catch (error) {
+      return engineError(reply, error);
+    }
+  });
+
+  app.post("/api/agent2api/model-mappings", async (request, reply) => {
+    const body = jsonBody<{ provider?: string; target?: string; alias?: string }>(request);
+    const provider = body.provider?.trim();
+    const target = body.target?.trim();
+    const alias = body.alias?.trim();
+    if (!provider || !target || !alias) {
+      return reply.code(400).send({ error: "provider, target and alias required" });
+    }
+    try {
+      await service.adapters.agent2api.addModelMapping({ provider, target, alias });
+      // The engine resolves aliases on the next request, but the control
+      // plane caches the merged catalog for bare-name lookups — drop that cache
+      // so /gw/v1/models and routing candidates see the new name immediately.
+      service.refreshEngineCatalog();
+      return { ok: true };
+    } catch (error) {
+      return engineError(reply, error);
+    }
+  });
+
+  app.post("/api/agent2api/model-mappings/remove", async (request, reply) => {
+    const body = jsonBody<{ provider?: string; target?: string; alias?: string }>(request);
+    const provider = body.provider?.trim();
+    const target = body.target?.trim();
+    const alias = body.alias?.trim();
+    if (!provider || !target || !alias) {
+      return reply.code(400).send({ error: "provider, target and alias required" });
+    }
+    try {
+      await service.adapters.agent2api.removeModelMapping({ provider, target, alias });
+      service.refreshEngineCatalog();
+      return { ok: true };
+    } catch (error) {
+      return engineError(reply, error);
+    }
+  });
+
+  // ── 模型目录同步（让引擎实拉上游清单，新模型随后进入 /v1/models）────────
+
+  app.post("/api/agent2api/models/refresh", async (_request, reply) => {
+    try {
+      const result = await service.adapters.agent2api.refreshModels();
+      const rows = Array.isArray(result.results) ? result.results : [];
+      // The engine rewrote its catalog just now; drop the control plane's merged
+      // cache too, otherwise the button looks like it did nothing for up to a minute.
+      service.refreshEngineCatalog();
+      return {
+        ok: true,
+        refreshed: count(result.refreshed),
+        skipped: count(result.skipped),
+        failed: count(result.failed),
+        total: Array.isArray(result.models) ? result.models.length : 0,
+        results: rows
+          .filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object")
+          .map((row) => ({
+            provider: String(row.provider ?? ""),
+            label: String(row.providerLabel ?? row.provider ?? ""),
+            status: String(row.status ?? ""),
+            message: String(row.message ?? ""),
+          })),
+      };
     } catch (error) {
       return engineError(reply, error);
     }
@@ -538,10 +699,12 @@ export function registerControlRoutes(app: FastifyInstance, service: PlatformSer
     }
   });
 
+  // Refresh with a before→after diff so the console can show concrete numbers.
+  // The engine response shape is unchanged; `changes` is appended.
   app.post("/api/agent2api/accounts/:id/refresh", async (request, reply) => {
     const { id } = request.params as { id: string };
     try {
-      const result = await service.adapters.agent2api.refreshUsage(id);
+      const result = await service.adapters.agent2api.refreshUsageDetailed(id);
       await service.aggregator.tick();
       return result;
     } catch (error) {
@@ -551,9 +714,49 @@ export function registerControlRoutes(app: FastifyInstance, service: PlatformSer
 
   app.post("/api/agent2api/usage/refresh", async (_request, reply) => {
     try {
-      const result = await service.adapters.agent2api.refreshUsage();
+      const result = await service.adapters.agent2api.refreshUsageDetailed();
       await service.aggregator.tick();
       return result;
+    } catch (error) {
+      return engineError(reply, error);
+    }
+  });
+
+  // ── Agent2API check-in status / ledger (engine-aggregated views) ─────
+
+  app.get("/api/agent2api/checkin-center", async (_request, reply) => {
+    try {
+      return await service.adapters.agent2api.checkinCenter();
+    } catch (error) {
+      return engineError(reply, error);
+    }
+  });
+
+  app.get("/api/agent2api/checkin-records", async (request, reply) => {
+    const query = (request.query ?? {}) as Record<string, unknown>;
+    const intParam = (key: string): number | undefined => {
+      const raw = query[key];
+      if (raw === undefined || raw === "") return undefined;
+      const value = Number(raw);
+      return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : undefined;
+    };
+    const textParam = (key: string): string | undefined => {
+      const raw = query[key];
+      return typeof raw === "string" && raw.trim() ? raw.trim() : undefined;
+    };
+    // Same clamp as the engine's own query parsing (1..1000, default 200).
+    const limit = Math.min(Math.max(intParam("limit") ?? 200, 1), 1000);
+    try {
+      return await service.adapters.agent2api.checkinRecords({
+        limit,
+        offset: intParam("offset"),
+        outcome: textParam("outcome"),
+        kind: textParam("kind"),
+        provider: textParam("provider"),
+        keyword: textParam("keyword"),
+        start: intParam("start"),
+        end: intParam("end"),
+      });
     } catch (error) {
       return engineError(reply, error);
     }

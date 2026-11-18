@@ -5,7 +5,7 @@
 - 一个控制台：引擎状态、统一 Token、模型路由、账号台账、额度快照、用量看板
 - 一个统一入口：`/gw/v1/*` 同时兼容 OpenAI Chat/Responses、Anthropic Messages；按模型路由到两个引擎
 - 账号池操作：新增/启停/删除、签到、刷新余额，直接在控制台调用 Agent2API 的 HTTP API
-- 每日签到：总开关、定时任务、WorkBuddy 一键 00:01 任务、立即执行与最近结果
+- 每日签到：总开关、定时任务、WorkBuddy 一键 12:00 任务、立即执行与最近结果
 - 扩展管理：Agent2API 插件安装/更新/停用/卸载；Magpie Profiles、供应商、路由组、Agent 字段
 - 排障开关：可选的网关请求/响应正文捕获，默认关闭、按天自动清理
 - 两个引擎保持独立进程、独立数据目录：升级互不影响，凭证不复制
@@ -162,6 +162,22 @@ export ANTHROPIC_API_KEY=cp_xxx
 
 > 引擎的全局路由设置（控制台 → 引擎原生面板）会被这里的 per-model 配置覆盖。要整体改用轮询，把 `PLATFORM_ROUTING_SPREAD_STRATEGY` 设成 `rotate`，而不是去改引擎。
 
+### 每日推荐（总览页）
+
+总览页的「今日推荐」把同一批事实翻译成给人看的候选清单：哪个模型、优先走哪些账号、为什么。
+
+- 只读 Agent2API 账号池的积分包（`remain` / `expireAt`），不主动请求供应商。
+- 排序 = 临期积分紧急度（0.5）+ 可用账号数（0.3，兼顾分摊速度）+ 临期积分量（0.2）。
+- 有临期时只推荐确实有临期账号可用的模型；候选不足时用「纯分摊」候选补齐，保证有得选。
+- 推荐窗口默认 30 天，独立于路由策略的 3 天应急窗口——窗口太短会让大部分日子都退化成「无临期」。
+- 接口：`GET /api/recommendations`（60 秒缓存）、`POST /api/recommendations/refresh`（强制重算）。
+
+| 环境变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `PLATFORM_RECOMMEND_WINDOW_DAYS` | `30` | 推荐窗口：多少天内到期的积分算「临期」 |
+| `PLATFORM_RECOMMEND_LIMIT` | `5` | 推荐候选数（前端至少展示 3 个） |
+| `PLATFORM_RECOMMEND_MAX_MODELS` | `200` | 每次评估的模型上限（控制引擎压力） |
+
 ## 账号与额度
 
 - 账号列表、启停、删除、签到、刷新余额都在控制台“账号”页完成；控制面调用 Agent2API 自己的 HTTP API，不直接改它的 SQLite。
@@ -171,10 +187,64 @@ export ANTHROPIC_API_KEY=cp_xxx
 - “刷新余额”按钮会显式触发供应商查询：Agent2API 走 `/api/accounts/usage`，Magpie 走 `/v1/magpie/quotas/refresh`。自动轮询仍然只读缓存，避免后台反复请求供应商。
 - 两个引擎的账号删除/停用会在下一次轮询后同步到控制面；引擎不可达时保留最后一次快照，避免看板突然清零。
 
+### 接入秒悟 Meoo 账号（命令行一键）
+
+Meoo 的模型出口（`api.meoo.host` 的 OpenAI compatible-mode）只认「项目服务 AK」，而该 AK 只能从某个已开通云服务的 Meoo 项目里取。仓库自带的接入脚本把整套流程做成了一条命令：
+
+```bash
+cd F:\token管理工厂\platform
+npm run meoo          # 等价于 node scripts/onboard.mjs meoo
+```
+
+流程：自动打开 Meoo 授权页 → 你完成阿里云登录与授权 → 脚本先找该账号**已开通云服务的现有项目**（找到就直接取项目服务 AK），没有才新建项目并开通云服务 → 注册进账号池（自定义提供商「秒悟 Meoo」）并复核。
+
+可选参数：
+
+| 参数 | 说明 |
+| --- | --- |
+| `--ak <meoo_ak_>` | 已有用户 API Key 时跳过浏览器登录（会先验证 Key 有效性） |
+| `--no-open` | 只打印授权链接，不自动打开系统浏览器 |
+| `--name <名字>` | 覆盖账号名（默认「秒悟 Meoo N」） |
+| `--project <名字>` | 覆盖 Meoo 项目名（默认 `coding-hub`） |
+| `--timeout <秒>` | 授权等待上限，默认 600 |
+
+注意：
+
+- **必须在本机运行**：授权回调走 `127.0.0.1` 本地端口，远程服务器上无法完成。
+- 每个阿里云账号对应一个 Meoo 项目；**免费版云服务上限 1 个**，所以脚本会优先复用账号下已开通云的项目，不会重复建实例（新建只发生在账号还没有任何云项目时）。
+- OAuth 令牌只在进程内存中用一次，不落盘；每次运行都是一次全新登录。
+- 复用 Meoo 官方 CLI 的公开 `client_id` 与 `cli.compat` scope（官方不允许自助注册 OAuth 应用）。
+- 仅限内部自用；Meoo 服务条款禁止转售/分发与未授权自动化。
+
+### 接入 ModelBest（OCR 质量评估等，命令行一键）
+
+ModelBest 的模型（含 OCR 质量评估 `MiniCPM-OCR-Jev`）走 OpenAI 兼容 Chat Completions，用平台自带的接入脚本一条命令入池：
+
+```bash
+cd F:\token管理工厂\platform
+node scripts/onboard.mjs modelbest --key <sk-live-…> [--key <sk-live-…> …] [--name <账号名>]
+```
+
+流程：逐把向上游校验 key → 写入本地池配置 `D:\密钥\modelbest-pool\pool.json`（按值去重、热重载）→ 确保自定义提供商「ModelBest」指向本地池代理并建好账号 → 登记上游模型清单与别名。重复执行是幂等的。
+
+| 参数 | 说明 |
+| --- | --- |
+| `--key <sk-live-…>` | 上游 API Key，可重复传入多把（每把都会先验证） |
+| `--name <名字>` | 仅在需要补建账号时使用（默认「ModelBest 1」） |
+| `MODELBEST_POOL_FILE` | 环境变量，覆盖默认池配置文件路径 |
+
+调用：`pool/modelbest-ocr-jev`（别名）或 `pool/MiniCPM-OCR-Jev`（原始 ID）。
+
+**为什么中间要过一层本地池代理**：Agent2API 对自定义提供商出站时会无条件把 `stream` 改写为 `true`，而 ModelBest 的 OCR 端点不支持 SSE——它在 `stream=true` 时返回 `Content-Type: text/event-stream` 却带单包裸 JSON，引擎按 SSE 解析取不到增量，回给客户端就是空内容。`D:\密钥\modelbest-pool\proxy.mjs`（默认端口 8795）负责强制以 `stream=false` 调上游、把整包结果改写成标准 delta chunk 帧回给引擎，并做多 key 轮转与失败熔断。
+
+- 代理必须常驻，否则 `pool/*` 的 ModelBest 调用会失败；`onboard.mjs modelbest` 会检测并在离线时提示启动命令。
+- 真实 `sk-live-` 密钥只放在池配置里（与 `D:\密钥\*-pool` 约定一致），引擎账号持的是池共享密钥。
+- 用量观察看代理的 `/stats`，引擎侧不再按上游 key 分别统计。
+
 ## 定时签到
 
 - “账号”页的“定时签到”面板直接管理 Agent2API 的调度器：总开关、每条任务的时间/Provider/启用状态、立即执行、删除。
-- WorkBuddy 可以一键创建“每日 00:01 签到”任务；前提是已安装 Provider 插件并登录 WorkBuddy 账号，否则按钮不可用并给出提示。
+- WorkBuddy 可以一键创建“每日 12:00 签到”任务；前提是已安装 Provider 插件并登录 WorkBuddy 账号，否则按钮不可用并给出提示。
 - 调度由 Agent2API 进程执行：控制面/引擎需要在该时刻保持运行；控制面关闭后不会代替引擎签到。
 - 签到失败、当天补签和重试策略由 Agent2API 自己处理；控制台展示最近结果和下次执行时间。
 
@@ -184,6 +254,13 @@ export ANTHROPIC_API_KEY=cp_xxx
 - Magpie 的 Profiles 可以保存当前配置、应用、重命名、删除；供应商和路由组用 JSON 编辑，提交给 Magpie 校验。
 - 编辑已有 Magpie 供应商时，密钥字段会留空；留空表示保留原密钥，填写新值才会替换。
 - Magpie Agent 没有创建/删除接口，只能修改已检测到的字段或重新扫描；完整的 Agent 接线页面仍在原生面板。
+
+## 模型别名
+
+- “设置 → 模型别名”集中管理 Agent2API 的模型映射：把客户端仍在使用的旧模型名指向引擎里的现有模型（例如 `hy4free` → `workbuddy/hy4std`）。
+- 添加/删除立即生效，不需要重启引擎或修改客户端；别名会出现在 `/gw/v1/models` 的模型目录里。
+- 映射由 Agent2API 持久化，控制面只做透传、不复制引擎数据；默认绑定的原 ID 不能删除，自定义提供商（`custom-*`）的映射仍在 Agent2API 面板维护。
+- 典型场景：上游改名/下线导致调用返回 404 `model_not_found` 时，加一条映射即可恢复旧客户端配置。
 
 ## 端口
 
@@ -280,4 +357,6 @@ npm run build            # UI + 服务端 + 桌面服务 bundle
 npm run build:desktop    # 便携式 Windows 桌面 ZIP
 npm run build:server-zip # 免安装 Windows 服务器 ZIP
 npm run dev              # 开发模式
+npm run onboard -- list  # 查看各 provider 的接入方式与账号数
+npm run meoo             # 接入一个秒悟 Meoo 账号（浏览器授权，自动托管）
 ```

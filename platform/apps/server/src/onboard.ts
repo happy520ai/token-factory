@@ -44,24 +44,32 @@ export interface OnboardStatus {
   error?: string;
 }
 
-/** 引擎能直接建账号的 provider（只认令牌）。 */
+/**
+ * 引擎只认令牌 / 凭证的 provider。
+ *
+ * 名单以引擎 `/api/session/login/start` 的实测结论为准（2026-11-17）：
+ * - modelscope(-intl)：明确返回「该提供商没有实现登录」；
+ * - autoclaw(-intl)：返回「没有网页授权登录，请改用手机验证码或填写凭证」，
+ *   控制面未封装其短信流程，只能按凭证接入；
+ * - astudio：返回「这条登录方式已不再提供」；
+ * - qwenwork-intl：返回「未知的提供商」，引擎登录模块不认识，保守按令牌处理。
+ */
 const TOKEN_ONLY = new Set([
   "modelscope",
   "modelscope-intl",
-  "zcode",
-  "zcode-intl",
   "autoclaw",
   "autoclaw-intl",
-  "officeace",
   "astudio",
-  "qwenwork",
-  "codearts",
-  "atomcode",
-  "lobsterai",
-  "doubaowork",
+  "qwenwork-intl",
 ]);
 
-/** 引擎实现了网页/设备授权登录的 provider。 */
+/**
+ * 引擎实现了网页/设备授权登录的 provider。
+ *
+ * 2026-11-17 逐个实测：以下 provider 调 `/api/session/login/start` 均返回了
+ * 真实授权 URL（qwenwork 另经完整 OAuth 落库验证）。新增 provider 前请先实测，
+ * 不要凭插件清单推断——清单只说明「装了插件」，不代表实现了登录。
+ */
 const OAUTH_CAPABLE = new Set([
   "workbuddy",
   "workbuddy-intl",
@@ -71,6 +79,14 @@ const OAUTH_CAPABLE = new Set([
   "raccoon",
   "kuku",
   "catpaw",
+  "zcode",
+  "zcode-intl",
+  "officeace",
+  "qwenwork",
+  "codearts",
+  "atomcode",
+  "lobsterai",
+  "doubaowork",
 ]);
 
 /** 手机号 + 短信验证码登录的 provider（需要用户提供手机号并收码）。 */

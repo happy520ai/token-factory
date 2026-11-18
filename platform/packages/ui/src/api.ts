@@ -96,11 +96,22 @@ export interface QuotaRecord {
   balance?: string;
   error?: string;
   windows: QuotaWindow[];
+  updatedAt?: number | null;
 }
 
 export interface QuotaSnapshot {
   updatedAt: number;
   items: QuotaRecord[];
+}
+
+export interface CustomProvider {
+  id: string;
+  name: string;
+  baseUrl: string;
+  protocol?: string;
+  enabled?: boolean;
+  models?: Array<Record<string, unknown>>;
+  accountCount?: number;
 }
 
 export interface Agent2ApiProvider {
@@ -109,6 +120,29 @@ export interface Agent2ApiProvider {
   count: number;
   category?: string;
   source?: string;
+}
+
+/** A model advertised by the merged gateway catalog (`GET /api/models`). */
+export interface CatalogModel {
+  id: string;
+  name?: string;
+  ownedBy?: string;
+  /** Upstream declares a selectable reasoning effort. */
+  supportsReasoning?: boolean;
+  /** Selectable levels, normalised across engines (low/medium/high/xhigh/max…). */
+  reasoningLevels?: string[];
+  reasoningSource?: string;
+}
+
+export interface ModelMapping {
+  alias: string;
+  target: string;
+  provider: string;
+  enabled: boolean;
+  carried?: boolean;
+  dangling?: boolean;
+  isDefault?: boolean;
+  reasoning?: string | null;
 }
 
 export interface OnboardOAuthStart {
@@ -294,6 +328,62 @@ export interface CheckinState {
   [key: string]: unknown;
 }
 
+/** One account's daily check-in state, grouped by provider. */
+export interface CheckinAccount {
+  id: string;
+  name: string;
+  available?: boolean;
+  checkinAt?: number | null;
+  checkedInToday?: boolean;
+  streakDays?: number;
+  edition?: string | null;
+}
+
+export interface CheckinProviderGroup {
+  id: string;
+  label: string;
+  accounts: CheckinAccount[];
+  doneCount: number;
+  totalCount: number;
+}
+
+export interface CheckinCenter {
+  daily: {
+    providers: CheckinProviderGroup[];
+    outOfScope: Array<{ label: string; reason: string; count: number }>;
+    todayDone: number;
+    todayEligible: number;
+  };
+  [key: string]: unknown;
+}
+
+/** Per-attempt check-in ledger row (engine view). */
+export interface CheckinRecordItem {
+  rowId?: number;
+  ts: number;
+  accountId?: string;
+  accountName?: string;
+  provider?: string;
+  providerId?: string;
+  source?: string;
+  outcome?: string;
+  reason?: string;
+  message?: string;
+  error?: string;
+  keptActive?: boolean;
+}
+
+/** Quota reading before/after one manual refresh (backend-computed diff). */
+export interface UsageChangeItem {
+  engineId: string;
+  name: string;
+  provider: string;
+  before: string;
+  after: string;
+  changed: boolean;
+  error?: string;
+}
+
 export interface RoutingPolicyModel {
   model: string;
   strategy: "order" | "rotate";
@@ -313,6 +403,35 @@ export interface RoutingPolicySnapshot {
   updatedAt: number | null;
   expiring: Array<{ id: string; name: string; provider: string; expiresAt: number }>;
   models: RoutingPolicyModel[];
+}
+
+export interface RecommendedAccount {
+  id: string;
+  name: string;
+  provider: string;
+  remaining: number;
+  expiresAt: number;
+}
+
+export interface RecommendedModel {
+  model: string;
+  providers: string[];
+  reason: string;
+  score: number;
+  urgency: number;
+  availableAccounts: number;
+  expiringAccounts: RecommendedAccount[];
+  soonestExpiry: number | null;
+  mode: "expiry" | "spread";
+}
+
+export interface RecommendationsSnapshot {
+  generatedAt: number;
+  mode: "expiry" | "spread";
+  expiryDays: number;
+  items: RecommendedModel[];
+  expiringAccounts: number;
+  note: string;
 }
 
 export interface MagpieState {
@@ -376,7 +495,7 @@ export const api = {
   accounts: () => request<{ accounts: AccountRecord[] }>("/api/accounts"),
   quotas: () => request<{ magpie: QuotaSnapshot | null; agent2api: QuotaSnapshot | null }>("/api/quotas"),
   usage: () => request<{ daily: UsageDay[]; summaries: Record<string, unknown> }>("/api/usage"),
-  models: () => request<{ data: Array<{ id: string; name?: string; ownedBy?: string }> }>("/api/models"),
+  models: () => request<{ data: CatalogModel[] }>("/api/models"),
   tokens: () => request<{ tokens: TokenRecord[] }>("/api/tokens"),
   createToken: (name: string) =>
     request<{ token: string; record: TokenRecord }>("/api/tokens", { method: "POST", body: JSON.stringify({ name }) }),
@@ -397,8 +516,51 @@ export const api = {
   events: () => request<{ events: Array<{ ts: number; level: string; scope: string; message: string }> }>("/api/events"),
   routingPolicy: () => request<RoutingPolicySnapshot>("/api/routing-policy"),
   runRoutingPolicy: () => request<RoutingPolicySnapshot>("/api/routing-policy/run", { method: "POST" }),
+  recommendations: () => request<RecommendationsSnapshot>("/api/recommendations"),
+  refreshRecommendations: () =>
+    request<RecommendationsSnapshot>("/api/recommendations/refresh", { method: "POST" }),
 
   agent2apiProviders: () => request<{ providers: Agent2ApiProvider[] }>("/api/agent2api/providers"),
+  customProviders: () => request<{ providers: CustomProvider[] }>("/api/agent2api/custom-providers"),
+  createCustomProvider: (input: { name: string; baseUrl: string; apiKey?: string; protocol?: string }) =>
+    request("/api/agent2api/custom-providers", { method: "POST", body: JSON.stringify(input) }),
+  saveCustomModels: (providerId: string, models: Array<Record<string, unknown>>) =>
+    request("/api/agent2api/custom-providers/models", {
+      method: "POST",
+      body: JSON.stringify({ providerId, models }),
+    }),
+  fetchCustomModels: (providerId: string) =>
+    request<{ models: string[] }>("/api/agent2api/custom-providers/fetch-models", {
+      method: "POST",
+      body: JSON.stringify({ providerId }),
+    }),
+  removeCustomProvider: (providerId: string) =>
+    request("/api/agent2api/custom-providers/remove", {
+      method: "POST",
+      body: JSON.stringify({ providerId }),
+    }),
+  addCustomAccount: (input: { provider: string; apiKey: string; name?: string }) =>
+    request("/api/agent2api/accounts", { method: "POST", body: JSON.stringify(input) }),
+  agent2apiModelMappings: () => request<{ mappings: ModelMapping[] }>("/api/agent2api/model-mappings"),
+  addAgent2ApiModelMapping: (input: { provider: string; target: string; alias: string }) =>
+    request<{ ok: boolean }>("/api/agent2api/model-mappings", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  removeAgent2ApiModelMapping: (input: { provider: string; target: string; alias: string }) =>
+    request<{ ok: boolean }>("/api/agent2api/model-mappings/remove", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  refreshAgent2ApiModels: () =>
+    request<{
+      ok: boolean;
+      refreshed: number;
+      skipped: number;
+      failed: number;
+      total: number;
+      results: Array<{ provider: string; label: string; status: string; message: string }>;
+    }>("/api/agent2api/models/refresh", { method: "POST" }),
   createAgent2ApiAccount: (input: { provider: string; name?: string; fields?: Record<string, unknown> }) =>
     request<Record<string, unknown>>("/api/agent2api/accounts", {
       method: "POST",
@@ -500,6 +662,32 @@ export const api = {
     request<Record<string, unknown>>(`/api/agent2api/accounts/${encodeURIComponent(id)}/refresh`, { method: "POST" }),
   refreshAllAgent2ApiAccounts: () =>
     request<Record<string, unknown>>("/api/agent2api/usage/refresh", { method: "POST" }),
+
+  checkinCenter: () => request<CheckinCenter>("/api/agent2api/checkin-center"),
+  checkinRecords: (params: {
+    limit?: number;
+    offset?: number;
+    outcome?: string;
+    kind?: string;
+    provider?: string;
+    keyword?: string;
+    start?: number;
+    end?: number;
+  } = {}) => {
+    const query = new URLSearchParams();
+    if (params.limit !== undefined) query.set("limit", String(params.limit));
+    if (params.offset !== undefined) query.set("offset", String(params.offset));
+    if (params.outcome) query.set("outcome", params.outcome);
+    if (params.kind) query.set("kind", params.kind);
+    if (params.provider) query.set("provider", params.provider);
+    if (params.keyword) query.set("keyword", params.keyword);
+    if (params.start !== undefined) query.set("start", String(params.start));
+    if (params.end !== undefined) query.set("end", String(params.end));
+    const suffix = query.toString();
+    return request<{ records: CheckinRecordItem[]; total: number }>(
+      `/api/agent2api/checkin-records${suffix ? `?${suffix}` : ""}`,
+    );
+  },
 
   checkinSchedules: () => request<CheckinState>("/api/agent2api/checkin-schedules"),
   saveCheckinSchedule: (input: {

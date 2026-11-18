@@ -169,13 +169,13 @@ export default function CheckinSchedulePanel() {
       const next = await api.saveCheckinSchedule({
         ...(existing ? { id: existing.id } : {}),
         label: "WorkBuddy 每日签到",
-        time: "00:01",
+        time: "12:00",
         enabled: true,
         providers: workbuddyProviders,
       });
       setState(next);
       setState(await api.setAutoCheckin(true));
-      setNotice("已创建并启用 WorkBuddy 每日 00:01 签到。请确认 WorkBuddy 账号仍处于登录状态。");
+      setNotice("已创建并启用 WorkBuddy 每日 12:00 签到。请确认 WorkBuddy 账号仍处于登录状态。");
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -214,7 +214,7 @@ export default function CheckinSchedulePanel() {
           <button
             className="secondary"
             disabled={busy !== null || !workbuddyAvailable}
-            title={workbuddyAvailable ? "创建 WorkBuddy 每日 00:01 签到" : "先安装 Provider 插件并启用 WorkBuddy"}
+            title={workbuddyAvailable ? "创建 WorkBuddy 每日 12:00 签到" : "先安装 Provider 插件并启用 WorkBuddy"}
             onClick={() => void quickWorkBuddy()}
           >
             {busy === "workbuddy" ? "创建中…" : "一键开启 WorkBuddy 每日签到"}

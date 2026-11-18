@@ -4,17 +4,26 @@ import Benefits from "./Benefits.js";
 import GrowthPanel from "./GrowthPanel.js";
 import OnboardingPanel from "./OnboardingPanel.js";
 import CheckinSchedulePanel from "./CheckinSchedulePanel.js";
+import CheckinRecordsPanel from "./CheckinRecordsPanel.js";
 import GatewayDebugPanel from "./GatewayDebugPanel.js";
+import ModelMappingsPanel from "./ModelMappingsPanel.js";
 import MagpieConfig from "./MagpieConfig.js";
 import RoutingPolicyPanel from "./RoutingPolicyPanel.js";
+import RecommendationsPanel from "./RecommendationsPanel.js";
+import CustomProvidersPanel from "./CustomProvidersPanel.js";
 import {
   api,
   type AccountRecord,
   type Agent2ApiProvider,
+  type CheckinAccount,
+  type CheckinCenter,
   type EngineStatus,
+  type CatalogModel,
+  type ModelMapping,
   type QuotaRecord,
   type RouteRecord,
   type StatusResponse,
+  type UsageChangeItem,
   type UsageDay,
 } from "./api.js";
 
@@ -28,7 +37,7 @@ const PAGES: Array<{ id: Page; label: string; hint: string }> = [
   { id: "config", label: "配置", hint: "Agent2API 插件与 Magpie 配置" },
   { id: "gateway", label: "网关", hint: "客户端 Token、模型路由与模型目录" },
   { id: "usage", label: "用量", hint: "两侧用量归一化后的日报" },
-  { id: "settings", label: "设置", hint: "调试日志与运行路径" },
+  { id: "settings", label: "设置", hint: "调试日志、模型别名与运行路径" },
 ];
 
 export default function App() {
@@ -210,6 +219,8 @@ function Overview({ status }: { status: StatusResponse }) {
         </div>
       </div>
 
+      <RecommendationsPanel />
+
       <div className="cards two">
         <UsageSummary title="Magpie 用量" data={m} />
         <UsageSummary title="Agent2API 用量" data={a} />
@@ -390,6 +401,7 @@ function Accounts() {
   const [accounts, setAccounts] = useState<AccountRecord[]>([]);
   const [quotas, setQuotas] = useState<QuotaRecord[]>([]);
   const [quotaAt, setQuotaAt] = useState<number | null>(null);
+  const [checkin, setCheckin] = useState<CheckinCenter | null>(null);
   const [filter, setFilter] = useState("all");
   const [providers, setProviders] = useState<Agent2ApiProvider[]>([]);
   const [showCreate, setShowCreate] = useState(false);
@@ -416,18 +428,57 @@ function Accounts() {
   useEffect(() => stopOAuthPolling, [stopOAuthPolling]);
 
   const load = useCallback(async () => {
-    const [accountData, quotaData] = await Promise.all([api.accounts(), api.quotas()]);
+    // checkin-center is engine-aggregated and free; an older engine without it
+    // shouldn't blank the accounts/quotas snapshot, so its failure is ignored.
+    const [accountData, quotaData, checkinData] = await Promise.all([
+      api.accounts(),
+      api.quotas(),
+      api.checkinCenter().catch(() => null),
+    ]);
     setAccounts(accountData.accounts);
     setQuotas([...(quotaData.magpie?.items ?? []), ...(quotaData.agent2api?.items ?? [])]);
     const stamps = [quotaData.magpie?.updatedAt, quotaData.agent2api?.updatedAt].filter(
       (value): value is number => Boolean(value),
     );
     setQuotaAt(stamps.length ? Math.max(...stamps) : null);
+    if (checkinData) setCheckin(checkinData);
   }, []);
 
   useEffect(() => {
     void load().catch((e: Error) => setError(e.message));
+    const timer = setInterval(() => {
+      void load().catch(() => {
+        /* keep the last good snapshot; polling errors shouldn't flash */
+      });
+    }, 30_000);
+    return () => clearInterval(timer);
   }, [load]);
+
+  const checkinMap = useMemo(() => {
+    const map = new Map<string, CheckinAccount>();
+    for (const group of checkin?.daily.providers ?? []) {
+      for (const account of group.accounts) map.set(account.id, account);
+    }
+    return map;
+  }, [checkin]);
+
+  // Out-of-scope accounts are mostly "没有签到链路" noise; aggregate by reason
+  // so one line explains them instead of listing every provider.
+  const outOfScopeText = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of checkin?.daily.outOfScope ?? []) {
+      counts.set(item.reason, (counts.get(item.reason) ?? 0) + item.count);
+    }
+    const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
+    if (!total) return null;
+    const reasons = [...counts.entries()]
+      .sort((left, right) => right[1] - left[1])
+      .slice(0, 3)
+      .map(([reason, count]) => `${reason} ${count}`)
+      .join("、");
+    const hidden = counts.size > 3 ? " 等" : "";
+    return `共 ${total} 个（${reasons}${hidden}）`;
+  }, [checkin]);
 
   const openCreate = async () => {
     setShowCreate(true);
@@ -631,7 +682,30 @@ function Accounts() {
       {error ? <p className="error-text">{error}</p> : null}
       {notice ? <p className="notice">{notice}</p> : null}
 
+      {checkin ? (
+        <>
+          <div className="row wrap">
+            <span
+              className={`badge ${
+                checkin.daily.todayEligible > 0 && checkin.daily.todayDone >= checkin.daily.todayEligible
+                  ? "running"
+                  : "starting"
+              }`}
+            >
+              今日已签 {checkin.daily.todayDone}/{checkin.daily.todayEligible}
+            </span>
+            {checkin.daily.providers.map((group) => (
+              <span key={group.id} className="muted small">
+                {group.label} {group.doneCount}/{group.totalCount}
+              </span>
+            ))}
+          </div>
+          {outOfScopeText ? <p className="muted small">不在签到范围：{outOfScopeText}</p> : null}
+        </>
+      ) : null}
+
       <CheckinSchedulePanel />
+      <CheckinRecordsPanel />
 
       {showCreate ? (
         <form className="panel" onSubmit={(event) => void createAccount(event)}>
@@ -756,9 +830,14 @@ function Accounts() {
                     </div>
                   </td>
                   <td>{item.kind}</td>
-                  <td className="small">
-                    {item.windows.length ? item.windows.map((window) => quotaText(window)).join(" · ") : "—"}
-                    {item.balance ? ` · ${item.balance}` : ""}
+                  <td>
+                    <div className="small">
+                      {item.windows.length ? item.windows.map((window) => quotaText(window)).join(" · ") : "—"}
+                      {item.balance ? ` · ${item.balance}` : ""}
+                    </div>
+                    <div className="muted small">
+                      {item.updatedAt ? `查询于 ${new Date(item.updatedAt).toLocaleTimeString()}` : "尚未查询"}
+                    </div>
                   </td>
                   <td className="small">
                     {item.error ? <span className="error-text">{item.error}</span> : <span className="badge running">ok</span>}
@@ -785,6 +864,7 @@ function Accounts() {
               <th>供应商</th>
               <th>名称</th>
               <th>状态</th>
+              <th>今日签到</th>
               <th>摘要</th>
               <th>操作</th>
             </tr>
@@ -793,6 +873,7 @@ function Accounts() {
             {filtered.map((item) => {
               const key = `${item.engine}:${item.engineId}`;
               const isAgent = item.engine === "agent2api";
+              const checkinAccount = isAgent ? checkinMap.get(item.engineId) : undefined;
               return (
                 <tr key={key}>
                   <td>{item.engine}</td>
@@ -800,6 +881,20 @@ function Accounts() {
                   <td>{item.name}</td>
                   <td>
                     <span className={`badge ${item.enabled ? "running" : "stopped"}`}>{item.enabled ? "enabled" : "disabled"}</span>
+                  </td>
+                  <td>
+                    {checkinAccount ? (
+                      <span
+                        className={`badge ${checkinAccount.checkedInToday ? "running" : "stopped"}`}
+                        title={`${checkinAccount.name} · 上次签到 ${
+                          checkinAccount.checkinAt ? new Date(checkinAccount.checkinAt).toLocaleString() : "从未"
+                        } · 连签 ${checkinAccount.streakDays ?? 0} 天`}
+                      >
+                        {checkinAccount.checkedInToday ? "已签" : "未签"}
+                      </span>
+                    ) : (
+                      <span className="muted small">—</span>
+                    )}
                   </td>
                   <td className="mono small">{summary(item.payload)}</td>
                   <td className="right">
@@ -886,7 +981,7 @@ function Accounts() {
             })}
             {filtered.length === 0 ? (
               <tr>
-                <td colSpan={6} className="muted">
+                <td colSpan={7} className="muted">
                   还没有同步到账号；引擎运行后每 15 秒刷新一次，或点击上方“新增 Agent2API 账号”。
                 </td>
               </tr>
@@ -916,22 +1011,69 @@ function checkinMessage(result: unknown, who?: string): string {
   const data = result as {
     total?: number;
     succeeded?: number;
+    skipped?: number;
     failedCount?: number;
-    failed?: Array<{ error?: string }>;
+    failed?: string[] | number | Array<{ error?: string }>;
+    credit?: number;
+    results?: Array<{
+      name?: string;
+      error?: string | null;
+      claim?: { points?: number } | null;
+    }>;
   };
   const label = who ? `「${who}」` : "";
-  const failed = data.failedCount ?? data.failed?.length ?? 0;
-  if (!data.total && !failed) return `${label}没有可签到账号。`;
+  const rows = Array.isArray(data.results) ? data.results : [];
+  const listedFailures = rows.filter((row) => Boolean(row?.error));
+  const failed =
+    data.failedCount ??
+    (typeof data.failed === "number"
+      ? data.failed
+      : Array.isArray(data.failed)
+        ? data.failed.length
+        : listedFailures.length);
+  if (!data.total && !failed && rows.length === 0) return `${label}没有可签到账号。`;
+
+  const total = data.total ?? rows.length;
+  const succeeded = data.succeeded ?? Math.max(0, total - failed);
+  const points =
+    typeof data.credit === "number"
+      ? data.credit
+      : rows.reduce((sum, row) => sum + (row?.claim?.points ?? 0), 0);
+
+  const parts = [`成功 ${succeeded}/${total}`];
+  if (points > 0) parts.push(`获得 ${points} 积分`);
+  if (data.skipped) parts.push(`跳过 ${data.skipped}`);
   if (failed > 0) {
-    const first = data.failed?.[0]?.error;
-    return `签到${label}完成：成功 ${data.succeeded ?? 0}，失败 ${failed}${first ? `（${first}）` : ""}。`;
+    const failureItems = Array.isArray(data.failed)
+      ? data.failed.filter((item): item is { error?: string } => typeof item === "object" && item !== null)
+      : [];
+    const listed = failureItems[0]?.error;
+    const first = listed ?? listedFailures[0]?.error ?? "未知原因";
+    parts.push(`失败 ${failed}（${first}）`);
   }
-  return `签到${label}完成：成功 ${data.succeeded ?? data.total ?? 0}。`;
+  return `签到${label}完成：${parts.join(" · ")}。`;
 }
 
 function refreshMessage(result: unknown, who?: string): string {
-  const data = result as { results?: Array<{ error?: string }> };
+  const data = result as {
+    results?: Array<{ error?: string }>;
+    changes?: UsageChangeItem[];
+  };
   const label = who ? `「${who}」` : "";
+  // The backend appends a before→after diff when it can read the snapshot.
+  const changes = Array.isArray(data.changes) ? data.changes : [];
+  if (changes.length) {
+    const moved = changes.filter((change) => change.changed);
+    if (!moved.length) return `刷新${label}余额完成：数值无变化。`;
+    const detail = moved
+      .slice(0, 3)
+      .map((change) => `${change.name} ${change.before}→${change.after}`)
+      .join("；");
+    const more = moved.length > 3 ? ` 等 ${moved.length} 个` : "";
+    const quiet = changes.length - moved.length;
+    const suffix = quiet ? `；${quiet} 个无变化` : "";
+    return `刷新${label}余额完成：${detail}${more}${suffix}。`;
+  }
   const errors = (data.results ?? []).filter((item) => item?.error);
   if (errors.length > 0) {
     return `刷新${label}余额完成，${errors.length} 个失败：${errors[0]?.error ?? ""}`;
@@ -939,16 +1081,25 @@ function refreshMessage(result: unknown, who?: string): string {
   return `刷新${label}余额完成。`;
 }
 
+/** 归一化模型的对外名，去掉引擎前缀与符号，便于和绑定别名对齐。 */
+function catalogKey(id: string): string {
+  const bare = id.includes("/") ? (id.split("/").pop() ?? id) : id;
+  return bare.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
 function Gateway({ status, onChanged }: { status: StatusResponse; onChanged: () => Promise<void> }) {
   const [tokens, setTokens] = useState<Array<{ id: string; name: string; kind: string; masked: string; disabled: boolean; createdAt: number }>>([]);
   const [routes, setRoutes] = useState<RouteRecord[]>([]);
-  const [models, setModels] = useState<Array<{ id: string; name?: string }>>([]);
+  const [models, setModels] = useState<CatalogModel[]>([]);
+  const [mappings, setMappings] = useState<ModelMapping[]>([]);
   const [name, setName] = useState("");
   const [newToken, setNewToken] = useState<string | null>(null);
   const [pattern, setPattern] = useState("pool/*");
   const [engine, setEngine] = useState("agent2api");
   const [targetModel, setTargetModel] = useState("");
   const [search, setSearch] = useState("");
+  const [syncing, setSyncing] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -956,6 +1107,9 @@ function Gateway({ status, onChanged }: { status: StatusResponse; onChanged: () 
     setTokens(tokenData.tokens);
     setRoutes(routeData.routes);
     setModels(modelData.data);
+    // 别名/绑定清单只是展示用，取不到不影响目录本身。
+    const mappingData = await api.agent2apiModelMappings().catch(() => ({ mappings: [] as ModelMapping[] }));
+    setMappings(mappingData.mappings);
   }, []);
 
   useEffect(() => {
@@ -996,6 +1150,37 @@ function Gateway({ status, onChanged }: { status: StatusResponse; onChanged: () 
     const needle = search.trim().toLowerCase();
     return needle ? models.filter((model) => model.id.toLowerCase().includes(needle)) : models;
   }, [models, search]);
+
+  // 对外名 → 绑定固定住的思考挡位（同一模型存在多条绑定时合并展示）。
+  const fixedReasoning = useMemo(() => {
+    const byName = new Map<string, Set<string>>();
+    for (const mapping of mappings) {
+      if (!mapping.enabled || !mapping.reasoning) continue;
+      const bucket = byName.get(catalogKey(mapping.alias)) ?? new Set<string>();
+      bucket.add(mapping.reasoning);
+      byName.set(catalogKey(mapping.alias), bucket);
+    }
+    return byName;
+  }, [mappings]);
+
+  // 上游（WorkBuddy、Trae…）新增模型时引擎会自动拉取；这里提供一次手动实拉，
+  // 免得用户等下一轮轮询。刷新后立刻重载目录，新模型当场可见。
+  const syncModels = async () => {
+    setSyncing(true);
+    setError(null);
+    setSyncNotice(null);
+    try {
+      const result = await api.refreshAgent2ApiModels();
+      await load();
+      setSyncNotice(
+        `同步完成：刷新 ${result.refreshed} 家、跳过 ${result.skipped} 家、失败 ${result.failed} 家；当前目录 ${result.total} 个模型。`,
+      );
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   return (
     <section className="stack">
@@ -1115,16 +1300,34 @@ function Gateway({ status, onChanged }: { status: StatusResponse; onChanged: () 
 
       <div className="panel">
         <div className="panel-head">
-          <h3>模型目录（{models.length}）</h3>
-          <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="筛选模型…" />
+          <div>
+            <h3>模型目录（{models.length}）</h3>
+            <p className="muted small">
+              上游新增模型由引擎自动同步（WorkBuddy 等约每分钟一轮）；点「立即同步」可当场实拉一次。被引擎禁用的模型不会出现在这里。
+            </p>
+          </div>
+          <div className="row">
+            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="筛选模型…" />
+            <button className="secondary" disabled={syncing} onClick={() => void syncModels()}>
+              {syncing ? "同步中…" : "立即同步上游目录"}
+            </button>
+          </div>
         </div>
+        {syncNotice ? <p className="notice">{syncNotice}</p> : null}
         <div className="model-grid">
-          {filteredModels.slice(0, 300).map((model) => (
-            <div className="model" key={model.id}>
-              <span className="mono">{model.id}</span>
-              {model.name ? <small className="muted">{model.name}</small> : null}
-            </div>
-          ))}
+          {filteredModels.slice(0, 300).map((model) => {
+            const fixed = fixedReasoning.get(catalogKey(model.id));
+            const fixedText = fixed ? [...fixed].join(" / ") : null;
+            const levels = model.reasoningLevels?.length ? model.reasoningLevels.join(" / ") : null;
+            return (
+              <div className="model" key={model.id}>
+                <span className="mono">{model.id}</span>
+                {model.name ? <small className="muted">{model.name}</small> : null}
+                {fixedText ? <span className="badge running">固定 {fixedText}</span> : null}
+                {!fixedText && levels ? <span className="badge">可选 {levels}</span> : null}
+              </div>
+            );
+          })}
         </div>
         {filteredModels.length === 0 ? <p className="muted">模型目录为空：引擎运行后会从两侧合并。</p> : null}
       </div>
@@ -1187,6 +1390,7 @@ function Usage() {
 function ConfigPage() {
   return (
     <section className="stack">
+      <CustomProvidersPanel />
       <Agent2ApiPlugins />
       <MagpieConfig />
     </section>
@@ -1197,6 +1401,7 @@ function SettingsPage({ status }: { status: StatusResponse }) {
   return (
     <section className="stack">
       <GatewayDebugPanel />
+      <ModelMappingsPanel />
       <div className="panel">
         <h3>运行路径</h3>
         <dl className="kv">
