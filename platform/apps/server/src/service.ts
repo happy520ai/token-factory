@@ -7,6 +7,7 @@ import type { RuntimeConfig } from "./config.js";
 import { syncBenefits } from "./benefits.js";
 import { syncAihotDeals } from "./aihot-deals.js";
 import { RoutingPolicy, type RoutingPolicyOptions } from "./routing-policy.js";
+import { RecommendationEngine, type RecommendationOptions } from "./recommendations.js";
 import {
   catalogName,
   modelKey,
@@ -33,6 +34,7 @@ export class PlatformService {
   readonly adminTokenPath: string;
   readonly readiness: Record<"magpie" | "agent2api", string | null>;
   readonly routingPolicy: RoutingPolicy;
+  readonly recommendationEngine: RecommendationEngine;
   private started = false;
   private debugPruneTimer: NodeJS.Timeout | null = null;
   private benefitsTimer: NodeJS.Timeout | null = null;
@@ -95,6 +97,7 @@ export class PlatformService {
     adminToken: string,
     readiness: Record<"magpie" | "agent2api", string | null>,
     routingPolicyOptions: RoutingPolicyOptions,
+    recommendationOptions: RecommendationOptions,
   ) {
     this.cascadeMode = cascadeMode;
     this.store = store;
@@ -122,6 +125,15 @@ export class PlatformService {
         // the sweep retried the overflow on every tick.
         trackedModels: () => store.modelsWithTraffic("agent2api", 30 * 24 * 60 * 60 * 1000, 400),
       },
+    );
+    this.recommendationEngine = new RecommendationEngine(
+      adapters.agent2api,
+      (level, message) => {
+        store.addEvent(level, "recommendations", message);
+        if (level === "warn") logger.warn("recommendations", message);
+        else logger.info("recommendations", message);
+      },
+      { ...recommendationOptions, trackedModels: () => store.modelsWithTraffic("agent2api", 30 * 24 * 60 * 60 * 1000, 400) },
     );
   }
 
@@ -208,17 +220,17 @@ export class PlatformService {
     supervisor.register(magpieSpec);
     supervisor.register(agent2apiSpec);
 
-    const manifestPath = join(config.enginesDir, "manifest.json");
-    const manifest = existsSync(manifestPath)
-      ? (JSON.parse(readFileSync(manifestPath, "utf8")) as { magpie?: { bytes?: number } })
-      : {};
-    const expectedMagpieBytes = Number(manifest.magpie?.bytes ?? 74_564_096);
-    const actualMagpieBytes = existsSync(magpieBinary) ? statSync(magpieBinary).size : 0;
+    const magpieBinarySize = existsSync(magpieBinary) ? statSync(magpieBinary).size : 0;
+    // fetch-engines verifies the publisher sha256 and exact size before renaming
+    // the download into place, so an existing non-empty binary is ready. A size
+    // that differs from engines/manifest.json usually means magpie's built-in
+    // updater swapped the binary (debt T-024) — that is not a broken install,
+    // so readiness must not be gated on an exact byte count.
     const readiness: Record<"magpie" | "agent2api", string | null> = {
       magpie:
-        actualMagpieBytes === expectedMagpieBytes
+        magpieBinarySize > 0
           ? null
-          : `binary incomplete (${actualMagpieBytes}/${expectedMagpieBytes} bytes); run npm run fetch-engines`,
+          : "binary missing; run npm run fetch-engines to download it",
       agent2api: existsSync(agent2apiBinary)
         ? null
         : "server binary missing; run npm run fetch-engines to download and extract the Windows server package",
@@ -241,6 +253,11 @@ export class PlatformService {
     // cannot serve.
     const cascadeRaw = (env.PLATFORM_CASCADE_MODE ?? "balance").trim().toLowerCase();
     const cascadeMode: "failover" | "balance" = cascadeRaw === "failover" ? "failover" : "balance";
+    // 每日推荐：默认给 5 个候选（前端至少展示 3 个），模型评估范围设上限以控制引擎压力。
+    const recommendLimit = Math.max(1, Number(env.PLATFORM_RECOMMEND_LIMIT ?? 5) || 5);
+    const recommendMaxModels = Math.max(1, Number(env.PLATFORM_RECOMMEND_MAX_MODELS ?? 200) || 200);
+    // 推荐窗口独立于路由策略的 3 天应急窗口：太短会让大部分日子没有可烧的临期积分。
+    const recommendWindowDays = Math.max(1, Number(env.PLATFORM_RECOMMEND_WINDOW_DAYS ?? 30) || 30);
 
     return new PlatformService(
       config,
@@ -255,6 +272,7 @@ export class PlatformService {
       adminToken,
       readiness,
       { enabled: routingPolicyEnabled, expiryDays, intervalMs, spreadStrategy, spreadSticky },
+      { expiryDays: recommendWindowDays, limit: recommendLimit, maxModels: recommendMaxModels },
     );
   }
 
