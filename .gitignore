@@ -1,0 +1,33 @@
+# ── 依赖与构建产物 ────────────────────────────────────
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+apps/desktop/release/
+**/release/
+
+# ── 运行数据与凭据（绝不入库）──────────────────────────
+platform/data/
+data/
+*.db
+*.db-shm
+*.db-wal
+*.key
+.env
+.env.*
+*admin-token*.txt
+
+# ── 引擎二进制（由 npm run fetch-engines 下载）─────────
+platform/engines/
+
+# ── 打包与临时文件 ────────────────────────────────────
+*.zip
+*.part
+*.log
+*.exe
+
+# ── 编辑器与系统噪音 ──────────────────────────────────
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
