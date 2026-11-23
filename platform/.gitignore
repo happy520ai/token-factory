@@ -1,0 +1,10 @@
+node_modules/
+dist/
+release/
+data/
+# Only the downloaded engine binaries at platform/engines are ignored —
+# packages/engines is first-party source and must stay trackable.
+/engines/
+*.log
+*.part
+.DS_Store
