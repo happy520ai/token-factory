@@ -10,7 +10,8 @@ import GatewayDebugPanel from "./GatewayDebugPanel.js";
 import ModelMappingsPanel from "./ModelMappingsPanel.js";
 import MagpieConfig from "./MagpieConfig.js";
 import RoutingPolicyPanel from "./RoutingPolicyPanel.js";
-import RecommendationsPanel from "./RecommendationsPanel.js";
+import Overview from "./Overview.js";
+import Icon from "./Icon.js";
 import MeshPanel from "./MeshPanel.js";
 import CustomProvidersPanel from "./CustomProvidersPanel.js";
 import VoiceProvidersPanel from "./VoiceProvidersPanel.js";
@@ -45,6 +46,14 @@ const PAGES: Array<{ id: Page; label: string; hint: string }> = [
   { id: "settings", label: "设置", hint: "调试日志、模型别名与运行路径" },
 ];
 
+const NAV_GROUPS: Array<{ label: string; pages: Page[] }> = [
+  { label: "监控", pages: ["overview", "usage"] },
+  { label: "网关", pages: ["gateway", "mesh"] },
+  { label: "资源", pages: ["accounts", "engines", "benefits"] },
+  { label: "工具", pages: ["image"] },
+  { label: "系统", pages: ["config", "settings"] },
+];
+
 export default function App() {
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
   const [page, setPage] = useState<Page>("overview");
@@ -73,29 +82,45 @@ export default function App() {
     return () => clearInterval(timer);
   }, [authenticated, refresh]);
 
+  const navigateTo = (next: Page) => {
+    setPage(next);
+    document.getElementById("main-content")?.scrollTo({ top: 0 });
+  };
+
   if (authenticated === null) return <div className="center muted">正在连接控制面…</div>;
   if (!authenticated) return <Login onLoggedIn={() => setAuthenticated(true)} />;
 
   return (
     <div className="shell">
       <aside className="sidebar">
-        <div className="brand">
-          <span className="brand-mark">CH</span>
-          <div>
-            <strong>Coding Hub</strong>
-            <small>统一管理控制台</small>
-          </div>
-        </div>
-        <nav>
-          {PAGES.map((item) => (
-            <button
-              key={item.id}
-              className={page === item.id ? "nav active" : "nav"}
-              onClick={() => setPage(item.id)}
-            >
-              <span>{item.label}</span>
-              <small>{item.hint}</small>
-            </button>
+        <a className="brand" href="#overview" onClick={(event) => { event.preventDefault(); navigateTo("overview"); }} aria-label="Coding Hub 总览">
+          <span className="brand-mark" aria-hidden="true"><svg viewBox="0 0 28 28" fill="none"><path d="M15.8 3.8 7 15h5l-.8 9.2L21 12h-5l-.2-8.2Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"/><circle cx="14" cy="14" r="12" stroke="currentColor" strokeOpacity=".38"/></svg></span>
+          <span className="brand-copy"><strong>Coding Hub</strong><small>CONTROL PLANE</small></span>
+          <span className="brand-chevron" aria-hidden="true">⌄</span>
+        </a>
+        <div className="workspace-label">工作区 <span>LOCAL</span></div>
+        <nav className="nav-groups" aria-label="主导航">
+          {NAV_GROUPS.map((group) => (
+            <div className="nav-group" key={group.label}>
+              <div className="nav-group-label">{group.label}</div>
+              {group.pages.map((pageId) => {
+                const item = PAGES.find((candidate) => candidate.id === pageId);
+                if (!item) return null;
+                return (
+                  <button
+                    key={item.id}
+                    className={page === item.id ? "nav active" : "nav"}
+                    aria-current={page === item.id ? "page" : undefined}
+                    onClick={() => navigateTo(item.id)}
+                    title={item.hint}
+                  >
+                    <span className="nav-icon"><Icon name={item.id} /></span>
+                    <span>{item.label}</span>
+                    {page === item.id ? <span className="nav-current" aria-hidden="true" /> : null}
+                  </button>
+                );
+              })}
+            </div>
           ))}
         </nav>
         <div className="sidebar-footer">
@@ -112,23 +137,25 @@ export default function App() {
         </div>
       </aside>
 
-      <main className="main">
+      <main className="main" id="main-content">
         <header className="topbar">
-          <div>
+          <div className="page-title">
+            <span className="breadcrumb">控制台 <span aria-hidden="true">/</span></span>
             <h1>{PAGES.find((item) => item.id === page)?.label}</h1>
-            <p className="muted">{PAGES.find((item) => item.id === page)?.hint}</p>
           </div>
           <div className="top-actions">
-            {error ? <span className="error-text">{error}</span> : null}
-            <button className="secondary" onClick={() => void refresh()}>
-              刷新
+            <span className="sync-label"><span className={`sync-indicator${error ? " is-error" : status ? " is-online" : ""}`} aria-hidden="true" />{error ? "同步失败" : status ? "每 5 秒同步" : "连接中"}</span>
+            <button className="secondary" onClick={() => void refresh().catch((e: Error) => setError(e.message))}>
+              <Icon name="refresh" />刷新
             </button>
           </div>
         </header>
+        {error ? <div className="notice error-text" role="alert">状态同步失败，当前保留上次数据：{error}</div> : null}
+        {page !== "overview" ? <p className="page-description muted">{PAGES.find((item) => item.id === page)?.hint}</p> : null}
 
         {status ? (
           <>
-            {page === "overview" ? <Overview status={status} /> : null}
+            {page === "overview" ? <Overview status={status} onNavigate={navigateTo} /> : null}
             {page === "engines" ? <Engines status={status} onChanged={refresh} /> : null}
             {page === "accounts" ? <Accounts /> : null}
             {page === "mesh" ? <MeshPanel /> : null}
@@ -194,105 +221,6 @@ function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
           {busy ? "登录中…" : "进入控制台"}
         </button>
       </form>
-    </div>
-  );
-}
-
-function Overview({ status }: { status: StatusResponse }) {
-  const m = status.summaries.magpie;
-  const a = status.summaries.agent2api;
-  return (
-    <section className="stack">
-      <div className="cards">
-        {status.engines.map((engine) => (
-          <EngineCard key={engine.id} engine={engine} />
-        ))}
-        <div className="card">
-          <div className="card-title">统一网关（24h）</div>
-          <div className="metric">{status.gateway.requests}</div>
-          <div className="muted small">
-            错误 {status.gateway.errors} · 平均 {Math.round(status.gateway.avgMs)} ms
-          </div>
-          <div className="muted small">
-            客户端 Token {status.tokens} · 路由规则 {status.routes} · 默认引擎 {status.defaultEngine}
-          </div>
-        </div>
-        <div className="card">
-          <div className="card-title">账号台账</div>
-          <div className="metric">{status.accounts.magpie + status.accounts.agent2api}</div>
-          <div className="muted small">
-            Agent2API 账号池 {status.accounts.agent2api} · Magpie 供应商 {status.accounts.magpie}
-          </div>
-        </div>
-      </div>
-
-      <RecommendationsPanel />
-
-      <div className="cards two">
-        <UsageSummary title="Magpie 用量" data={m} />
-        <UsageSummary title="Agent2API 用量" data={a} />
-      </div>
-
-      <div className="panel">
-        <h3>端口与数据</h3>
-        <dl className="kv">
-          <dt>控制面</dt>
-          <dd>
-            {status.config.host}:{status.config.port}
-          </dd>
-          <dt>Magpie</dt>
-          <dd>
-            gateway :{status.config.ports.magpieGateway} · web :{status.config.ports.magpieWeb}
-          </dd>
-          <dt>Agent2API</dt>
-          <dd>:{status.config.ports.agent2api}</dd>
-          <dt>数据目录</dt>
-          <dd>{status.config.dataDir}</dd>
-          <dt>引擎目录</dt>
-          <dd>{status.config.enginesDir}</dd>
-        </dl>
-      </div>
-    </section>
-  );
-}
-
-function UsageSummary({ title, data }: { title: string; data: StatusResponse["summaries"]["magpie"] }) {
-  return (
-    <div className="panel">
-      <h3>{title}</h3>
-      <div className="cards compact">
-        <div>
-          <div className="muted small">请求</div>
-          <div className="metric small">{data?.requests ?? "—"}</div>
-        </div>
-        <div>
-          <div className="muted small">Token</div>
-          <div className="metric small">{data?.tokens ?? "—"}</div>
-        </div>
-        <div>
-          <div className="muted small">成功率</div>
-          <div className="metric small">
-            {data && data.requests > 0 ? `${Math.round((data.successes / data.requests) * 100)}%` : "—"}
-          </div>
-        </div>
-      </div>
-      <p className="muted small">更新于 {data ? new Date(data.updatedAt).toLocaleTimeString() : "尚未同步"}</p>
-    </div>
-  );
-}
-
-function EngineCard({ engine }: { engine: EngineStatus }) {
-  return (
-    <div className="card">
-      <div className="card-title">
-        {engine.title}
-        <StatusBadge status={engine.status} />
-      </div>
-      <div className="metric small">{engine.status}</div>
-      <div className="muted small">{engine.detail || "—"}</div>
-      <div className="muted small">
-        PID {engine.pid ?? "—"} · 重启 {engine.restarts}
-      </div>
     </div>
   );
 }
