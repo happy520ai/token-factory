@@ -1,0 +1,196 @@
+import { useEffect, useMemo, useState } from "react";
+import { api, type ModelUsageSnapshot, type RoutingPolicySnapshot, type WorkBoardSnapshot, type WorkBoardSupply } from "./api.js";
+import Icon, { type IconName } from "./Icon.js";
+import { consumptionRows, measuredSpeeds, rankConsumption, recordedOutputTokens, type ConsumptionGroup, type ConsumptionMetric } from "./workboard-insights.js";
+
+const numberFormat = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 });
+const compactFormat = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+const loadPolicy = () => api.routingPolicy();
+const loadCosts = () => api.usageModels(7);
+const modeNames: Record<RoutingPolicySnapshot["mode"], string> = {
+  expiry: "临期优先", spread: "均衡消耗", idle: "等待供给", error: "策略异常", manual: "手动优先",
+};
+
+function count(value: number | null | undefined, compact = false): string {
+  return value == null || !Number.isFinite(value) ? "—" : (compact ? compactFormat : numberFormat).format(value);
+}
+
+function duration(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return "—";
+  return value < 1000 ? `${Math.round(value)} ms` : `${(value / 1000).toFixed(2)} s`;
+}
+
+function rate(value: number | null | undefined): string {
+  return value == null || !Number.isFinite(value) ? "—" : `${(value * 100).toFixed(1)}%`;
+}
+
+function useAuxiliary<T>(load: () => Promise<T>, revision: number) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    void load().then((next) => {
+      if (!cancelled) { setData(next); setError(null); }
+    }).catch((reason: unknown) => {
+      if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason));
+    }).finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [load, revision]);
+  return { data, error, loading };
+}
+
+export function WorkBoardMetrics({ snapshot }: { snapshot: WorkBoardSnapshot | null }) {
+  const summary = snapshot?.summary;
+  const output = snapshot ? recordedOutputTokens(snapshot.supplies) : null;
+  const stats: Array<{ name: string; icon: IconName; value: string; unit?: string; note: string; accent?: boolean }> = [
+    { name: "输出速度", icon: "requests", value: count(summary?.tokensPerSecond), unit: "tok/s", note: "Agent2API · 有效输出 /（耗时 − 首响应）", accent: true },
+    { name: "首响应", icon: "clock", value: duration(summary?.avgTtftMs), note: `引擎 TTFB · 总耗时 ${duration(summary?.avgMs)}` },
+    { name: "请求数", icon: "usage", value: count(summary?.requests), note: `错误 ${count(summary?.errors)} · 进行中 ${count(summary?.active)}` },
+    { name: "成功率", icon: "success", value: rate(summary?.successRate), note: "窗口内成功 / 总请求" },
+    { name: "已记录输出", icon: "model", value: count(output, true), unit: "token", note: "仅输出 Token · 不含未上报部分" },
+    { name: "接入账号", icon: "accounts", value: count(summary?.accounts), note: `有供给 ${count(summary?.trafficAccounts)} 账号 / ${count(summary?.models)} 模型` },
+  ];
+  return <div className="wb-metrics" aria-label="当前筛选的关键指标">
+    {stats.map((stat) => <div className={`wb-stat${stat.accent ? " is-primary" : ""}`} key={stat.name}>
+      <div className="wb-stat-label"><Icon name={stat.icon} />{stat.name}</div>
+      <div className="wb-stat-value">{stat.value}{stat.unit ? <small>{stat.unit}</small> : null}</div>
+      <div className="wb-stat-note">{stat.note}</div>
+    </div>)}
+  </div>;
+}
+
+export default function WorkBoardCockpit({ snapshot, loading, stale, modelFilter }: {
+  snapshot: WorkBoardSnapshot | null;
+  loading: boolean;
+  stale: boolean;
+  modelFilter: string;
+}) {
+  const [revision, setRevision] = useState(0);
+  const policy = useAuxiliary(loadPolicy, revision);
+  const costs = useAuxiliary(loadCosts, revision);
+  return <section className="wb-cockpit" aria-label="工作看板可视化驾驶舱">
+    <div className="wb-section-head">
+      <div><span className="wb-eyebrow">PERFORMANCE & CONSUMPTION</span><h3>供给运行态势</h3></div>
+      <span className={`wb-scope${stale ? " is-stale" : ""}`}>{stale ? "上次筛选结果 · 更新中" : "随上方筛选联动"}</span>
+    </div>
+    <div className="wb-chart-grid" aria-busy={loading}>
+      <SpeedComparison supplies={snapshot?.supplies ?? []} loading={loading} />
+      <ConsumptionChart supplies={snapshot?.supplies ?? []} loading={loading} />
+    </div>
+    <div className="wb-section-head wb-independent-head">
+      <div><span className="wb-eyebrow">POLICY & PRICING</span><h3>策略与费用快照</h3></div>
+      <button className="secondary small" disabled={policy.loading || costs.loading} onClick={() => setRevision((value) => value + 1)}><Icon name="refresh" />刷新快照</button>
+    </div>
+    <div className="wb-detail-grid">
+      <RoutingExplanation snapshot={policy.data} error={policy.error} loading={policy.loading} modelFilter={modelFilter} />
+      <CostSnapshot snapshot={costs.data} error={costs.error} loading={costs.loading} />
+    </div>
+  </section>;
+}
+
+export function SpeedComparison({ supplies, loading }: { supplies: WorkBoardSupply[]; loading: boolean }) {
+  const measured = useMemo(() => measuredSpeeds(supplies), [supplies]);
+  const rows = measured.slice(0, 6);
+  const maximum = Math.max(...rows.map((row) => row.tokensPerSecond!), 0) || 1;
+  return <section className="wb-chart-panel" aria-label="供给速度对比">
+    <div className="wb-panel-head"><div><h4><Icon name="requests" />供给速度对比</h4><p>账号 × 模型 · 实测速率 Top 6</p></div><span className="wb-unit">tok/s</span></div>
+    {rows.length ? <ol className="wb-speed-list">
+      {rows.map((row, index) => <li key={`${row.engine}:${row.accountId}:${row.model}`}>
+        <div className="wb-rank-number">{String(index + 1).padStart(2, "0")}</div>
+        <div className="wb-speed-item">
+          <div className="wb-bar-label"><strong title={row.model}>{row.model}</strong><span>{count(row.tokensPerSecond)}</span></div>
+          <div className="wb-bar-track" role="meter" aria-label={`${row.accountName} / ${row.model} 输出速度，单位 tok/s`} aria-valuemin={0} aria-valuemax={maximum} aria-valuenow={row.tokensPerSecond!}><span className={row.engine === "magpie" ? "is-magpie" : ""} style={{ width: `${row.tokensPerSecond! / maximum * 100}%` }} /></div>
+          <div className="wb-row-meta"><span title={`${row.accountName} · ${row.engine}`}>{row.accountName} <i>· {row.engine}</i></span><span>首响应 {duration(row.avgTtftMs)} <i>· 成功 {rate(row.successRate)}</i></span></div>
+        </div>
+      </li>)}
+    </ol> : <Empty icon="requests" message={loading ? "正在读取速度证据…" : "暂无实测速度，等待引擎上报。"} />}
+    <p className="wb-panel-note">{measured.length} / {supplies.length} 条供给有速度证据；缺测不按 0 排名。速率不等于当前每秒吞吐。</p>
+  </section>;
+}
+
+export function ConsumptionChart({ supplies, loading }: { supplies: WorkBoardSupply[]; loading: boolean }) {
+  const [group, setGroup] = useState<ConsumptionGroup>("model");
+  const [metric, setMetric] = useState<ConsumptionMetric>("outputTokens");
+  const all = useMemo(() => rankConsumption(consumptionRows(supplies, group), metric), [supplies, group, metric]);
+  const rows = all.slice(0, 5);
+  const total = all.reduce((sum, row) => sum + (row[metric] ?? 0), 0);
+  const missing = all.reduce((sum, row) => sum + row.missingTokenSupplies, 0);
+  const known = metric === "requests" || all.some((row) => row.outputTokens !== null);
+  return <section className="wb-chart-panel" aria-label="模型与账号消耗分布">
+    <div className="wb-panel-head"><div><h4><Icon name="usage" />消耗分布</h4><p>完整供给快照 · 不受请求分页影响</p></div><div className="wb-segments" role="group" aria-label="消耗分组">
+      <button aria-pressed={group === "model"} onClick={() => setGroup("model")}>按模型</button><button aria-pressed={group === "account"} onClick={() => setGroup("account")}>按账号</button>
+    </div></div>
+    <div className="wb-consumption-total"><div><span>{metric === "outputTokens" ? "已记录输出 Token" : "供给请求数"}</span><strong>{count(known ? total : null, true)}</strong></div><label className="wb-metric-picker"><span className="sr-only">消耗指标</span><select aria-label="消耗指标" value={metric} onChange={(event) => setMetric(event.target.value as ConsumptionMetric)}><option value="outputTokens">输出 Token</option><option value="requests">请求数</option></select></label></div>
+    {rows.length ? <ol className="wb-consumption-list">
+      {rows.map((row) => {
+        const value = row[metric];
+        const share = value !== null && total > 0 ? value / total * 100 : null;
+        return <li key={row.id}>
+          <div className="wb-bar-label"><strong title={`${row.name} · ${row.engines.join(" / ")}`}>{row.name}</strong><span>{count(value, true)}{metric === "outputTokens" && row.missingTokenSupplies > 0 ? <small title="存在未上报输出 Token 的供给">（部分）</small> : null}<i>{share === null ? "—" : `${share.toFixed(1)}%`}</i></span></div>
+          <div className={`wb-bar-track${value === null ? " is-missing" : ""}`} role="img" aria-label={`${row.name}：${count(value)} ${metric === "outputTokens" ? "已记录输出 Token" : "次请求"}${row.missingTokenSupplies && metric === "outputTokens" ? "，包含缺测供给" : ""}`}><span style={{ width: `${share ?? 0}%` }} /></div>
+        </li>;
+      })}
+    </ol> : <Empty icon="usage" message={loading ? "正在读取供给用量…" : "当前筛选暂无供给用量。"} />}
+    <p className="wb-panel-note">Top 5 / 共 {all.length} {group === "model" ? "个模型" : "个账号"} · 占比以全部已记录值为分母。{metric === "outputTokens" ? ` ${missing} 条有请求的供给缺少 Token，不推算输入或费用。` : ""}</p>
+  </section>;
+}
+
+export function RoutingExplanation({ snapshot, error, loading, modelFilter }: {
+  snapshot: RoutingPolicySnapshot | null; error: string | null; loading: boolean; modelFilter: string;
+}) {
+  const [model, setModel] = useState("");
+  const selected = modelFilter
+    ? snapshot?.models.find((row) => row.model === modelFilter)
+    : snapshot?.models.find((row) => row.model === model) ?? snapshot?.models[0];
+  const assessments = selected?.assessments ?? [];
+  const guarded = assessments.filter((row) => row.state === "degraded").length;
+  return <section className="wb-chart-panel wb-route-panel" aria-label="当前路由决策解释">
+    <div className="wb-panel-head"><div><h4><Icon name="gateway" />当前路由评估</h4><p>Agent2API 全局策略 · 非历史请求决策记录</p></div><span className={`wb-status${snapshot?.mode === "error" || snapshot?.lastError ? " is-warning" : ""}`}>{snapshot ? !snapshot.enabled ? "自动策略已停用" : modeNames[snapshot.mode] : loading ? "读取中" : "不可用"}</span></div>
+    {error ? <p className="wb-inline-error" role="status">{snapshot ? "同步失败，保留上次快照：" : "路由快照读取失败："}{error}</p> : null}
+    {snapshot?.lastError ? <p className="wb-inline-error">策略最近执行异常：{snapshot.lastError}</p> : null}
+    {snapshot?.models.length ? <>
+      <label className="wb-route-picker">评估模型<select aria-label="路由评估模型" value={selected?.model ?? ""} disabled={Boolean(modelFilter)} onChange={(event) => setModel(event.target.value)}>
+        {!selected ? <option value="">当前筛选模型无评估</option> : null}
+        {snapshot.models.map((row) => <option key={row.model} value={row.model}>{row.model}</option>)}
+      </select></label>
+      {selected ? <>
+        <div className="wb-route-flow" aria-label="当前策略候选流程">
+          <div><span>01 / 模型请求</span><strong title={selected.model}>{selected.model}</strong></div><span aria-hidden="true">→</span>
+          <div><span>02 / 策略排序</span><strong>{selected.strategy === "rotate" ? "轮转分配" : "顺序优先"}</strong></div><span aria-hidden="true">→</span>
+          <div><span>03 / 候选池</span><strong>{selected.providers.length} 个 Provider</strong></div>
+        </div>
+        {selected.preferredAccountId ? <p className="wb-preferred">手动优先：{assessments.find((row) => row.accountId === selected.preferredAccountId)?.accountName ?? selected.preferredAccountId}</p> : null}
+        <div className="wb-provider-order">{selected.providers.length ? selected.providers.map((provider, index) => <span key={`${index}:${provider}`}><b>{index + 1}</b>{provider}</span>) : <span>当前没有可用候选 Provider</span>}</div>
+        <div className="wb-route-counts"><span>已排除 <strong>{selected.excluded}</strong></span><span>临期 <strong>{selected.expiring}</strong></span><span>待验证 <strong>{selected.unverified ?? assessments.filter((row) => row.state === "unverified").length}</strong></span><span>性能保护 <strong>{selected.guarded ?? guarded}</strong></span></div>
+        <div className="wb-assessments">
+          {assessments.slice(0, 4).map((assessment) => <details key={assessment.accountId}>
+            <summary><span className={`wb-assessment-state is-${assessment.state}`}>{assessment.state === "pass" ? "通过" : assessment.state === "degraded" ? "受保护" : "待验证"}</span><strong title={assessment.accountName}>{assessment.accountName}</strong><span className="wb-reason" title={assessment.reasons.join("；")}>{assessment.reasons[0] ?? "无附加评估说明"}</span></summary>
+            <div className="wb-assessment-detail"><p>{assessment.reasons.join("；") || "接口未提供更多原因。"}</p><p>{assessment.samples} 个样本 · 成功率 {rate(assessment.successRate)} · 首响应 {duration(assessment.avgFirstResponseMs)} · 速度 {count(assessment.tokensPerSecond)} tok/s</p></div>
+          </details>)}
+          {!assessments.length ? <p className="wb-panel-note">该模型暂无账号级性能评估证据，不推断具体账号的选路原因。</p> : null}
+          {assessments.length > 4 ? <details className="wb-more-assessments"><summary>其余 {assessments.length - 4} 个账号的评估原因</summary>{assessments.slice(4).map((assessment) => <p className="wb-assessment-detail" key={assessment.accountId}>{assessment.accountName} · {assessment.state === "pass" ? "通过" : assessment.state === "degraded" ? "受保护" : "待验证"}：{assessment.reasons.join("；") || "无附加评估说明"}</p>)}</details> : null}
+        </div>
+      </> : <Empty icon="gateway" message={`模型 ${modelFilter} 暂无当前路由评估。`} />}
+    </> : <Empty icon="gateway" message={loading ? "正在读取策略评估…" : "暂无模型路由评估；不会以默认规则伪造决策。"} />}
+    <p className="wb-panel-note">{snapshot?.lastRunAt ? `策略执行于 ${new Date(snapshot.lastRunAt).toLocaleString()} · ` : ""}候选排序不代表历史请求实际命中；不含 Magpie 内部选路。</p>
+  </section>;
+}
+
+export function CostSnapshot({ snapshot, error, loading }: { snapshot: ModelUsageSnapshot | null; error: string | null; loading: boolean }) {
+  const models = snapshot ? [...snapshot.rows].filter((row) => row.cost !== null && Number.isFinite(row.cost)).sort((a, b) => b.cost! - a.cost! || b.totalTokens - a.totalTokens).slice(0, 4) : [];
+  const hasPricedCalls = snapshot && snapshot.totals.calls > snapshot.totals.unpricedCalls;
+  const price = (value: number | null) => value === null || !Number.isFinite(value) ? "—" : `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
+  return <section className="wb-chart-panel wb-cost-panel" aria-label="全局模型费用快照">
+    <div className="wb-panel-head"><div><h4><Icon name="model" />模型费用快照</h4><p>最近 {snapshot?.windowDays ?? 7} 天 · 全局独立口径</p></div><span className="wb-unit">USD</span></div>
+    {error ? <p className="wb-inline-error" role="status">{snapshot ? "同步失败，保留上次快照：" : "费用快照读取失败："}{error}</p> : null}
+    <div className="wb-cost-total"><span>已计价费用</span><strong>{price(hasPricedCalls ? snapshot.totals.cost : null)}</strong><p>{snapshot ? `${count(snapshot.totals.unpricedCalls)} 次调用未计价` : loading ? "正在读取费用…" : "暂无费用快照"}</p></div>
+    {models.length ? <ol className="wb-cost-list">{models.map((row) => <li key={row.model}><div><strong title={row.name}>{row.name}</strong><span>{count(row.totalTokens, true)} Token · {count(row.calls)} 次{row.unpricedCalls ? " · 部分计价" : ""}</span></div><b>{price(row.cost)}</b></li>)}</ol> : <p className="wb-panel-note">暂无已计价模型；缺少价格不代表免费。</p>}
+    <p className="wb-panel-note">不随上方账号、状态、时间窗口筛选；不按账号拆账。{snapshot?.generatedAt ? `快照 ${new Date(snapshot.generatedAt).toLocaleTimeString()}。` : ""} {snapshot?.notes.join(" ")}</p>
+  </section>;
+}
+
+function Empty({ icon, message }: { icon: IconName; message: string }) {
+  return <div className="wb-chart-empty"><Icon name={icon} /><p>{message}</p></div>;
+}
