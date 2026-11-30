@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { readFile, mkdtemp } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -6,6 +7,9 @@ import { tmpdir } from "node:os";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import Fastify from "fastify";
+import { registerWorkboardRoutes } from "../apps/server/src/workboard.js";
+import { beginLiveGatewayRequest } from "../apps/server/src/workboard-live.js";
 
 const dist = fileURLToPath(new URL("../packages/ui/dist/", import.meta.url));
 assert.ok(existsSync(join(dist, "index.html")), "Build UI before running this test");
@@ -33,11 +37,31 @@ const supplies = [
   sampleSupply({ accountId: "account-c", accountName: "Account C", model: "model-unmetered", requests: 10, errors: 1, successRate: 0.9, avgMs: 2000, avgTtftMs: null, tokensPerSecond: null, outputTokens: null }),
 ];
 
+let completedRequests = 235;
 const fixtureEvents = [];
 const fixtureErrors = [];
 const blockedExternal = [];
+const liveOwner = {};
+const liveApp = Fastify();
+registerWorkboardRoutes(liveApp, liveOwner);
+await liveApp.listen({ host: "127.0.0.1", port: 0 });
+const liveOrigin = `http://127.0.0.1:${liveApp.server.address().port}`;
 const server = createServer(async (request, response) => {
   const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
+  if (pathname === "/api/workboard/live/stream") {
+    const abort = new AbortController();
+    request.once("close", () => abort.abort());
+    try {
+      const upstream = await fetch(`${liveOrigin}${pathname}`, { headers: { accept: "text/event-stream" }, signal: abort.signal });
+      response.writeHead(upstream.status, Object.fromEntries(upstream.headers.entries()));
+      if (upstream.body) for await (const chunk of upstream.body) response.write(chunk);
+    } catch (error) {
+      if (error?.name !== "AbortError") throw error;
+    } finally {
+      response.end();
+    }
+    return;
+  }
   if (pathname.startsWith("/api/")) {
     fixtureEvents.push({ method: request.method, pathname });
     response.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -51,8 +75,15 @@ const server = createServer(async (request, response) => {
     }));
     if (pathname === "/api/workboard") return response.end(JSON.stringify({
       generatedAt: Date.now(), since: Date.now() - 86_400_000, until: Date.now(),
-      summary: { accounts: 3, models: 3, trafficAccounts: 3, requests: 235, errors: 12, successRate: 223 / 235, avgMs: 1300, avgTtftMs: 275, tokensPerSecond: 32.5, active: 1 },
-      accounts: [], supplies, requests: { items: [], total: 0, limit: 20, offset: 0 }, notes: [],
+      summary: { accounts: 3, models: 3, trafficAccounts: 3, requests: completedRequests, errors: 12, successRate: (completedRequests - 12) / completedRequests, avgMs: 1300, avgTtftMs: 275, tokensPerSecond: 32.5, active: 1 },
+      accounts: [], supplies,
+      requests: {
+        items: [
+          { id: "live-1", source: "live", ts: Date.now() - 1500, engine: "agent2api", provider: null, accountId: "account-a", accountName: "Account A", model: "model-alpha", upstreamModel: null, status: null, state: "active", ms: 1500, ttftMs: null, inputTokens: null, outputTokens: null, totalTokens: null, tokensPerSecond: null, attempts: null, error: null, stream: true },
+          { id: "done-1", source: "agent2api", ts: Date.now() - 4000, engine: "agent2api", provider: null, accountId: "account-b", accountName: "Account B", model: "model-beta", upstreamModel: null, status: 200, state: "success", ms: 1200, ttftMs: 200, inputTokens: 100, outputTokens: 80, totalTokens: 180, tokensPerSecond: 20, attempts: 1, error: null, stream: false },
+        ],
+        total: 2, limit: 20, offset: 0,
+      }, notes: [],
     }));
     if (pathname === "/api/workboard/catalog") return response.end(JSON.stringify({ generatedAt: Date.now(), accounts: [], notes: [] }));
     if (pathname === "/api/routing-policy") return response.end(JSON.stringify({
@@ -138,7 +169,7 @@ try {
   await metric.selectOption("requests");
   assert.equal(await metric.inputValue(), "requests");
   assert.match(await panel.innerText(), /供给请求数/);
-  assert.match(await panel.innerText(), /235/);
+  await panel.getByRole("img", { name: "Account A：120 次请求", exact: true }).waitFor();
   await metric.selectOption("outputTokens");
   assert.match(await panel.innerText(), /已记录输出 Token/);
   record("output token and request metric switch", { metrics: ["outputTokens", "requests"] });
@@ -150,7 +181,41 @@ try {
   assert.match(await route.innerText(), /样本不足/);
   record("routing assessment model switch", { model: "model-beta", evidence: "sample count and unverified reason" });
 
-  const autoRefresh = page.getByRole("checkbox", { name: "自动刷新（30s）", exact: true });
+  const livePulse = page.getByRole("region", { name: "最近请求动态", exact: true });
+  await livePulse.waitFor({ state: "visible" });
+  assert.match(await livePulse.innerText(), /1 个进行中/);
+  assert.match(await livePulse.innerText(), /（本地计时）/);
+  const firstElapsed = Number((await livePulse.innerText()).match(/已用时 ([\d.]+) s/) ? RegExp.$1 : 0);
+  await page.waitForTimeout(1100);
+  const secondElapsed = Number((await livePulse.innerText()).match(/已用时 ([\d.]+) s/) ? RegExp.$1 : 0);
+  assert.ok(secondElapsed > firstElapsed, `active elapsed must tick locally: ${firstElapsed} -> ${secondElapsed}`);
+  record("running request local timing", { firstElapsed, secondElapsed });
+
+  await livePulse.getByText("实时流已连接", { exact: false }).waitFor();
+  const streamReply = new EventEmitter();
+  streamReply.statusCode = 200;
+  beginLiveGatewayRequest(liveOwner, streamReply, { model: "model-stream", stream: true });
+  await livePulse.getByText("2 个进行中", { exact: false }).waitFor();
+  const activeBeforeFinish = await livePulse.innerText();
+  assert.match(activeBeforeFinish, /model-stream/);
+  streamReply.emit("finish");
+  await livePulse.getByText("1 个进行中", { exact: false }).waitFor();
+  const afterFinish = await livePulse.innerText();
+  assert.match(afterFinish, /已完成/);
+  assert.match(afterFinish, /model-stream/);
+  assert.match(afterFinish, /实测耗时/);
+  record("SSE completion updates without page refresh", { state: "200 success", pageRefresh: false, active: "2 -> 1" });
+
+  completedRequests += 1;
+  await page.getByRole("button", { name: "刷新", exact: true }).click();
+  await page.getByText(String(completedRequests), { exact: true }).waitFor({ timeout: 3000 });
+  const beforeSettle = await livePulse.innerText();
+  assert.match(beforeSettle, /已完成/);
+  assert.match(beforeSettle, /1\.20 s · 实测耗时/);
+  assert.match(beforeSettle, /20 tok\/s/);
+  record("completed response replaces running request", { requests: completedRequests, measuredDurationMs: 1200, measuredSpeed: "20.0 tok/s" });
+
+  const autoRefresh = page.getByRole("checkbox", { name: "实时流 · 30秒校准", exact: true });
   await autoRefresh.uncheck();
   assert.equal(await autoRefresh.isChecked(), false);
   record("automatic refresh switch", { checked: false });
@@ -177,6 +242,17 @@ try {
   await page.screenshot({ path: join(screenshotDir, "dashboard-mobile-cockpit.png") });
   record("mobile cockpit visual evidence", { visible: await page.locator(".wb-cockpit").isVisible() });
 
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const reducedMotion = await page.evaluate(() => ({
+    valueAnimation: getComputedStyle(document.querySelector(".wb-value-tween") ?? document.querySelector(".wb-stat-value span")).animationName,
+    dotAnimation: getComputedStyle(document.querySelector(".wb-live-dot")).animationName,
+    barTransition: getComputedStyle(document.querySelector(".wb-bar-track > span")).transitionDuration,
+  }));
+  assert.equal(reducedMotion.valueAnimation, "none");
+  assert.equal(reducedMotion.dotAnimation, "none");
+  assert.ok(reducedMotion.barTransition.split(",").every((value) => value.trim().endsWith("ms") ? Number.parseFloat(value) <= 0.01 : Number.parseFloat(value) * 1000 <= 0.01), JSON.stringify(reducedMotion));
+  record("prefers-reduced-motion disables motion", reducedMotion);
+
   assert.deepEqual(fixtureErrors, []);
   assert.deepEqual(blockedExternal, [], "end-to-end test must not make external requests");
   assert.ok(fixtureEvents.some((event) => event.pathname === "/api/workboard"));
@@ -197,4 +273,5 @@ try {
 } finally {
   if (browser) await browser.close();
   await new Promise((resolveClose) => server.close(resolveClose));
+  await liveApp.close();
 }

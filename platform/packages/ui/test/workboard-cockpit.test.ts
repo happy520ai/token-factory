@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import WorkBoardCockpit, { ConsumptionChart, CostSnapshot, RoutingExplanation, SpeedComparison, WorkBoardMetrics } from "../src/WorkBoardCockpit.js";
-import type { ModelUsageRow, ModelUsageSnapshot, RoutingPolicySnapshot, WorkBoardSnapshot, WorkBoardSupply } from "../src/api.js";
+import WorkBoardCockpit, { ConsumptionChart, CostSnapshot, LiveRequestPulse, RoutingExplanation, SpeedComparison, WorkBoardMetrics } from "../src/WorkBoardCockpit.js";
+import type { ModelUsageRow, ModelUsageSnapshot, RoutingPolicySnapshot, WorkBoardRequest, WorkBoardSnapshot, WorkBoardSupply } from "../src/api.js";
 
 function supply(overrides: Partial<WorkBoardSupply> = {}): WorkBoardSupply {
   return {
@@ -55,9 +55,9 @@ function usageRow(overrides: Partial<ModelUsageRow> = {}): ModelUsageRow {
 
 test("metrics use the full snapshot, not the current request page", () => {
   const markup = renderToStaticMarkup(createElement(WorkBoardMetrics, { snapshot: board([supply({ outputTokens: 1234 })]) }));
-  assert.match(markup, /请求数[\s\S]*?wb-stat-value">100</);
+  assert.match(markup, /请求数[\s\S]*?wb-stat-value"><span>100<\/span>/);
   assert.match(markup, /96\.0%/);
-  assert.match(markup, /42<small>tok\/s/);
+  assert.match(markup, /42<\/span><small>tok\/s/);
   assert.match(markup, /有效输出 \/（耗时 − 首响应）/);
   assert.match(markup, /引擎 TTFB/);
   assert.match(markup, /仅输出 Token · 不含未上报部分/);
@@ -67,12 +67,12 @@ test("metrics use the full snapshot, not the current request page", () => {
 test("metrics keep missing values unknown and retain actual zero", () => {
   const empty = renderToStaticMarkup(createElement(WorkBoardMetrics, { snapshot: null }));
   assert.doesNotMatch(empty, /100\.0%|NaN|Infinity/);
-  assert.match(empty, /wb-stat-value">—<small>tok\/s/);
+  assert.match(empty, /wb-stat-value"><span>—<\/span><small>tok\/s/);
   const snapshot = board([supply({ outputTokens: 0 })]);
   snapshot.summary = { ...snapshot.summary, requests: 0, successRate: null, tokensPerSecond: 0 };
   const markup = renderToStaticMarkup(createElement(WorkBoardMetrics, { snapshot }));
-  assert.match(markup, /wb-stat-value">0<small>tok\/s/);
-  assert.match(markup, /wb-stat-value">0<small>token/);
+  assert.match(markup, /wb-stat-value"><span>0<\/span><small>tok\/s/);
+  assert.match(markup, /wb-stat-value"><span>0<\/span><small>token/);
   assert.doesNotMatch(markup, /100\.0%/);
 });
 
@@ -108,7 +108,7 @@ test("consumption Top 5 percentages use all supplies rather than only visible ro
   const markup = renderToStaticMarkup(createElement(ConsumptionChart, { supplies, loading: false }));
   assert.equal((markup.match(/role="img"/g) ?? []).length, 5);
   assert.equal((markup.match(/14\.3%/g) ?? []).length, 5);
-  assert.match(markup, /<strong>700<\/strong>/);
+  assert.match(markup, /<strong><span>700<\/span><\/strong>/);
   assert.match(markup, /Top 5 \/ 共 7 个模型/);
   assert.match(markup, /不受请求分页影响/);
   assert.match(markup, /aria-pressed="true">按模型/);
@@ -123,7 +123,7 @@ test("consumption shows partial measurements and keeps all-missing totals unknow
   assert.match(partial, /2 条有请求的供给缺少 Token/);
   assert.match(partial, /unknown：— 已记录输出 Token/);
   const missing = renderToStaticMarkup(createElement(ConsumptionChart, { supplies: [supply()], loading: false }));
-  assert.match(missing, /<strong>—<\/strong>/);
+  assert.match(missing, /<strong><span>—<\/span><\/strong>/);
   assert.doesNotMatch(missing, /NaN|Infinity|100\.0%/);
 });
 
@@ -202,4 +202,44 @@ test("cockpit loading and stale states identify scopes without inventing auxilia
   assert.match(markup, /正在读取策略评估/);
   assert.match(markup, /正在读取费用/);
   assert.doesNotMatch(markup, /role="meter"|NaN|Infinity/);
+});
+
+function pulseRequest(overrides: Partial<WorkBoardRequest> = {}): WorkBoardRequest {
+  return {
+    id: "r1", source: "agent2api", ts: Date.now() - 2500, engine: "agent2api", provider: null, accountId: "a",
+    accountName: "Account A", model: "model-a", upstreamModel: null, status: null, state: "active",
+    ms: 2500, ttftMs: null, inputTokens: null, outputTokens: null, totalTokens: null, tokensPerSecond: null,
+    attempts: null, error: null, stream: true, ...overrides,
+  };
+}
+
+test("live pulse sorts running requests first and labels local timing without inventing speed", () => {
+  const snapshot = board([]);
+  snapshot.summary.active = 1;
+  snapshot.requests.items = [
+    pulseRequest({ id: "done", model: "model-done", state: "success", ts: Date.now() - 6000, ms: 1200, tokensPerSecond: 18 }),
+    pulseRequest({ id: "live", model: "model-live" }),
+  ];
+  const markup = renderToStaticMarkup(createElement(LiveRequestPulse, { snapshot, loading: false }));
+  assert.ok(markup.indexOf("model-live") < markup.indexOf("model-done"));
+  assert.match(markup, /1 个进行中/);
+  assert.match(markup, /（本地计时）/);
+  assert.match(markup, /1\.20 s · 实测耗时/);
+  assert.match(markup, /18 tok\/s/);
+  assert.match(markup, /30 秒校准模式/);
+  assert.match(markup, /wb-live-dot is-active/);
+});
+
+test("live pulse keeps missing speed unknown and only relies on reported requests", () => {
+  const snapshot = board([]);
+  snapshot.summary.active = 0;
+  snapshot.requests.items = [pulseRequest({ id: "failed", state: "error", ms: null, tokensPerSecond: null, error: "upstream failed" })];
+  const markup = renderToStaticMarkup(createElement(LiveRequestPulse, { snapshot, loading: false }));
+  assert.match(markup, /0 个进行中/);
+  assert.match(markup, /缺测/);
+  assert.match(markup, /— · 实测耗时/);
+  assert.match(markup, /wb-live-dot"/);
+  const empty = renderToStaticMarkup(createElement(LiveRequestPulse, { snapshot: null, loading: true }));
+  assert.match(empty, /正在读取请求动态/);
+  assert.doesNotMatch(empty, /0\.0 tok\/s|0\.0%|NaN/);
 });

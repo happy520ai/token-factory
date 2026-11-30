@@ -9,6 +9,7 @@
   --wb-line: #303741;
   --wb-surface: #1b1f25;
   --wb-radius: 9px;
+  --wb-motion: 720ms cubic-bezier(.2,.8,.2,1);
 }
 .workboard > .panel,
 .workboard .table-wrap { min-width: 0; max-width: 100%; }
@@ -51,7 +52,34 @@
 .wb-bar-label i { display: inline-block; min-width: 44px; margin-left: 10px; color: var(--wb-muted); font-size: 10px; font-style: normal; text-align: right; }
 .wb-bar-label small { color: var(--warn); font-size: 9px; }
 .wb-bar-track { height: 5px; background: var(--wb-track); border-radius: 2px; overflow: hidden; margin-top: 8px; }
-.wb-bar-track > span { display: block; height: 100%; border-radius: inherit; background: var(--wb-blue); }
+.wb-bar-track > span { display: block; height: 100%; border-radius: inherit; background: var(--wb-blue); transition: width var(--wb-motion); }
+.wb-value-tween { display: inline-block; animation: wb-value-tween var(--wb-motion); }
+@keyframes wb-value-tween { from { opacity: .6; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+.wb-live-pulse { margin: 0 0 18px; border: 1px solid var(--wb-line); border-radius: var(--wb-radius); background: #191f27; overflow: hidden; }
+.wb-live-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--wb-line); }
+.wb-live-head > div { display: flex; align-items: center; gap: 12px; }
+.wb-live-head h4 { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: 12px; font-weight: 600; }
+.wb-live-head span { color: var(--wb-muted); font-size: 10px; }
+.wb-live-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--wb-muted); }
+.wb-live-dot.is-active { background: var(--wb-green); animation: wb-live-pulse 1.6s ease-in-out infinite; }
+@keyframes wb-live-pulse { 50% { box-shadow: 0 0 0 5px rgba(146,197,175,.13); } }
+.wb-live-list { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 0; padding: 0; list-style: none; }
+.wb-live-list > li { min-width: 0; padding: 13px 12px; display: flex; flex-direction: column; gap: 6px; border-right: 1px solid var(--wb-line); animation: wb-live-enter 420ms ease-out; }
+.wb-live-list > li:last-child { border-right: 0; }
+@keyframes wb-live-enter { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+.wb-live-state { color: var(--wb-soft); font-size: 9px; }
+.wb-live-list .is-active .wb-live-state { color: var(--wb-green); }
+.wb-live-list .is-error .wb-live-state { color: var(--bad); }
+.wb-live-model { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; font-weight: 500; }
+.wb-live-account, .wb-live-time, .wb-live-tokens { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--wb-muted); font-size: 9px; }
+.workboard .wb-live-empty { margin: 0; padding: 18px 16px; color: var(--wb-muted); font-size: 10px; }
+@media (prefers-reduced-motion: reduce) {
+  .workboard .wb-bar-track > span,
+  .workboard .wb-value-tween,
+  .workboard .wb-live-dot,
+  .workboard .wb-live-list > li { transition: none; animation: none; }
+}
+
 .wb-bar-track > span.is-magpie { background: var(--wb-green); }
 .wb-bar-track.is-missing { background: transparent; height: 4px; border-top: 1px dashed #626d7e; border-radius: 0; }
 .wb-row-meta { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 3px 12px; font-size: 9px; color: var(--wb-soft); margin-top: 6px; line-height: 1.6; }
@@ -114,6 +142,10 @@
 .workboard .wb-chart-empty p { font-size: 11px; margin: 0; line-height: 1.8; overflow-wrap: anywhere; }
 .wb-cockpit select:focus-visible, .wb-cockpit button:focus-visible { outline: 2px solid var(--wb-blue); outline-offset: 3px; }
 .wb-metric-picker .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+@media (max-width: 1250px) {
+  .wb-live-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .wb-live-list > li { border-bottom: 1px solid var(--wb-line); }
+}
 @media (max-width: 1450px) {
   .workboard .wb-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }

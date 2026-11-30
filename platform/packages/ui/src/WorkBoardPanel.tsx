@@ -13,6 +13,7 @@ import {
 import { LatestRequestGate } from "./latest-request.js";
 import WorkBoardAccounts from "./WorkBoardAccounts.js";
 import WorkBoardCockpit, { WorkBoardMetrics } from "./WorkBoardCockpit.js";
+import { useWorkBoardLiveStream } from "./workboard-live-stream.js";
 import "./workboard-cockpit.css";
 
 const WINDOWS: Array<{ hours: WorkBoardWindow; label: string }> = [
@@ -143,6 +144,7 @@ export default function WorkBoardPanel() {
   const [prefillNote, setPrefillNote] = useState<string | null>(null);
 
   const mounted = useRef(true);
+  const hasSnapshot = useRef(false);
   const submitGuard = useRef(false);
 
   // 构造稳定的 queryKey：A→B→A 三个筛选互为不同 key，保证每次切换都发起新请求。
@@ -172,6 +174,7 @@ export default function WorkBoardPanel() {
       onSuccess: (value, key) => {
         if (!mounted.current) return;
         setSnapshot(value);
+        hasSnapshot.current = true;
         setResultKey(key);
         setError(null);
         setErrorKey(null);
@@ -184,7 +187,7 @@ export default function WorkBoardPanel() {
       },
       onLoading: (busy) => {
         if (!mounted.current) return;
-        setLoading(busy);
+        setLoading(busy && !hasSnapshot.current);
         // 新请求开始即清掉上一次的错误，避免旧异常留在界面上冒充当前结果。
         if (busy) {
           setError(null);
@@ -194,6 +197,7 @@ export default function WorkBoardPanel() {
     });
   }
   const gate = gateRef.current;
+  const streamState = useWorkBoardLiveStream(setSnapshot, { engine, model: modelFilter, accountId, status }, autoRefresh);
 
   const load = useCallback(
     (overrideKey?: string) => {
@@ -433,7 +437,7 @@ export default function WorkBoardPanel() {
               checked={autoRefresh}
               onChange={(e) => setAutoRefresh(e.target.checked)}
             />
-            自动刷新（30s）
+            实时流 · 30秒校准
           </label>
           <button className="secondary small" disabled={loading} onClick={() => void loadRef.current()}>
             {loading ? "刷新中…" : "刷新"}
@@ -549,7 +553,7 @@ export default function WorkBoardPanel() {
         </div>
       </div>
 
-      <WorkBoardCockpit snapshot={snapshot} loading={loading} stale={resultIsStale} modelFilter={modelFilter} />
+      <WorkBoardCockpit snapshot={snapshot} loading={loading} stale={resultIsStale} modelFilter={modelFilter} streamState={streamState} />
 
       <WorkBoardAccounts
         accounts={snapshot?.accounts ?? []}
