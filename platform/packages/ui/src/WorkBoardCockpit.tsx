@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, type ModelUsageSnapshot, type RoutingPolicySnapshot, type WorkBoardSnapshot, type WorkBoardSupply } from "./api.js";
 import Icon, { type IconName } from "./Icon.js";
 import { consumptionRows, measuredSpeeds, rankConsumption, recordedOutputTokens, type ConsumptionGroup, type ConsumptionMetric } from "./workboard-insights.js";
+import { useReducedMotion, useTicker, useTweenNumber } from "./workboard-motion.js";
 
 const numberFormat = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 });
 const compactFormat = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
@@ -44,28 +45,29 @@ function useAuxiliary<T>(load: () => Promise<T>, revision: number) {
 export function WorkBoardMetrics({ snapshot }: { snapshot: WorkBoardSnapshot | null }) {
   const summary = snapshot?.summary;
   const output = snapshot ? recordedOutputTokens(snapshot.supplies) : null;
-  const stats: Array<{ name: string; icon: IconName; value: string; unit?: string; note: string; accent?: boolean }> = [
-    { name: "输出速度", icon: "requests", value: count(summary?.tokensPerSecond), unit: "tok/s", note: "Agent2API · 有效输出 /（耗时 − 首响应）", accent: true },
-    { name: "首响应", icon: "clock", value: duration(summary?.avgTtftMs), note: `引擎 TTFB · 总耗时 ${duration(summary?.avgMs)}` },
-    { name: "请求数", icon: "usage", value: count(summary?.requests), note: `错误 ${count(summary?.errors)} · 进行中 ${count(summary?.active)}` },
-    { name: "成功率", icon: "success", value: rate(summary?.successRate), note: "窗口内成功 / 总请求" },
-    { name: "已记录输出", icon: "model", value: count(output, true), unit: "token", note: "仅输出 Token · 不含未上报部分" },
-    { name: "接入账号", icon: "accounts", value: count(summary?.accounts), note: `有供给 ${count(summary?.trafficAccounts)} 账号 / ${count(summary?.models)} 模型` },
+  const stats: Array<{ name: string; icon: IconName; value: number | null; unit?: string; note: string; accent?: boolean; compact?: boolean; kind?: "count" | "duration" | "rate" }> = [
+    { name: "输出速度", icon: "requests", value: summary?.tokensPerSecond ?? null, unit: "tok/s", note: "Agent2API · 有效输出 /（耗时 − 首响应）", accent: true },
+    { name: "首响应", icon: "clock", value: summary?.avgTtftMs ?? null, note: `引擎 TTFB · 总耗时 ${duration(summary?.avgMs)}`, kind: "duration" },
+    { name: "请求数", icon: "usage", value: summary?.requests ?? null, note: `错误 ${count(summary?.errors)} · 进行中 ${count(summary?.active)}` },
+    { name: "成功率", icon: "success", value: summary?.successRate ?? null, note: "窗口内成功 / 总请求", kind: "rate" },
+    { name: "已记录输出", icon: "model", value: output, unit: "token", note: "仅输出 Token · 不含未上报部分", compact: true },
+    { name: "接入账号", icon: "accounts", value: summary?.accounts ?? null, note: `有供给 ${count(summary?.trafficAccounts)} 账号 / ${count(summary?.models)} 模型` },
   ];
   return <div className="wb-metrics" aria-label="当前筛选的关键指标">
     {stats.map((stat) => <div className={`wb-stat${stat.accent ? " is-primary" : ""}`} key={stat.name}>
       <div className="wb-stat-label"><Icon name={stat.icon} />{stat.name}</div>
-      <div className="wb-stat-value">{stat.value}{stat.unit ? <small>{stat.unit}</small> : null}</div>
+      <div className="wb-stat-value"><AnimatedMetricValue value={stat.value} compact={stat.compact} kind={stat.kind} />{stat.unit ? <small>{stat.unit}</small> : null}</div>
       <div className="wb-stat-note">{stat.note}</div>
     </div>)}
   </div>;
 }
 
-export default function WorkBoardCockpit({ snapshot, loading, stale, modelFilter }: {
+export default function WorkBoardCockpit({ snapshot, loading, stale, modelFilter, streamState = "fallback" }: {
   snapshot: WorkBoardSnapshot | null;
   loading: boolean;
   stale: boolean;
   modelFilter: string;
+  streamState?: "connecting" | "live" | "fallback";
 }) {
   const [revision, setRevision] = useState(0);
   const policy = useAuxiliary(loadPolicy, revision);
@@ -75,6 +77,7 @@ export default function WorkBoardCockpit({ snapshot, loading, stale, modelFilter
       <div><span className="wb-eyebrow">PERFORMANCE & CONSUMPTION</span><h3>供给运行态势</h3></div>
       <span className={`wb-scope${stale ? " is-stale" : ""}`}>{stale ? "上次筛选结果 · 更新中" : "随上方筛选联动"}</span>
     </div>
+    <LiveRequestPulse snapshot={snapshot} loading={loading} streamState={streamState} />
     <div className="wb-chart-grid" aria-busy={loading}>
       <SpeedComparison supplies={snapshot?.supplies ?? []} loading={loading} />
       <ConsumptionChart supplies={snapshot?.supplies ?? []} loading={loading} />
@@ -100,7 +103,7 @@ export function SpeedComparison({ supplies, loading }: { supplies: WorkBoardSupp
       {rows.map((row, index) => <li key={`${row.engine}:${row.accountId}:${row.model}`}>
         <div className="wb-rank-number">{String(index + 1).padStart(2, "0")}</div>
         <div className="wb-speed-item">
-          <div className="wb-bar-label"><strong title={row.model}>{row.model}</strong><span>{count(row.tokensPerSecond)}</span></div>
+          <div className="wb-bar-label"><strong title={row.model}>{row.model}</strong><span><AnimatedMetricValue value={row.tokensPerSecond} /></span></div>
           <div className="wb-bar-track" role="meter" aria-label={`${row.accountName} / ${row.model} 输出速度，单位 tok/s`} aria-valuemin={0} aria-valuemax={maximum} aria-valuenow={row.tokensPerSecond!}><span className={row.engine === "magpie" ? "is-magpie" : ""} style={{ width: `${row.tokensPerSecond! / maximum * 100}%` }} /></div>
           <div className="wb-row-meta"><span title={`${row.accountName} · ${row.engine}`}>{row.accountName} <i>· {row.engine}</i></span><span>首响应 {duration(row.avgTtftMs)} <i>· 成功 {rate(row.successRate)}</i></span></div>
         </div>
@@ -122,7 +125,7 @@ export function ConsumptionChart({ supplies, loading }: { supplies: WorkBoardSup
     <div className="wb-panel-head"><div><h4><Icon name="usage" />消耗分布</h4><p>完整供给快照 · 不受请求分页影响</p></div><div className="wb-segments" role="group" aria-label="消耗分组">
       <button aria-pressed={group === "model"} onClick={() => setGroup("model")}>按模型</button><button aria-pressed={group === "account"} onClick={() => setGroup("account")}>按账号</button>
     </div></div>
-    <div className="wb-consumption-total"><div><span>{metric === "outputTokens" ? "已记录输出 Token" : "供给请求数"}</span><strong>{count(known ? total : null, true)}</strong></div><label className="wb-metric-picker"><span className="sr-only">消耗指标</span><select aria-label="消耗指标" value={metric} onChange={(event) => setMetric(event.target.value as ConsumptionMetric)}><option value="outputTokens">输出 Token</option><option value="requests">请求数</option></select></label></div>
+    <div className="wb-consumption-total"><div><span>{metric === "outputTokens" ? "已记录输出 Token" : "供给请求数"}</span><strong><AnimatedMetricValue value={known ? total : null} compact /></strong></div><label className="wb-metric-picker"><span className="sr-only">消耗指标</span><select aria-label="消耗指标" value={metric} onChange={(event) => setMetric(event.target.value as ConsumptionMetric)}><option value="outputTokens">输出 Token</option><option value="requests">请求数</option></select></label></div>
     {rows.length ? <ol className="wb-consumption-list">
       {rows.map((row) => {
         const value = row[metric];
@@ -188,6 +191,34 @@ export function CostSnapshot({ snapshot, error, loading }: { snapshot: ModelUsag
     <div className="wb-cost-total"><span>已计价费用</span><strong>{price(hasPricedCalls ? snapshot.totals.cost : null)}</strong><p>{snapshot ? `${count(snapshot.totals.unpricedCalls)} 次调用未计价` : loading ? "正在读取费用…" : "暂无费用快照"}</p></div>
     {models.length ? <ol className="wb-cost-list">{models.map((row) => <li key={row.model}><div><strong title={row.name}>{row.name}</strong><span>{count(row.totalTokens, true)} Token · {count(row.calls)} 次{row.unpricedCalls ? " · 部分计价" : ""}</span></div><b>{price(row.cost)}</b></li>)}</ol> : <p className="wb-panel-note">暂无已计价模型；缺少价格不代表免费。</p>}
     <p className="wb-panel-note">不随上方账号、状态、时间窗口筛选；不按账号拆账。{snapshot?.generatedAt ? `快照 ${new Date(snapshot.generatedAt).toLocaleTimeString()}。` : ""} {snapshot?.notes.join(" ")}</p>
+  </section>;
+}
+
+export function AnimatedMetricValue({ value, compact = false, kind }: { value: number | null; compact?: boolean; kind?: "count" | "duration" | "rate" }) {
+  const reducedMotion = useReducedMotion();
+  const display = useTweenNumber(value, reducedMotion);
+  const formatted = kind === "duration" ? duration(display) : kind === "rate" ? rate(display) : count(display, compact);
+  return <span className={!reducedMotion && display !== null && display !== value ? "wb-value-tween" : undefined}>{formatted}</span>;
+}
+
+export function LiveRequestPulse({ snapshot, loading, streamState = "fallback" }: { snapshot: WorkBoardSnapshot | null; loading: boolean; streamState?: "connecting" | "live" | "fallback" }) {
+  const active = (snapshot?.requests.items ?? []).some((request) => request.state === "active");
+  const now = useTicker(active, 1000);
+  const rows = useMemo(() => [...(snapshot?.requests.items ?? [])].sort((a, b) => Number(b.state === "active") - Number(a.state === "active") || b.ts - a.ts).slice(0, 5), [snapshot?.requests.items]);
+  return <section className="wb-live-pulse" aria-label="最近请求动态">
+    <div className="wb-live-head">
+      <div><h4><span className={`wb-live-dot${active ? " is-active" : ""}`} aria-hidden="true" />活动请求</h4><span>{snapshot?.summary.active ?? 0} 个进行中</span></div>
+      <span className="wb-live-frequency">{snapshot ? `${streamState === "live" ? "实时流已连接" : streamState === "connecting" ? "实时流连接中" : "30 秒校准模式"} · ${new Date(snapshot.generatedAt).toLocaleTimeString()}` : "等待数据"}</span>
+    </div>
+    {rows.length ? <ol className="wb-live-list" aria-live="off">
+      {rows.map((request) => <li key={`${request.source}:${request.id}`} className={`is-${request.state}`}>
+        <span className="wb-live-state">{request.state === "active" ? "进行中" : request.state === "success" ? "已完成" : request.state === "error" ? "失败" : "未知"}</span>
+        <span className="wb-live-model" title={request.model}>{request.model}</span>
+        <span className="wb-live-account" title={request.accountName ?? undefined}>{request.accountName ?? request.accountId ?? "未归属"}</span>
+        <span className="wb-live-time">{request.state === "active" ? `已用时 ${duration(Math.max(0, now - request.ts))}（本地计时）` : `${duration(request.ms)} · 实测耗时`}</span>
+        <span className="wb-live-tokens">{request.tokensPerSecond === null ? "缺测" : `${count(request.tokensPerSecond)} tok/s`}</span>
+      </li>)}
+    </ol> : <p className="wb-live-empty">{loading ? "正在读取请求动态…" : "当前筛选暂无请求；新的完成记录到达后，指标会平滑跳动。"}</p>}
   </section>;
 }
 
