@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, type ModelUsageSnapshot, type RoutingPolicySnapshot, type WorkBoardSnapshot, type WorkBoardSupply } from "./api.js";
+import { api, type ModelUsageSnapshot, type RoutingPolicySnapshot, type WorkBoardHistory, type WorkBoardHistoryGrain, type WorkBoardSnapshot, type WorkBoardSupply } from "./api.js";
 import Icon, { type IconName } from "./Icon.js";
 import { consumptionRows, measuredSpeeds, rankConsumption, recordedOutputTokens, type ConsumptionGroup, type ConsumptionMetric } from "./workboard-insights.js";
 import { useReducedMotion, useTicker, useTweenNumber } from "./workboard-motion.js";
@@ -44,13 +44,17 @@ function useAuxiliary<T>(load: () => Promise<T>, revision: number) {
 
 export function WorkBoardMetrics({ snapshot }: { snapshot: WorkBoardSnapshot | null }) {
   const summary = snapshot?.summary;
-  const output = snapshot ? recordedOutputTokens(snapshot.supplies) : null;
+  const output = summary?.measuredUsageRequests !== undefined
+    ? summary.outputTokens ?? null
+    : snapshot ? recordedOutputTokens(snapshot.supplies) : null;
   const stats: Array<{ name: string; icon: IconName; value: number | null; unit?: string; note: string; accent?: boolean; compact?: boolean; kind?: "count" | "duration" | "rate" }> = [
     { name: "输出速度", icon: "requests", value: summary?.tokensPerSecond ?? null, unit: "tok/s", note: "Agent2API · 有效输出 /（耗时 − 首响应）", accent: true },
     { name: "首响应", icon: "clock", value: summary?.avgTtftMs ?? null, note: `引擎 TTFB · 总耗时 ${duration(summary?.avgMs)}`, kind: "duration" },
     { name: "请求数", icon: "usage", value: summary?.requests ?? null, note: `错误 ${count(summary?.errors)} · 进行中 ${count(summary?.active)}` },
     { name: "成功率", icon: "success", value: summary?.successRate ?? null, note: "窗口内成功 / 总请求", kind: "rate" },
-    { name: "已记录输出", icon: "model", value: output, unit: "token", note: "仅输出 Token · 不含未上报部分", compact: true },
+    { name: "输出 Token", icon: "model", value: output, unit: "token", note: `${count(summary?.measuredUsageRequests ?? 0)} 次用量已测 · ${count(summary?.missingUsageRequests ?? summary?.requests)} 次缺测`, compact: true },
+    { name: "缓存命中", icon: "model", value: summary?.cacheReadTokens ?? null, unit: "token", note: "缓存读取量 · 仅显示上游实测", compact: true },
+    { name: "总消耗", icon: "usage", value: summary?.totalTokens ?? null, unit: "token", note: "非缓存输入 + 缓存命中 + 输出 · 实测", compact: true },
     { name: "接入账号", icon: "accounts", value: summary?.accounts ?? null, note: `有供给 ${count(summary?.trafficAccounts)} 账号 / ${count(summary?.models)} 模型` },
   ];
   return <div className="wb-metrics" aria-label="当前筛选的关键指标">
@@ -62,11 +66,12 @@ export function WorkBoardMetrics({ snapshot }: { snapshot: WorkBoardSnapshot | n
   </div>;
 }
 
-export default function WorkBoardCockpit({ snapshot, loading, stale, modelFilter, streamState = "fallback" }: {
+export default function WorkBoardCockpit({ snapshot, loading, stale, modelFilter, engine = "all", streamState = "fallback" }: {
   snapshot: WorkBoardSnapshot | null;
   loading: boolean;
   stale: boolean;
   modelFilter: string;
+  engine?: "all" | "agent2api" | "magpie";
   streamState?: "connecting" | "live" | "fallback";
 }) {
   const [revision, setRevision] = useState(0);
@@ -82,6 +87,7 @@ export default function WorkBoardCockpit({ snapshot, loading, stale, modelFilter
       <SpeedComparison supplies={snapshot?.supplies ?? []} loading={loading} />
       <ConsumptionChart supplies={snapshot?.supplies ?? []} loading={loading} />
     </div>
+    <WorkBoardHistoryChart model={modelFilter} engine={engine} />
     <div className="wb-section-head wb-independent-head">
       <div><span className="wb-eyebrow">POLICY & PRICING</span><h3>策略与费用快照</h3></div>
       <button className="secondary small" disabled={policy.loading || costs.loading} onClick={() => setRevision((value) => value + 1)}><Icon name="refresh" />刷新快照</button>
@@ -194,6 +200,99 @@ export function CostSnapshot({ snapshot, error, loading }: { snapshot: ModelUsag
   </section>;
 }
 
+const HISTORY_GRAINS: Array<{ id: WorkBoardHistoryGrain; label: string }> = [
+  { id: "hour", label: "小时" }, { id: "day", label: "日" }, { id: "week", label: "周" },
+  { id: "month", label: "月" }, { id: "year", label: "年" },
+];
+
+function localDateInput(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function historyDefaultRange(grain: WorkBoardHistoryGrain, now = new Date()): { from: string; to: string } {
+  const to = new Date(now);
+  const from = new Date(now);
+  if (grain === "hour") {
+    from.setHours(0, 0, 0, 0);
+    to.setHours(0, 0, 0, 0);
+  } else if (grain === "week") from.setDate(from.getDate() - 27);
+  else if (grain === "month") from.setMonth(from.getMonth() - 11);
+  else if (grain === "year") from.setFullYear(from.getFullYear() - 4);
+  else from.setDate(from.getDate() - 29);
+  return { from: localDateInput(from), to: localDateInput(to) };
+}
+
+export function WorkBoardHistoryChart({ model = "", engine = "all" }: { model?: string; engine?: "all" | "agent2api" | "magpie" }) {
+  const [grain, setGrain] = useState<WorkBoardHistoryGrain>("hour");
+  const defaults = historyDefaultRange(grain);
+  const [from, setFrom] = useState(defaults.from);
+  const [to, setTo] = useState(defaults.to);
+  const [data, setData] = useState<WorkBoardHistory | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const next = historyDefaultRange(grain);
+    setFrom(next.from);
+    setTo(next.to);
+  }, [grain]);
+
+  useEffect(() => {
+    if (from > to) { setError("开始日期不能晚于结束日期"); setLoading(false); return; }
+    let cancelled = false;
+    const controller = new AbortController();
+    const load = () => {
+      if (cancelled) return;
+      setLoading(true);
+      void api.workBoardHistory({ grain, from, to, engine, model: model || undefined, signal: controller.signal })
+        .then((value) => { if (!cancelled) { setData(value); setError(null); } })
+        .catch((reason: unknown) => { if (!cancelled && !controller.signal.aborted) setError(reason instanceof Error ? reason.message : String(reason)); })
+        .finally(() => { if (!cancelled) setLoading(false); });
+    };
+    load();
+    const timer = window.setInterval(load, 30_000);
+    return () => { cancelled = true; controller.abort(); window.clearInterval(timer); };
+  }, [grain, from, to, model, engine]);
+
+  const totals = data?.points.reduce((acc, row) => ({
+    requests: acc.requests + row.requests,
+    output: acc.output + (row.outputTokens ?? 0),
+    cache: acc.cache + (row.cacheReadTokens ?? 0),
+    total: acc.total + (row.totalTokens ?? 0),
+  }), { requests: 0, output: 0, cache: 0, total: 0 });
+  const max = Math.max(...(data?.points.map((row) => row.totalTokens ?? row.requests) ?? []), 1);
+  return <section className="wb-chart-panel wb-history-panel" aria-label="历史用量趋势">
+    <div className="wb-panel-head"><div><h4><Icon name="usage" />历史统计趋势</h4><p>年月 · 周 · 日 · 小时分桶；本地时间，小时视图固定显示今天 24 小时。</p></div><span className="wb-unit">{loading ? "同步中" : data?.grain ?? grain}</span></div>
+    <div className="wb-history-controls">
+      <label>粒度<select aria-label="历史统计粒度" value={grain} onChange={(event) => setGrain(event.target.value as WorkBoardHistoryGrain)}>{HISTORY_GRAINS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+      <label>开始<input aria-label="历史开始日期" type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></label>
+      <label>结束<input aria-label="历史结束日期" type="date" value={to} onChange={(event) => setTo(event.target.value)} /></label>
+    </div>
+    {error ? <p className="wb-inline-error" role="status">历史趋势读取失败：{error}</p> : null}
+    {data?.notes.length ? <p className="wb-panel-note">{data.notes.join(" · ")}</p> : null}
+    <div className="wb-history-totals">
+      <span>请求 <b>{count(totals?.requests)}</b></span>
+      <span>输出 <b>{count(totals?.output, true)}</b> token</span>
+      <span>缓存命中 <b>{count(totals?.cache, true)}</b> token</span>
+      <span>总消耗 <b>{count(totals?.total, true)}</b> token</span>
+    </div>
+    {data?.points.length ? <div className="wb-history-chart" role="list" aria-label={`${HISTORY_GRAINS.find((item) => item.id === grain)?.label ?? grain}用量时间序列`}>
+      {data.points.map((row) => {
+        const measure = row.totalTokens ?? row.requests;
+        const height = measure > 0 ? Math.max(3, measure / max * 100) : 0;
+        return <div className="wb-history-point" role="listitem" key={row.bucket} title={`${row.bucket} · ${row.requests} 请求 · 输出 ${count(row.outputTokens)} · 缓存 ${count(row.cacheReadTokens)} · 总消耗 ${count(row.totalTokens)}`}>
+          <span style={{ height: `${height}%` }} />
+          <small>{row.bucket.slice(grain === "hour" ? 11 : 5)}</small>
+        </div>;
+      })}
+    </div> : <Empty icon="usage" message={loading ? "正在读取历史用量…" : "该时间范围内暂无记录。"} />}
+    <p className="wb-panel-note">按请求统计历史；输入/输出/缓存/总 Token 只累加有上游 usage 实测的行，缺测不按零推算。{data?.generatedAt ? ` 更新于 ${new Date(data.generatedAt).toLocaleTimeString()}。` : ""}</p>
+  </section>;
+}
+
 export function AnimatedMetricValue({ value, compact = false, kind }: { value: number | null; compact?: boolean; kind?: "count" | "duration" | "rate" }) {
   const reducedMotion = useReducedMotion();
   const display = useTweenNumber(value, reducedMotion);
@@ -203,7 +302,7 @@ export function AnimatedMetricValue({ value, compact = false, kind }: { value: n
 
 export function LiveRequestPulse({ snapshot, loading, streamState = "fallback" }: { snapshot: WorkBoardSnapshot | null; loading: boolean; streamState?: "connecting" | "live" | "fallback" }) {
   const active = (snapshot?.requests.items ?? []).some((request) => request.state === "active");
-  const now = useTicker(active, 1000);
+  const now = useTicker(active, 50);
   const rows = useMemo(() => [...(snapshot?.requests.items ?? [])].sort((a, b) => Number(b.state === "active") - Number(a.state === "active") || b.ts - a.ts).slice(0, 5), [snapshot?.requests.items]);
   return <section className="wb-live-pulse" aria-label="最近请求动态">
     <div className="wb-live-head">

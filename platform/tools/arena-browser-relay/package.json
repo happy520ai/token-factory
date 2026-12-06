@@ -1,0 +1,11 @@
+{
+  "name": "arena-browser-relay-extension",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Isolated MV3 extension and dependency-free tests for the Arena browser relay",
+  "scripts": {
+    "check": "node --check background.js && node --check popup.js && node --check content.js && node --check page-hook.js && node --check browser-tool-page.mjs && node --check browser-tool-session.mjs && node --check companion.mjs",
+    "build": "npm run check",
+    "test": "node --test test/page-hook.test.mjs test/manifest.test.mjs browser-tool-page.test.mjs browser-tool-session.test.mjs companion.test.mjs"
+  }
+}

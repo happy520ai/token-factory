@@ -6,7 +6,7 @@ import { mergeLiveGatewayUpdate, type LiveGatewayUpdate } from "../src/workboard
 const request = (overrides: Partial<WorkBoardRequest> = {}): WorkBoardRequest => ({
   id: "live:1", source: "live", ts: 100, engine: "agent2api", provider: null, accountId: null,
   accountName: null, model: "model-a", upstreamModel: null, status: null, state: "active", ms: 10,
-  ttftMs: null, inputTokens: null, outputTokens: null, totalTokens: null, tokensPerSecond: null,
+  ttftMs: null, inputTokens: null, cacheReadTokens: null, outputTokens: null, totalTokens: null, tokensPerSecond: null,
   attempts: null, error: null, stream: true, ...overrides,
 });
 const board = (): WorkBoardSnapshot => ({
@@ -62,9 +62,16 @@ test("active-only filter removes completed row and decreases its active count", 
   assert.equal(after.requests.items.length, 0);
 });
 
-test("completed response survives as visible evidence without altering request or token totals", () => {
-  const after = mergeLiveGatewayUpdate(board(), event("finished", request({ state: "error", status: 503 })), filters)!;
+test("completed response updates request totals once and usage totals only from measured values", () => {
+  const original = request();
+  const finished = request({ state: "success", status: 200, totalTokens: 120, inputTokens: 100, cacheReadTokens: 25, outputTokens: 20 });
+  const after = mergeLiveGatewayUpdate(board(), event("finished", finished), filters, original)!;
   assert.equal(after.summary.requests, 100);
   assert.equal(after.summary.errors, 5);
-  assert.equal(after.requests.items[0].status, 503);
+  assert.equal(after.summary.totalTokens, 120);
+  assert.equal(after.summary.cacheReadTokens, 25);
+  assert.equal(after.requests.items[0].status, 200);
+  const again = mergeLiveGatewayUpdate(after, event("finished", finished), filters, finished)!;
+  assert.equal(again.summary.requests, 100);
+  assert.equal(again.summary.totalTokens, 120);
 });

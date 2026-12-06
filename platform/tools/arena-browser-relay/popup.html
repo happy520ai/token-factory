@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=380, initial-scale=1">
+  <title>Arena Browser Relay</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    body {
+      width: 360px;
+      margin: 0;
+      padding: 14px;
+      box-sizing: border-box;
+      background: Canvas;
+      color: CanvasText;
+    }
+    h1 {
+      margin: 0 0 2px;
+      font-size: 15px;
+      font-weight: 650;
+    }
+    .hint, .fine {
+      margin: 0;
+      color: GrayText;
+      font-size: 11px;
+    }
+    section {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid color-mix(in srgb, CanvasText 14%, transparent);
+    }
+    label {
+      display: block;
+      margin-bottom: 5px;
+      font-weight: 600;
+    }
+    .row {
+      display: flex;
+      gap: 6px;
+      align-items: stretch;
+    }
+    .row > select {
+      flex: 1;
+      min-width: 0;
+    }
+    input, select, button {
+      font: inherit;
+    }
+    input[type="password"], select {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 6px 7px;
+      border: 1px solid color-mix(in srgb, CanvasText 30%, transparent);
+      border-radius: 6px;
+      background: Canvas;
+      color: CanvasText;
+    }
+    button {
+      padding: 6px 9px;
+      border: 1px solid color-mix(in srgb, CanvasText 35%, transparent);
+      border-radius: 6px;
+      background: ButtonFace;
+      color: ButtonText;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    button:disabled {
+      cursor: default;
+      opacity: 0.5;
+    }
+    button.primary {
+      width: 100%;
+      margin-top: 7px;
+      background: #1f2937;
+      border-color: #1f2937;
+      color: #ffffff;
+    }
+    button.secondary {
+      background: transparent;
+    }
+    button.wide {
+      width: 100%;
+      margin-top: 6px;
+    }
+    button.danger {
+      width: 100%;
+      color: #b42318;
+      border-color: color-mix(in srgb, #b42318 55%, transparent);
+      background: transparent;
+    }
+    .state {
+      min-height: 18px;
+      margin-top: 7px;
+      color: GrayText;
+      font-size: 12px;
+    }
+    .error {
+      margin-top: 9px;
+      padding: 7px 8px;
+      border: 1px solid #d92d20;
+      border-radius: 6px;
+      color: #b42318;
+      background: color-mix(in srgb, #d92d20 8%, Canvas);
+      font-size: 12px;
+      word-break: break-word;
+    }
+    footer {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid color-mix(in srgb, CanvasText 14%, transparent);
+    }
+    .fine {
+      margin-top: 9px;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Arena 浏览器中继</h1>
+      <p class="hint">仅在你手动确认并发送时工作，不轮询、不代发。</p>
+    </header>
+
+    <section aria-labelledby="connectTitle">
+      <label id="connectTitle" for="platformKey">平台 Key（仅本次使用，不保存）</label>
+      <input id="platformKey" type="password" autocomplete="off" spellcheck="false" maxlength="4096">
+      <button id="connectBtn" class="primary" type="button">连接中继</button>
+      <div id="connectionState" class="state" role="status">未连接</div>
+    </section>
+
+    <section aria-labelledby="jobTitle">
+      <label id="jobTitle" for="tabSelect">已打开的 Arena 标签页</label>
+      <div class="row">
+        <select id="tabSelect">
+          <option value="">请选择已打开的 Arena 标签页</option>
+        </select>
+        <button id="refreshTabsBtn" class="secondary" type="button">刷新</button>
+      </div>
+      <button id="claimBtn" class="primary" type="button">接收下一任务</button>
+      <button id="openArenaBtn" class="secondary wide" type="button">打开 Arena</button>
+      <div id="jobState" class="state" role="status">未接收任务</div>
+    </section>
+
+    <footer>
+      <button id="disconnectBtn" class="danger" type="button">断开连接</button>
+    </footer>
+
+    <p id="errorBox" class="error" role="alert" hidden></p>
+    <p class="fine">扩展不会读取或导出 Cookie、请求头、cx 或 reCAPTCHA，不会自动点击发送，也不会绕过网站验证。</p>
+  </main>
+  <script src="popup.js" defer></script>
+</body>
+</html>

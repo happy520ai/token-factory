@@ -1,0 +1,118 @@
+{
+  "measuredAt": "2026-12-04T06:46:07.615Z",
+  "upstream": "https://apifuli.com/v1",
+  "pool": {
+    "provider": "custom-ce8a59e92a40",
+    "accounts": 281,
+    "credentials_ok": 281
+  },
+  "keyConnectivity": {
+    "checked": 95,
+    "usable": 94,
+    "medianMs": 2254,
+    "note": "94 直接可用；1 把 45s 超时复测 3/3 全通 → 实际 95/95 有效"
+  },
+  "method": "直连上游，流式 max_tokens=200，每模型每轮 4 次 × 3 轮 = 12 次采样；轮内换 key、轮间打乱模型顺序",
+  "gateway": {
+    "aliases": [
+      "pool/apifuli-gpt-6-astra",
+      "pool/apifuli-gpt-6.1-sol",
+      "pool/apifuli-gpt-6.2-astra"
+    ],
+    "concurrency20": "20/20 全通",
+    "rotation": "8 请求命中 8 个不同账号",
+    "note": "串行请求经网关 30-76s，锁定单账号对照证明新老账号速度无差异；慢因是轮转按 priority 推进（281 账号只覆盖 1-111）+ 上游冷启动 + 用户业务流量会话粘性"
+  },
+  "results": [
+    {
+      "model": "gpt-5.6-terra",
+      "ok": 12,
+      "runs": 12,
+      "ttftMedianMs": 2444,
+      "ttftBestMs": 2398.5,
+      "totalMedianMs": 5821,
+      "tokPerSecMedian": 33.84062569665299
+    },
+    {
+      "model": "gpt-5.6-sol",
+      "ok": 12,
+      "runs": 12,
+      "ttftMedianMs": 2701.5,
+      "ttftBestMs": 2195.5,
+      "totalMedianMs": 5680.5,
+      "tokPerSecMedian": 30.099640019785436
+    },
+    {
+      "model": "gpt-6.2-astra",
+      "ok": 12,
+      "runs": 12,
+      "ttftMedianMs": 2719.5,
+      "ttftBestMs": 2381.5,
+      "totalMedianMs": 16690.5,
+      "tokPerSecMedian": 8.034677562608508
+    },
+    {
+      "model": "gpt-6-sol",
+      "ok": 12,
+      "runs": 12,
+      "ttftMedianMs": 2890,
+      "ttftBestMs": 2783.5,
+      "totalMedianMs": 5579,
+      "tokPerSecMedian": 37.789352081837364
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "ok": 12,
+      "runs": 12,
+      "ttftMedianMs": 3270,
+      "ttftBestMs": 2529,
+      "totalMedianMs": 7788.5,
+      "tokPerSecMedian": 33.65384615384615
+    },
+    {
+      "model": "gpt-6-luna",
+      "ok": 12,
+      "runs": 12,
+      "ttftMedianMs": 3488.5,
+      "ttftBestMs": 3237.5,
+      "totalMedianMs": 6410,
+      "tokPerSecMedian": 40.993788819875775
+    },
+    {
+      "model": "gpt-6-astra",
+      "ok": 12,
+      "runs": 12,
+      "ttftMedianMs": 3617.5,
+      "ttftBestMs": 2767,
+      "totalMedianMs": 5999,
+      "tokPerSecMedian": 47.82931290218993
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "ok": 12,
+      "runs": 12,
+      "ttftMedianMs": 3670.5,
+      "ttftBestMs": 3312,
+      "totalMedianMs": 7736.5,
+      "tokPerSecMedian": 29.726827487991997
+    },
+    {
+      "model": "gpt-5.6-luna",
+      "ok": 12,
+      "runs": 12,
+      "ttftMedianMs": 6016.5,
+      "ttftBestMs": 5554.5,
+      "totalMedianMs": 12994,
+      "tokPerSecMedian": 32.10850703078556
+    },
+    {
+      "model": "gpt6.2-sol",
+      "ok": 0,
+      "runs": 12,
+      "ttftMedianMs": null,
+      "ttftBestMs": null,
+      "totalMedianMs": null,
+      "tokPerSecMedian": null
+    }
+  ]
+}

@@ -31,3 +31,15 @@ snapshot_codebase + audit_structure 对账；audit_security 安全体检；audit
 - **不记账的情况**：纯问答、纯查询、只读浏览——不新建任务、不重复 log_session。
 - 台账（.pm/）是单一事实来源：陈述项目状态前先 `get_status` / `search_knowledge`，不要凭对话记忆。
 
+
+<!-- ano:takeover:managed:v1:begin -->
+<!-- ANO 接管工作流（受管段，自动维护） -->
+
+schema: ano.takeover-managed-instructions/1
+
+- 本段由 ANO 强制接管流程维护；策略状态以 `.ano/takeover/policy.json` 为准。
+- 策略状态：enforced
+- 默认工作流使用 ANO：brief / 任务 / 记忆 / 验收 / DAG。
+- 旧 PM（PM-mcp 与 .pm/）在接管生效期间为只读来源，不主写。
+- 移除本段不等于撤销授权；退出接管须执行 takeover disable/recover。
+<!-- ano:takeover:managed:v1:end -->

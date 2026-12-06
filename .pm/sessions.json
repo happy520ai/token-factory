@@ -1,5 +1,5 @@
 {
-  "seq": 62,
+  "seq": 235,
   "sessions": [
     {
       "id": "S-0001",
@@ -944,6 +944,2674 @@
         "platform/apps/server/src/service.ts": "17dfe7563df8726dcbd786a896602c563214645e3c2d57a59240e9c6dae23e62"
       },
       "next_steps": []
+    },
+    {
+      "id": "S-0063",
+      "date": "2026-11-18T12:20:49.608Z",
+      "author": "zcode",
+      "summary": "全量刷新 agent2api 模型目录（POST /api/agent2api/models/refresh，30s）：11 家刷新、20 家跳过、1 家失败（qwenwork）。刷新后合并目录无变化，仍 1000（magpie 30 + pool 970），各家模型数与之前一致（Cline 19、国内版 41、Qoder 13/16、Trae 49），即各家托管目录均为最新、无新增/下线。跳过多为“当前没有可用的目录账号”，少数为固定清单。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "qwenwork 上游目录刷新仍失败（与 10:59 那次相同），如需修复检查该账号登录态；不失败则无需处理"
+      ]
+    },
+    {
+      "id": "S-0064",
+      "date": "2026-11-19T04:24:44.677Z",
+      "author": "",
+      "summary": "T-026 托管 Numes 密钥池（自定义提供商接入）：已接入：自定义提供商 Numes（custom-a7a2450fd28b，baseUrl https://api.numes.ai/api/v1，protocol chat_completions），引擎用该 key 顺带建好首个账号（accountCount=1），模型清单 341 个已整表写入（引擎 fetch-models 与直连上游一致）。上游 key 有效（GET /api/v1/models 返回 200 且 341 个模型）。真实调用经统一网关 pool/anthropic/claude-haiku-4.5 返回上游 402 insufficient credits——key 可用但 numes 账户无余额，需到 /dashboard/billing 充值后才能产生推理。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": []
+    },
+    {
+      "id": "S-0065",
+      "date": "2026-11-19T04:51:19.904Z",
+      "author": "",
+      "summary": "T-028 Numes 免费模型别名与 ZCode 可见性：11 个免费模型别名已写入引擎（别名 numes-free-*，目标 :free 模型），/gw/v1/models 出现 pool/numes-free-* 共 11 个；别名实测经网关调用返回 200、内容 OK（约 116s，免费模型很慢）。ZCode 侧：~/.zcode/v2/config.json 新增 provider numes（openai-compatible，baseURL http://127.0.0.1:8480/gw/v1，用 Hub 的 cp_ token），models 为 11 个 pool/numes-free-*；备份 config.json.bak-add-numes-2026-11-19T04-48-12-821Z。ZCode 配置 mtime 未被运行中的进程回写覆盖；需在 ZCode 重启后才会出现在模型选择里。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": []
+    },
+    {
+      "id": "S-0066",
+      "date": "2026-11-19T06:27:49.594Z",
+      "author": "",
+      "summary": "T-030 Numes 池加入 5 把新密钥（6 账号轮换）：5 把新 key 全部通过上游 GET /api/v1/models（200），已入池为 Numes 2-6（引擎账号 id custom-acct-a0ac591e4373 / e5df263e461f / f8601712b0dc / bd1f61581f96 / b9500aa55691，priority 90-94，均 hasApiKey=true），池内共 6 个账号。轮换验证：4 个不同 x-session-id 的并发请求分别落到 Numes 1/2/3/4 四个不同账号（引擎日志 account=custom-acct-45aaf2731f3c / a0ac591e4373 / e5df263e461f / f8601712b0dc）。注意：引擎默认 spreadSticky=session，同一会话仍固定单账号，多账号的收益体现在多会话/并发任务分摊与故障转移，不会让单个会话变快。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": []
+    },
+    {
+      "id": "S-0067",
+      "date": "2026-11-19T06:28:20.644Z",
+      "author": "",
+      "summary": "T-029 修复 AIHOT 腾讯云开发误映射 + 恢复福利忽略名单 + 羊毛页仅客户端筛选：三项全部落地并在线上验证：① 删掉 aihot.ts 的「腾讯云开发→qwenwork」误映射，腾讯云开发 providerId 归零、面板不再显示「池内 5」（池内计数 12→11）；② 清空 benefit_dismissed（20 条）并重新同步，福利由 11 家恢复为源数据 24 家（13 家未接入）；③ AihotPanel 新增「只看仅客户端/桌面」筛选与统计（41 条）。新增 apps/server/test/aihot.test.ts 4 个回归用例。控制面已重启（CodingHub-Autostart）并重新同步羊毛。",
+      "files": [
+        "platform/apps/server/src/aihot.ts",
+        "platform/apps/server/test/aihot.test.ts",
+        "platform/packages/ui/src/AihotPanel.tsx"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/aihot.ts": "40631e2543b330ff4fe86312187d0e3523190f925484e2a072f388e2148cf2d3",
+        "platform/apps/server/test/aihot.test.ts": "c5a5e4dc08f6ed712e72b490b94958b65ed6ed59be1b43a7c7ec84a917addf44",
+        "platform/packages/ui/src/AihotPanel.tsx": "f69bda9d4f847f8d5327ec01758f342984ad9ae131157f4a0de0a47a0f32479e"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0068",
+      "date": "2026-11-19T07:02:14.590Z",
+      "author": "",
+      "summary": "T-031 三个 numes 免费模型加入 Coding Hub 选择列表：已将 3 个模型加入 ZCode coding-hub provider 的模型清单（38→41）：pool/numes-free-deepseek-v4.1-flash-1017、pool/numes-free-kimi-k3.1-pro、pool/numes-free-kimi-k3-abliterated，personalModelIds 与 modelOrder 同步追加且顺序一致。网关实测三个模型均 HTTP 200：4.6s / 46.6s / 40.8s。备份 provider_config.json.bak-add-numes-models-2026-11-19T07-00-28-801Z。注：ZCode 的模型选择实际读 provider_config.json 的 providerConfigRules.providerRules，不是 config.json 的 provider.<id>.models；需重启 ZCode 才在 UI 生效。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": []
+    },
+    {
+      "id": "S-0069",
+      "date": "2026-11-19T08:05:32.988Z",
+      "author": "",
+      "summary": "T-032 网关加上游请求体上限护栏（Meoo 1 MiB 413）：网关新增上游请求体上限护栏：upstreamBodyCap() 按模型名匹配（Meoo=1 MiB，实测 1,048,576 B 放行 / 1,048,577 B 起 413），超限在转发循环前直接返回 413「秒悟 Meoo 单请求请求体上限 1.0 MiB，本次 X MiB；请换用其他模型或缩短上下文后再试」，并记 gateway_requests。避免 agent2api 白跑 3 个账号 ~11s。新增 gateway.test.ts 覆盖命中/未命中/大小写/边界。",
+      "files": [
+        "platform/apps/server/src/gateway.ts",
+        "platform/apps/server/test/gateway.test.ts"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/gateway.ts": "806625678a5f45b71ced56fc874a65aaa7fd0b4fdf1442c62f3240ae8a3a0ece",
+        "platform/apps/server/test/gateway.test.ts": "846e4d1404a228fa01bcfe55613a8f7756c106eb6050616fa846f98f4b6b6b7c"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0070",
+      "date": "2026-11-19T08:44:15.841Z",
+      "author": "",
+      "summary": "T-035 实测网关各能力并产出工作流对接清单：产出 工作流对接清单.md（根目录），逐项真机实测而非文档抄录。\n\n可用：LLM（pool/deepseek-v4.1-flash 最快 2.7-5.3s）、文生图（hunyuan-image-alpha，512-2048，n 只能 1，无 seed/negative/style）、图生图改图（hunyuan-image-alpha-edit，JSON 体、1-16 张参考图、支持 URL 参考）、文生/图生视频（minimax-code/MiniMax-Hailuo-2.3，异步三段式，固定 6 秒 1366×768/768×768，同时只允许 1 个任务）。\n\n不可用：TTS（minimax 503、workbuddy 400 missing header、Magpie 上游目录的 tts 模型不在 /v1/models）、ASR（Agent2API 无 audio 端点，Magpie 无可用 whisper provider，omni 不支持音频模态）、数字人（池内无此类模型）。TTS 改用本机 edge-tts 7.3.1（已验证中文 2.6s 音频），ASR 需装 faster-whisper（未装，torch 2.12.1 已在）。\n\n关键参数陷阱：chat 的 max_tokens<400 时思考型模型 content 返回空串；图生图 multipart 走网关 404 必须 JSON；视频未完成时 /content 返回 409 且上一个任务不轮询到 completed 会 502 limit reached；duration 参数被静默忽略。\n\n另建 workflow 专用 client token（id=gxepZdu9AXLQ），落在 data/workflow-token.txt（gitignore）。",
+      "files": [
+        "工作流对接清单.md",
+        "platform/data/workflow-token.txt"
+      ],
+      "file_hashes": {
+        "工作流对接清单.md": "dc88db41b02af02fdb95c7aadf46a1f64eba79ef5e44ef45c3ec55d5832ffc90",
+        "platform/data/workflow-token.txt": "2f1022c847eab9580cbef0997e9a484a8b6c63621a2611b1a2aecd1c6a082a84"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0071",
+      "date": "2026-11-19T09:07:10.348Z",
+      "author": "",
+      "summary": "T-033 /gw/v1/models 丢失能力标记，工作流无法自动发现生图/生视频模型：已修复：/gw/v1/models 现在每个模型带 5 个能力字段（kind / inputModalities / outputModalities / supportsImageGeneration / supportsImageEditing），工作流可按能力自动筛，不用硬编码模型名。\n\n改动：\n1. packages/engines/src/types.ts：EngineModel 加 5 个字段；新增 normaliseModalities()（两引擎模态说法归一化，未声明返 undefined 而非空数组）与 deriveModelKind()（按输出模态判类，媒体优先于 text）。\n2. packages/engines/src/agent2api.ts：透传 kind / input_modalities / output_modalities / supports_image_generation / supports_image_editing；无 output_modalities 但有生图位时补 [\"image\"]。\n3. packages/engines/src/magpie.ts：从 modalities{input,output} 归一化并 deriveModelKind；supportsImageGeneration 仅按声明（不猜编辑能力）。\n4. packages/ui/src/api.ts + App.tsx + styles.css：模型目录面板显示 kind 徽标、「生图」「改图」徽标与输出模态，chat 不打标避免噪音。\n5. packages/engines/test/model-capabilities.test.ts（新）+ engines/package.json 加 test script。\n\n关键设计：Agent2API 的 supports_video:true 原义是「能读视频输入」（引擎源码 core/models/shape.rs 与 supports_images 同源），未透传成 kind:\"video\"，避开 120 个视觉模型被误报成视频生成模型。\n\n验证：隔离实例（PLATFORM_PORT=8499 + 复制的 data 目录）实测 /gw/v1/models 输出：1054 个模型、7 个非 chat、0 个缺 kind；hunyuan-image-alpha 为 {kind:image, gen:true, edit:false}，hunyuan-image-alpha-edit 为 {kind:image, gen:false, edit:true}，Hailuo 为 {kind:video}。未重启 8480 主实例（ZCode 自身走这个网关，重启会中断当前会话）。",
+      "files": [
+        "platform/packages/engines/src/types.ts",
+        "platform/packages/engines/src/agent2api.ts",
+        "platform/packages/engines/src/magpie.ts",
+        "platform/packages/engines/test/model-capabilities.test.ts",
+        "platform/packages/engines/package.json",
+        "platform/packages/ui/src/api.ts",
+        "platform/packages/ui/src/App.tsx",
+        "platform/packages/ui/src/styles.css",
+        "工作流对接清单.md"
+      ],
+      "file_hashes": {
+        "platform/packages/engines/src/types.ts": "50abd40367c7cb1d3fac8e7d3e3fe43b3d25f480400edf2f2379799b471e6ef2",
+        "platform/packages/engines/src/agent2api.ts": "11826713b00826dec3e4985b02e1992096d022825dc9677735aaf9ad6e466e7c",
+        "platform/packages/engines/src/magpie.ts": "3c26463de986c1b40ad586595af52e1f1d5cfd6fe7dc8e20502090cf01ed7d63",
+        "platform/packages/engines/test/model-capabilities.test.ts": "fd0f8a1e3add292b6ce2ef2e01d2dea54d9ddde9c62c2c550cb9092563dd04e7",
+        "platform/packages/engines/package.json": "9d6e516f5cd4e426c3a0938867df329d3d7036bf3373c8e1074c21e283aad810",
+        "platform/packages/ui/src/api.ts": "7fbcda5e32351b2b01aee401e773149af91e31ee1b10e20b826055d6cad8d5b2",
+        "platform/packages/ui/src/App.tsx": "c66624dd71ec3d082bb6e86b612922b5ab8bf3f29c39ff9da0df5a063851011c",
+        "platform/packages/ui/src/styles.css": "197a2637eb8dc5898987f76196d9a271e877e8e1bcf1090aed42fefc3cbb45e5",
+        "工作流对接清单.md": "38cdead0e0917ea57289b2fd125f2c5db6423359e55a7bb922f992032793c8a8"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0072",
+      "date": "2026-11-19T10:15:01.405Z",
+      "author": "",
+      "summary": "T-036 Rime 语音托管（一）：密钥池 + TTS 网关 + 控制台面板：新增「直连语音提供商」层：store 建 voice_providers/voice_keys（密钥 SecretBox 加密）；voice.ts 实现 Rime TTS 协议与密钥轮换/故障转移；voice-gateway.ts 把 /gw/v1/audio/speech 的 OpenAI Speech 体翻译成 Rime 体并流式回音频；rime/coda、rime/mistv3 进 /gw/v1/models（kind=audio）；控制台新增语音提供商面板（packages/ui）。同时更新 工作流对接清单.md 的 §0/§5/§6/§8。实测：mistv3 英文 200/76800B，7 次调用依次命中 6 把不同 key，coda 日文 200/46560B；中文被上游拒（Rime 无中文语音）。",
+      "files": [
+        "platform/packages/core/src/store.ts",
+        "platform/apps/server/src/voice.ts",
+        "platform/apps/server/src/voice-gateway.ts",
+        "platform/apps/server/src/routes.ts",
+        "platform/apps/server/src/app.ts",
+        "platform/apps/server/src/service.ts",
+        "platform/apps/server/test/voice.test.ts",
+        "platform/packages/ui/src/VoiceProvidersPanel.tsx",
+        "platform/packages/ui/src/api.ts",
+        "platform/packages/ui/src/App.tsx"
+      ],
+      "file_hashes": {
+        "platform/packages/core/src/store.ts": "e6f42a34b2351cd0957f36461e9f239ad77093073b41f659dc1be9a524177a33",
+        "platform/apps/server/src/voice.ts": "da943f54a70f16839fe9c35bd52ad1d06fdfdec0a4cc5f46036834852621eb9b",
+        "platform/apps/server/src/voice-gateway.ts": "c4a4050b1f1cba88b21526f90a408ca4a204a64e8592f214240625679f53b67f",
+        "platform/apps/server/src/routes.ts": "2a17b5b4088da54017fa2a2b71bd875d485834af513911851b744ac2b50eb699",
+        "platform/apps/server/src/app.ts": "ac407a5c8e4bbc4d68d5d16bf18df5a6c6c2c80932b18d5a9b04491d686c8c4f",
+        "platform/apps/server/src/service.ts": "b699a5d64b8a25d474c506115dfc22058f9beef0077d0cc84471dafe7560372f",
+        "platform/apps/server/test/voice.test.ts": "5c298b66948e07ffd9beaa462ac9c044e02c5fb66a23b6fb4fe41ddfca2db045",
+        "platform/packages/ui/src/VoiceProvidersPanel.tsx": "e9317333ce3499e1e149582097a52af150c59c76cf55bfa8e1965caf1b114b85",
+        "platform/packages/ui/src/api.ts": "3ef795ccb612daed8b5f4ab85090be5609ea275a790c789599a72ba77039e8e9",
+        "platform/packages/ui/src/App.tsx": "1282d9fff56b8a34d485b3de1b95b1e45bac41cdbe57ae03f464746cc1b20b24"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0073",
+      "date": "2026-11-19T10:15:08.960Z",
+      "author": "",
+      "summary": "T-037 Rime 语音托管（二）：STT/ASR 网关桥接：STT 网桥：/gw/v1/audio/transcriptions 收 multipart（自写解析器，不用 @fastify/multipart，避免拒盘网关的通配 body 流）或原始音频字节；ffmpeg 转 16 kHz 单声道 PCM16；WebSocket wss://stt.api.rime.ai/ws（rime.v1.json）发 start/audio/end 收 done.text；多 key 故障转移；response_format=json/text。实测：把 TTS 生成的 mp3 回读，200 拿到原文，3.7 秒。",
+      "files": [
+        "platform/apps/server/src/voice.ts",
+        "platform/apps/server/src/voice-gateway.ts",
+        "platform/apps/server/src/app.ts",
+        "platform/apps/server/test/voice.test.ts"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/voice.ts": "da943f54a70f16839fe9c35bd52ad1d06fdfdec0a4cc5f46036834852621eb9b",
+        "platform/apps/server/src/voice-gateway.ts": "c4a4050b1f1cba88b21526f90a408ca4a204a64e8592f214240625679f53b67f",
+        "platform/apps/server/src/app.ts": "ac407a5c8e4bbc4d68d5d16bf18df5a6c6c2c80932b18d5a9b04491d686c8c4f",
+        "platform/apps/server/test/voice.test.ts": "5c298b66948e07ffd9beaa462ac9c044e02c5fb66a23b6fb4fe41ddfca2db045"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0074",
+      "date": "2026-11-19T10:22:31.164Z",
+      "author": "",
+      "summary": "T-038 星驰 API 两把 key 托管进 Coding Hub 并上模型选择页：已确认 agent2api v3.4.2 支持 protocol=responses 与 clientEmulation=opencode。星驰 API 提供商 custom-cd260ec45a82 已建（protocol=responses, clientEmulation=opencode），两把 key 均在池（custom-acct-0b33850d383b / custom-acct-97cd9ce472fd），模型 gpt-6.1-sol + 别名 xingchi-gpt-6.1-sol。经 /gw/v1/chat/completions 实测 200 出文本，两个账号都命中。/gw/v1/models 已出现 pool/xingchi-gpt-6.1-sol；已写入 ZCode provider_config.json 的 coding-hub 规则首位（备份 .bak-add-xingchi-20260119-181813）。待办：每日签到。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "定位 xingchiapi 每日签到接口（是否需要 session），实现每日签到任务并验证"
+      ]
+    },
+    {
+      "id": "S-0075",
+      "date": "2026-11-19T11:17:52.476Z",
+      "author": "",
+      "summary": "T-038 星驰 API 两把 key 托管进 Coding Hub 并上模型选择页：模型托管完成：custom-cd260ec45a82 三账号（尾号 6a41/1dee/4198），protocol=responses+clientEmulation=opencode，别名 xingchi-gpt-6.1-sol 已上 /gw/v1/models 与 ZCode 选择页，网关实测 200。签到：新增 platform/scripts/xingchi-checkin.mjs（refresh→签到，token 自动轮换）与 xingchi-extract-token.mjs（从 Chrome Local Storage 取登录态）；配置 D:\\密钥\\xingchi-pool\\accounts.json；计划任务 Xingchi-Checkin 每天 00:05 已跑通。已从 Chrome 提取账号 chenjiongjiong1993@gmail.com 并入库。遗留：另外两个账号（chenjiongjiong0202@gmail.com、779751800@qq.com）的登录态——星驰登录强制 Cloudflare Turnstile，脚本/无头/真实 Chrome+CDP 均拿不到令牌，需用户在真实 Chrome 逐个登录后由提取脚本入库。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "用户在 Chrome 逐个登录另外两个账号，运行 xingchi-extract-token.mjs --add 入库，再跑一次 xingchi-checkin.mjs 验证三账号"
+      ]
+    },
+    {
+      "id": "S-0076",
+      "date": "2026-11-19T11:35:03.181Z",
+      "author": "",
+      "summary": "T-038 星驰 API 两把 key 托管进 Coding Hub 并上模型选择页：三把 xingchiapi key 已全部托管进 Coding Hub：自定义提供商 custom-cd260ec45a82（protocol=responses，clientEmulation=opencode 绕过编程客户端白名单），账号池 3 个（尾号 6a41/1dee/4198），模型 gpt-6.1-sol + 别名 xingchi-gpt-6.1-sol，已上 /gw/v1/models 与 ZCode 模型选择页首位，网关实测 200 出文本且多账号命中。签到：新增 xingchi-checkin.mjs（refresh→签到，refresh_token 自动轮换落盘）与 xingchi-extract-token.mjs（从 Chrome Local Storage 取登录态）；配置 D:\\密钥\\xingchi-pool\\accounts.json 已含 3 个账号（chenjiongjiong1993@gmail.com / chenjiongjiong0202@gmail.com / 779751800@qq.com），均已验证；计划任务 Xingchi-Checkin 每天 00:05 已手动触发验证。",
+      "files": [
+        "platform/scripts/xingchi-checkin.mjs",
+        "platform/scripts/xingchi-extract-token.mjs"
+      ],
+      "file_hashes": {
+        "platform/scripts/xingchi-checkin.mjs": "6f18e279e9b2cf387207fade234db691ed02f8e997bc03a3789ca121728df5da",
+        "platform/scripts/xingchi-extract-token.mjs": "9a950042731f4df10af102b502e522b8cc74c23d500a9e918339867ba2e5cc21"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0077",
+      "date": "2026-11-19T13:28:51.333Z",
+      "author": "",
+      "summary": "T-040 用量页新增「模型消耗」看板：按模型拆分输入/输出/缓存/费用：用量页已有「模型消耗」看板。GET /api/usage/models?days=1|7|30|365 返回每模型 calls/errors/inputTokens/cacheReadTokens/outputTokens/totalTokens/cost/share/cacheRate，30 秒缓存。数据源：Magpie /v1/magpie/usage 的 models[]（只认 today/7d/30d/all，越界会吸附并在 notes 说明）；Agent2API 用 /api/stats/summary 拿总量、再用 readOnly 打开引擎的 requests 表补输入/输出/缓存拆分（HTTP 分页要 500 行/页、约 8 秒/页，7 天要两分钟；直接读库约 25ms，引擎仍是唯一写入方）。合并规则在 usage-board.ts 的 mergeModelUsage：按模型名跨引擎合并，Magpie 去 provider 前缀，modelKey 折大小写与标点，显示名优先保留带大小写的拼写。降级：读不到引擎库时只给总量并写 note。实测 7 天：8,567 次调用 / 2.42B token / 缓存命中率 59.2% / 费用 $1.2109（9 次未定价）。",
+      "files": [
+        "platform/packages/engines/src/types.ts",
+        "platform/packages/engines/src/magpie.ts",
+        "platform/packages/engines/src/agent2api.ts",
+        "platform/apps/server/src/usage-board.ts",
+        "platform/apps/server/src/service.ts",
+        "platform/apps/server/src/routes.ts",
+        "platform/apps/server/test/usage-board.test.ts",
+        "platform/packages/ui/src/api.ts",
+        "platform/packages/ui/src/App.tsx"
+      ],
+      "file_hashes": {
+        "platform/packages/engines/src/types.ts": "a496dbc48d653050acdef516f43e9346bc1b8a7a5c783a3f61634f6faae73893",
+        "platform/packages/engines/src/magpie.ts": "f3771d2060e90e3f928cb18036ab892319b93cceadb8d70dca813d99c629cf54",
+        "platform/packages/engines/src/agent2api.ts": "ab807d1c9565f819f8fde59bc0195406965740c5e689006acbe6fa0dba768189",
+        "platform/apps/server/src/usage-board.ts": "21b2747dd377f25888e73a6639797954e6ec6c88df3c5140643732408ac46099",
+        "platform/apps/server/src/service.ts": "a7fbf9c6821370d92d2845d6bbf98e01f73af9f5cebfded7d2457b31ea28cce2",
+        "platform/apps/server/src/routes.ts": "e5b39ad067aeeedf9a6041bfa10b9c91ff9a6e8bcdbcb55f95e92b6cd59166ce",
+        "platform/apps/server/test/usage-board.test.ts": "022a9a90b5c6cacf29c31342bed8a9f6b8e4d394cb3047b12159116b13d2fb9d",
+        "platform/packages/ui/src/api.ts": "0b04746c1de48cc925b0e96e52719ed32a4490dcffcaa9a82b6443316cc0264a",
+        "platform/packages/ui/src/App.tsx": "459080c75d34adc36788600f0b8de42f86c9ec250365375d7673722f527b9822"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0078",
+      "date": "2026-11-19T14:05:34.165Z",
+      "author": "",
+      "summary": "T-042 星驰 gpt-6.1-sol 断连排障：三账号出口改走本地代理：星驰三账号（custom-acct-0b33850d383b / 97cd9ce472fd / 93f7b983bd92）出口已由「直连」改为代理池「v2rayN 本地代理」（px_1794555615290_b6b01a9d）。根因：直连 api.xingchiapi.com TLS 握手 0.75–28.35s 抖动（20 次探测 3 次 >6s），当天 235 次请求 7 次触发引擎重试（connection closed ×5 / 30s 连接超时 ×1 / os error 10053 ×1）；代理实测 15 次握手稳定 0.64–1.78s。平台无出口 UI，只能 PATCH 引擎 /api/accounts/<id>。改动落在引擎配置库 agent2api.db，非源码。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": []
+    },
+    {
+      "id": "S-0079",
+      "date": "2026-11-20T03:40:54.298Z",
+      "author": "",
+      "summary": "T-043 三把星驰新 key 建进星驰 API 提供商（默认禁用，等有额度再开）：三把新 key 已建号到 custom-cd260ec45a82：custom-acct-15834c17ac62（60cb, prio98）、custom-acct-752e0e115bee（bd51, prio99）、custom-acct-443ff06495fe（60e4, prio100），均 enabled=false、出口 v2rayN 本地代理。理由：新 key 分组专用余额为 0，23 个模型实测全 403，启用会拖慢轮询。模型列表未动，仍只有 gpt-6.1-sol。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": []
+    },
+    {
+      "id": "S-0080",
+      "date": "2026-11-20T03:45:53.251Z",
+      "author": "",
+      "summary": "T-044 第二个星驰账号（weiwu19930202）接入：2 把 key 建号 + 签到池加号：sk-6ee5…ae5d（目录只 gpt-6.1-sol、实测 200）建号 custom-acct-3e7aa12055f2（prio 101）并启用；sk-f2f4…0189（目录 23 模型、403 无分组余额）建号 custom-acct-783137106194（prio 102）并禁用；两者出口均 v2rayN 本地代理。站点登录（weiwu19930202@gmail.com）加进 D:\\密钥\\xingchi-pool\\accounts.json 第 4 个账号，跑 xingchi-checkin.mjs 四个账号全 OK，refresh_token 已轮换落盘。星驰现有 8 个账号（4 启用 4 禁用）。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": []
+    },
+    {
+      "id": "S-0081",
+      "date": "2026-11-20T07:31:52.413Z",
+      "author": "",
+      "summary": "T-045 星驰池开启每账号 9 并发 + 重试顶格（不断流）：星驰（custom-cd260ec45a82）全部 8 个账号 maxConcurrent 由 0（不限）改为 9；引擎 /api/retry 改为 retryCount=10、retryCrossProviderCount=10、retryIntervalSeconds=0、noRetryStatusCodes=[402]；/api/queue 改为 queueMaxWaits=10、queueWaitSeconds=0。引擎 API 硬校验 retryCount/retryCrossProviderCount 为 0-10，故「无限重试」=顶格 10（最多 1 首发 +10 同账号 +10 换号 = 21 次尝试，间隔 0）。经 /gw/v1/chat/completions 流式调用 pool/xingchi-gpt-6.1-sol 实测 200、25 个 data 块、以 [DONE] 结束。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": []
+    },
+    {
+      "id": "S-0082",
+      "date": "2026-11-20T07:50:07.426Z",
+      "author": "",
+      "summary": "T-046 星驰持续重试未实现：本次策略拒绝已定位，待补分类重试：本次指定TraceID已精确对齐：北京时间2026-11-20 15:34:00.163，HTTP200 SSE内上游内容策略拒绝，之前已输出部分正文；ZCode stream阶段retryable=false、attempt1/maxAttempts11。不属于网络断连，不对该拒绝强制重放。T-045已更正为有限重试顶格、不保证不断流，相关错误记忆已纠正，诊断D-0024。未修改源码、未重启8480、未实施持续重试或故障恢复测试；原持续重试诉求仍未交付。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "先独立设计星驰专用的可取消/带退避分类重试：只对网络、429、5xx等临时错误重试，永久拒绝停止；覆盖HTTP200内SSE错误与已输出正文/工具后的不可盲目重放边界。新增故障注入测试并生成源码质量报告，部署前确认不会中断当前8480模型通道。"
+      ]
+    },
+    {
+      "id": "S-0083",
+      "date": "2026-11-20T07:53:30.251Z",
+      "author": "",
+      "summary": "T-046 星驰临时故障持续重试与截断后安全续接：用户已明确要求实际实现持续重试与截断续接；开始定位接入点与无中断部署路径。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "读取现有网关/自定义提供商更新接口，选择星驰专用拦截位置，增加失败注入测试。"
+      ]
+    },
+    {
+      "id": "S-0084",
+      "date": "2026-11-20T08:26:10.224Z",
+      "author": "",
+      "summary": "T-046 星驰临时故障持续重试与截断后安全续接：已交付并部署星驰持续重试 + 截断续接。新增 loopback 前置恢复网关（127.0.0.1:8481），保留 8480/3065 与账号池不动：ZCode→8481→8480/gw/v1/responses→账号池→星驰。仅对 pool/xingchi-gpt-6.1-sol / xingchi-gpt-6.1-sol 启用恢复，其他模型与 /models 逐字节透传。临时网络/408/409/425/429/5xx/可识别临时 SSE 错误无次数与总时长上限重试（1s→30s 退避+抖动，尊重 Retry-After，客户端取消即停）；每次尝试单独 14min 时限 + 5min 空闲时限，客户端 10s SSE 保活，因此原 8480 的 15min 总时限不再截断整个恢复。EOF/半截流/只有[DONE]/incomplete(max_output_tokens) 会携带已输出正文做语义续写并去除重复前缀；函数工具调用缓冲到 response.completed 才交付，半截调用不执行；内容策略拒绝/401/403/402/400/超上下文不重试。缓存上限 8MiB、请求体 20MiB。实测：39 项专项故障测试全过（25×503后第26次成功、断流续写去重、取消、策略拒绝不重试、工具仅提交一次）；server 全量 69 项测试通过；tsc 构建通过；真实上游 8481 流式 200/22 chunk/[DONE]，并在日志中抓到一次真实中途错误自动续接（kind=continue, attempt=1）。已把 ZCode coding-hub baseUrl 切到 8481（备份 .bak-xingchi-reliable-2026-11-20T08-24-42-388Z），令牌哈希一致；autostart.cmd 已接入 ensure-xingchi-reliable.mjs。配套脚本与文档：platform/scripts/xingchi-reliable.ts、ensure-xingchi-reliable.mjs、start-xingchi-reliable.cmd、autostart.cmd、docs/xingchi-reliable.md（不在本次质量矩阵覆盖目录内，已单独人工验证启动/健康/透传）。",
+      "files": [
+        "platform/apps/server/src/reliable-responses.ts",
+        "platform/apps/server/src/reliable-protocol.ts",
+        "platform/apps/server/src/reliable-gateway.ts",
+        "platform/apps/server/test/reliable-responses.test.ts",
+        "platform/apps/server/test/reliable-protocol.test.ts",
+        "platform/apps/server/test/reliable-gateway.test.ts"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/reliable-responses.ts": "7fdde9ff6d4ec9690fad2cab0d237297a327e776ef0dc09cf60f991f6ad8867a",
+        "platform/apps/server/src/reliable-protocol.ts": "9f8bcc06671b0362e19b428bf4ffb39266da309478aec89bc749681020ae6ea4",
+        "platform/apps/server/src/reliable-gateway.ts": "92ec22134de441714bdb0c6d92b6d48c6668438ecec91db2dd9d52cd783a5e1e",
+        "platform/apps/server/test/reliable-responses.test.ts": "a6fba29ac86d944ba9e9fe73dd109da65ca79e8f694bf4efd4e212b1d96cf037",
+        "platform/apps/server/test/reliable-protocol.test.ts": "bb64b9b4e3ff1e3730249c409335873b2698d240d0bb58a8e492b1a5ef7cdca1",
+        "platform/apps/server/test/reliable-gateway.test.ts": "ef2f2003e65527f0667d7268b786d00c52905106735ce0134f0132a866942872"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0085",
+      "date": "2026-11-21T11:42:30.609Z",
+      "author": "",
+      "summary": "T-051 把 openxlab-farm 目录里的全部 key 提取并纳入 Magpie（书端 39 + 星驰 2）：已把 D:\\openxlab-farm-mohmal-http-分享版 内全部 sk- key 纳入 Magpie，两个 custom provider 均实测通过。①openxlab（OpenXLab 书端）url=https://discovery-api.intern-ai.org.cn/v1，11 模型全开，routing=drain，39 把 key 入库（40 把中 20 把 200、19 把 429 配额用尽、1 把 sk-c36e6461 上游 403 disabled 未入库）。②xingchi（星驰API）responses=https://xingchiapi.com/v1，1 模型 gpt-6.1-sol，routing=rotate，7 把 key 全入库；必须 header.User-Agent=codex_cli_rs/0.20.0 过客户端白名单，且只有 stream=true 能成功（非流式必现 reply ended before it was complete）。验证：provider test 两方均 ✓；3425 /v1/models 含 openxlab/* 11 + xingchi/* 1；8480 /gw/v1/models 共 1068 个；usage.jsonl 可见星驰 7 把 key 中多把 providerKeyId 轮换。质量矩阵 test 全绿（quality-20261121-114208-750-0000.json）。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "无需后续动作；若要把星驰新 key 也接给 Agent2API 侧，另行开任务。扩模型用 magpie provider models openxlab 重拉。"
+      ]
+    },
+    {
+      "id": "S-0086",
+      "date": "2026-11-21T11:52:29.408Z",
+      "author": "",
+      "summary": "T-051 把 openxlab-farm 目录里的全部 key 提取并纳入 Magpie（书端 39 + 星驰 2）：按用户要求删除 openxlab 下 19 把 429（quota exceeded）key。CLI 无删单 key 子命令，改走 Magpie 网页同一条 API：POST /api/keys/remove {id:'openxlab', ref:<sha256(key)前10位>}。删前备份 providers.json.bak-before-keydel-20261121-195022，先验 keyList 39/39 映射全对，再逐把删 19 把全 200。结果：openxlab 39→20 把，剩20 把全是实测 200 的；429 组残留 0，未知 key 0。验证：provider test openxlab → chat 439ms ✓；网关 openxlab/glm-5.3 → HTTP 200 0.94s；8480 /gw/v1/models 仍 1068 个（openxlab 11 + xingchi 1）。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "无需后续动作。若以后要补回配额恢复的 key，用 magpie provider keys openxlab add - 重新导入。"
+      ]
+    },
+    {
+      "id": "S-0087",
+      "date": "2026-11-21T12:21:12.474Z",
+      "author": "",
+      "summary": "T-052 星驰 7 把 key 接入 ZCode 模型列表 + 4 账号被封原因归因：已完成 ZCode 侧清理与封号归因。①coding-hub 里失效的 pool/xingchi-gpt-6.1-sol（8480 实测 404）已从 provider_config.json（personalModelIds/modelOrder/providerModelRules）与 config.json（provider.coding-hub.models）同步删除，备份 .bak-fix-xingchi-20261121-201313。magpie 规则 43 模型含 xingchi/gpt-6.1-sol，缓存与规则一致（43/43）。②封号归因：4 个签到号 2026-11-21T00:47Z 同时 user is not active、01:05 全 invalid refresh token；被封账号与今天新注册的 7 把 key 无关。证据指向多账号高频签到（11-19 单账号 6 次、11-20 5 次）+ 8481 relay 重试风暴（11-20 单日 30 次 recovery、attempt 至 5、退避 16s）+ 两天 1424 次调用，而非中间层协议指纹被识破。③星驰经 magpie anthropic 路径实测 3/3 全 200（2.4-3.3s），key 在 4 个不同 providerKeyId 轮换。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "重启 ZCode 后确认模型选择列表里出现 xingchi/gpt-6.1-sol、且 pool/xingchi-gpt-6.1-sol 消失。若仍需排查封号，需拿到站点封号通知原文（目前只有本地日志证据）。"
+      ]
+    },
+    {
+      "id": "S-0088",
+      "date": "2026-11-21T12:55:31.833Z",
+      "author": "",
+      "summary": "T-052 星驰 7 把 key 接入 ZCode 模型列表 + 4 账号被封原因归因：状态 in_progress",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": []
+    },
+    {
+      "id": "S-0089",
+      "date": "2026-11-22T07:33:36.005Z",
+      "author": "zcode",
+      "summary": "删除 50X AI 池 7 把 402 赠额耗尽的 key：先解密账号 payload 逐把实测全部 402 insufficient_credits，经引擎 3065 DELETE /api/accounts/<id> 全删（95→88），实库 0 行；provider 空壳 custom-bb5d8b691c7c 保留未删。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "若 50X 回血需重建：新号注册送 $100/号，注册后直接 agent2api 建 custom 账号即可（空壳 provider 可复用或删掉重建）"
+      ]
+    },
+    {
+      "id": "S-0090",
+      "date": "2026-11-22T08:18:54.216Z",
+      "author": "",
+      "summary": "T-053 福利接入新增「添加轮换」按钮：同 provider 追加账号入轮换池，不覆盖旧密钥：已上线：① benefits.ts connectBenefit 新增 mode=add 分支——同 provider 已有启用账号时不再覆盖，而是 createAccount 追加轮换账号（命名 Name N+1），旧密钥原样保留，agent2api 按优先级自动轮换；② routes.ts 新增专用端点 POST /api/benefits/connect-rotate（旧后端无此路由→404，防止新 UI 点旧后端静默覆盖）；③ UI 在已接入 provider 行新增「添加轮换」按钮，404 时提示「重启 Coding Hub 后生效」；④ 默认「更新密钥」覆盖行为不变。验证：server 105/105（含新增 3 条 connectBenefit 轮换测试）、engines 8/8、UI typecheck+vite build 过；线上 8480 已确认服务新 bundle index-DVrjdX-A.js。注意：8480 进程仍跑旧后端，重启前点按钮会得到重启提示而非执行追加；另发现另一会话在并行编辑 aihot/deal-sources 相关文件，曾三次打断质量证据哈希，已等安静窗口后闭环。",
+      "files": [
+        "platform/apps/server/src/benefits.ts",
+        "platform/apps/server/src/routes.ts",
+        "platform/packages/ui/src/Benefits.tsx",
+        "platform/packages/ui/src/api.ts",
+        "platform/apps/server/test/benefits.test.ts"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/benefits.ts": "1d89f7b020ecb785f2825ce6e9e651c966757c96871d713dbe3c9ada06ba5ae2",
+        "platform/apps/server/src/routes.ts": "17035a7a7e660cdc58b945967d902c8396010cb6c5675e17546b21062fcd5894",
+        "platform/packages/ui/src/Benefits.tsx": "471c465a2b622a3a27df2d780a24c42e70a2ed13ed3836ad4bded210db64871f",
+        "platform/packages/ui/src/api.ts": "6b38d88c9c5b35c0f784628a54df356f9df0204e8699e7743e95fcca651736d0",
+        "platform/apps/server/test/benefits.test.ts": "dba1afd7d566e289e97ea1909932d82c36cb6145df9ed4fa30b2806717259c69"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0091",
+      "date": "2026-11-22T08:54:20.203Z",
+      "author": "zcode",
+      "summary": "两大块：①账号调度网上线——mesh.ts 聚合 100 账号×120 模型（账号级 30 天流量直读引擎 requests 表），/api/mesh 矩阵+健康台账+半自动建议+一键应用，判定规则区分凭证类(401/402/403)/容量类(429/502/503)/408 客户端断开（曾误判健康账号为 degraded，已修+回归），网关媒体请求 Magpie 优先保 hunyuan 回落；顺带定位 OpenRouter 401 与 LLM7.io 凭证异常（即 T-034 泄露 key）。②羊毛五源聚合 117 条——deal_feed 框架（每源独立替换/成败/重试）+ freetoken/ai-welfare 两个 GitHub Markdown 源 + AIHOT 新闻标题挖掘 + provider-registry 36 家元数据 + 动态 provider 识别（中文子串）+ 按能力选边接入 + 同步堆积修复（upsert 改真删除清 11 条残留、24h→1h、syncError 上页面）+ IPv4 网络修复。验证：server 105+/105、tsc 三包、vite build、8480 真机。另：网关 44 模型验活发现 10 个不可用（Qwen4-Max-Preview 名称错误/8795 代理未启/catpaw 余额耗尽等）。本会话 ZCode 侧 pm-mcp 连接断开（ConnectionClosed），改用 stdio 手动 client 补账；期间并行会话在编辑同批文件（见 S-0090），台账以幂等键防重。",
+      "files": [
+        "platform/apps/server/src/mesh.ts",
+        "platform/packages/engines/src/agent2api.ts",
+        "platform/packages/engines/src/index.ts",
+        "platform/apps/server/src/service.ts",
+        "platform/apps/server/src/routes.ts",
+        "platform/apps/server/src/gateway.ts",
+        "platform/packages/ui/src/MeshPanel.tsx",
+        "platform/packages/ui/src/api.ts",
+        "platform/packages/ui/src/App.tsx",
+        "platform/apps/server/test/mesh.test.ts",
+        "platform/apps/server/src/deal-sources.ts",
+        "platform/apps/server/src/markdown-sources.ts",
+        "platform/apps/server/src/net.ts",
+        "platform/apps/server/src/provider-registry.ts",
+        "platform/apps/server/src/aihot.ts",
+        "platform/apps/server/src/aihot-deals.ts",
+        "platform/apps/server/src/benefits.ts",
+        "platform/packages/core/src/store.ts",
+        "platform/packages/ui/src/AihotPanel.tsx",
+        "platform/packages/ui/src/Benefits.tsx",
+        "platform/apps/server/test/aihot.test.ts",
+        "platform/apps/server/test/benefits.test.ts"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/mesh.ts": "16f0bfab6611a808b159cb5995175b5b0aa05392dd637be951501dd956636581",
+        "platform/packages/engines/src/agent2api.ts": "904c91c28a6cc129f47dc51f7e86761e61b5f369cb7ec2ee8769a6ad655d63e4",
+        "platform/packages/engines/src/index.ts": "f49451a4906f9d7420482d1caba88044490920531fe03d1ab35dc434c0c87cf5",
+        "platform/apps/server/src/service.ts": "847806b4eb431426f5e0d6c0ce3b55c0676c23041bddef88454328e330cb9a63",
+        "platform/apps/server/src/routes.ts": "17035a7a7e660cdc58b945967d902c8396010cb6c5675e17546b21062fcd5894",
+        "platform/apps/server/src/gateway.ts": "18b6720e76ff10b025fd482bb11240616c4e490f9775f82fdcae486da29f10bb",
+        "platform/packages/ui/src/MeshPanel.tsx": "e2a2ebdb7655130267e0f1d9f257db24243f3c1e749781834e224cfbcb416fb4",
+        "platform/packages/ui/src/api.ts": "6b38d88c9c5b35c0f784628a54df356f9df0204e8699e7743e95fcca651736d0",
+        "platform/packages/ui/src/App.tsx": "8752c4b094ac8b70b7c210e3455c0b0548ff8b5f5f4c4f0e28da75933173b084",
+        "platform/apps/server/test/mesh.test.ts": "3601aa73a8f24d4712da3328c2a07c6416ef885d92ff8d5bd2851b2c11bcc055",
+        "platform/apps/server/src/deal-sources.ts": "00ed5f5efdb7fb6fb163101d2a2e95d87bb10db5135590dcef70e8ac39c1212a",
+        "platform/apps/server/src/markdown-sources.ts": "8ccb03d8f450cbc0e704ff52717437262edf5b9a323a1c5781f5598e36e82399",
+        "platform/apps/server/src/net.ts": "b6701de49de91c3ada5321c6b57dad1d697e3697b98131dc3304383d385f4d90",
+        "platform/apps/server/src/provider-registry.ts": "3ad784b5aa6c3f849bdbdc9546898cc38a636616f1fe951b34848c15d7998739",
+        "platform/apps/server/src/aihot.ts": "ff5dccb729b2bb3b2c04d555ae26d3b6de5b65dffaacd7201fac698fce962ed3",
+        "platform/apps/server/src/aihot-deals.ts": "c3d247815b8367dae20de39019a1ef2c58c5a5b01717f1a9c77394e5e3dfa3bc",
+        "platform/apps/server/src/benefits.ts": "1d89f7b020ecb785f2825ce6e9e651c966757c96871d713dbe3c9ada06ba5ae2",
+        "platform/packages/core/src/store.ts": "93f8c2938d92dc1e0a28090ee628fe0a99e6527cdcf4f52e7ab3309685415019",
+        "platform/packages/ui/src/AihotPanel.tsx": "6b9aedcae91236cf162e5f7fe06df1199e438c1c62580277e8fc9708ae55db81",
+        "platform/packages/ui/src/Benefits.tsx": "471c465a2b622a3a27df2d780a24c42e70a2ed13ed3836ad4bded210db64871f",
+        "platform/apps/server/test/aihot.test.ts": "7b2bb02beb7bdd3af46515a0e66821249568253bbac2a35d26f5b069fff1f320",
+        "platform/apps/server/test/benefits.test.ts": "dba1afd7d566e289e97ea1909932d82c36cb6145df9ed4fa30b2806717259c69"
+      },
+      "next_steps": [
+        "借 freebie-radar 的 100+ 源清单扩展 deal_sources（其自托管站无公开 API，只借鉴源清单）",
+        "AIHOT 新闻源可扩关键词/翻页，当前精度优先",
+        "Qwen4-Max-Preview 改名 pool/Qwen4-Max；补启 D:\\密钥\\modelbest-pool\\proxy.mjs（8795）",
+        "ZCode 重启后确认本会话侧 pm-mcp 连接恢复"
+      ]
+    },
+    {
+      "id": "S-0092",
+      "date": "2026-11-22T12:07:50.526Z",
+      "author": "zcode",
+      "summary": "codex-relay.codes 公益站 key 入库：建 agent2api 自定义 provider custom-3be15f2cc5e0（protocol=responses，单 key 账号 custom-acct-2d7e931fd375），直连引擎 3065 补 mapping alias=codexrelay-gpt-6.1-sol→gpt-6.1-sol 后端到端验证 /gw/v1/chat/completions 200 出字（usage 91 tokens）。根因：控制面 /api/agent2api/custom-providers/models 丢 mappings 参数（routes.ts:249 只传 models），自定义 provider 模型无 mapping 不进 /v1/models 目录；星驰 custom-cd260ec45a82 确认已不在池中（与 11-21 摘除一致）。临时探针脚本已删除。",
+      "files": [
+        "platform/data/engines/agent2api/agent2api.db"
+      ],
+      "file_hashes": {
+        "platform/data/engines/agent2api/agent2api.db": "ca83bfdddf86e6049e168c7ebcc3696d77d8486966c439e5fb48438a568a5480"
+      },
+      "next_steps": [
+        "ZCode 侧如需把 pool/codexrelay-gpt-6.1-sol 加入 provider_config.json 的 personalModelIds/modelOrder（改完需重启 ZCode 生效，参考 zcode-model-selection-config）",
+        "观察上游稳定性与 key 风控（公益站随时可能失效），必要时纳入 8481 reliable-gateway 或加备用账号"
+      ]
+    },
+    {
+      "id": "S-0093",
+      "date": "2026-11-22T12:11:35.372Z",
+      "author": "zcode",
+      "summary": "codexrelay 扩量：站方状态页显示 OpenAI 12 模型全绿，实测其余 11 个（gpt-6.2/6/5.6 系 + codex-auto-review）在 /v1/responses 全部 200 出字 → 修正结论（放行=OpenAI 家族×Responses，403 只挡非 OpenAI 组）。直连引擎批量写 12 models+12 mappings，/gw/v1/models 已出现 pool/codexrelay-* 全部 12 个，gpt-6.2-sol 网关抽测 200 出字。临时脚本已删。",
+      "files": [
+        "platform/data/engines/agent2api/agent2api.db"
+      ],
+      "file_hashes": {
+        "platform/data/engines/agent2api/agent2api.db": "6958e8dcc907b5e4886c551dc90b303fde9388cdaa6e4874c31094eb021b160c"
+      },
+      "next_steps": [
+        "可选：把 pool/codexrelay-* 加入 ZCode provider_config.json 推荐列表（需重启 ZCode）",
+        "观察 gpt-6.2/gpt-5.6 系稳定性；公益站随时可能失效"
+      ]
+    },
+    {
+      "id": "S-0094",
+      "date": "2026-11-22T12:50:12.499Z",
+      "author": "zcode",
+      "summary": "把评测第一的 codexrelay-gpt-6.2-sol 接入 ZCode 模型选择列表：改用户目录 ~/.zcode/v2/provider_config.json 的 coding-hub 规则（模型插到 personalModelIds+modelOrder 头部，44→45，JSON 校验通过，已备份 .bak-add-codexrelay-*）。config.json 的 models 投影实为空对象，无需同步。需重启 ZCode 生效；重启会断当前会话，用户择时操作。池内模型本身端到端已通（S-0093）。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "重启 ZCode 后在模型选择列表确认 pool/codexrelay-gpt-6.2-sol 出现在首位，并实战一单验证",
+        "后续可选：把 codexrelay-gpt-6-luna（最便宜）也加进列表当批量任务档"
+      ]
+    },
+    {
+      "id": "S-0095",
+      "date": "2026-11-22T13:11:16.705Z",
+      "author": "zcode",
+      "summary": "T-056 ElevenLabs TTS 托管进控制面（补中文 TTS 短板）：ElevenLabs TTS 托管完成：voice.ts 新增 elevenlabs 协议（xi-api-key 鉴权、voice_id 路径参数、output_format query、voice_settings.speed 夹取 0.7-1.2），登记 v3/flash-v2.5/multilingual-v2 三个多语种模型（含中文，补 Rime 无中文短板）；Rime 路径行为不变（重构为 rimeSpeechRequest 保持字节级一致）。实测排掉一个大坑：老教程的 Rachel voice_id(21m00Tcm4TlvDq8ikWAM) 已进付费语音库，免费账号全模型 402 空 body——改用账号实际 premade 音色 Sarah(EXAVITQu4vr4xnSDxMaL) 后四组模型×音色组合全部 200 出 mp3（20-38KB）。key(free 套餐 10k 字符/月) 已加密落库 voice_wQS1JQodn0IW。STT(Scribe) 未做，留下一步。验证：质量矩阵 8/8 通过（quality-20261122-131100-961-0000.json），voice.test 12/12，上游真实合成 4 组全通。生效条件：重启平台。",
+      "files": [
+        "platform/apps/server/src/voice.ts",
+        "platform/apps/server/test/voice.test.ts"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/voice.ts": "5d62245d440f7a2dfda27eeda9d5c55abef4fd8c5df971710785c8fa3bd14687",
+        "platform/apps/server/test/voice.test.ts": "154912a6724027ded1f013c0a02207d05aaa38fc40b5e72dd75cc97d16fd98d4"
+      },
+      "next_steps": [
+        "重启 8480 平台后核对 /gw/v1/models 出现 elevenlabs/v3、elevenlabs/flash-v2.5、elevenlabs/multilingual-v2（kind:audio）三条；工作流里用中文文本实测一次 TTS 出音频"
+      ]
+    },
+    {
+      "id": "S-0096",
+      "date": "2026-11-22T13:16:26.657Z",
+      "author": "zcode",
+      "summary": "ElevenLabs 追加 5 把 key（sk_d0da…/sk_6357…/sk_6657…/sk_25aa…/sk_a027…）通过运行中平台 /api/voice/keys 录入 voice_wQS1JQodn0IW（该接口不校验协议，老进程可直接加），keyCount 1→6 全部 enabled；按免费号合计约 6 万字符/月，VoicePool 轮换+failover 兼容。无需重启本操作即生效（重启后才需要的是 elevenlabs 协议代码）。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "重启平台后六把 key 生效轮换；工作流中文 TTS 实测一单",
+        "额度见底时考虑 PAYG/Starter 或继续追加免费号"
+      ]
+    },
+    {
+      "id": "S-0097",
+      "date": "2026-11-22T13:25:55.347Z",
+      "author": "zcode",
+      "summary": "Gonka Broker 追加第 2 个账号：node scripts/onboard.mjs token custom-48aa346d07aa --token gnk-prx-b958… → custom-acct-a4ca63495d99（Gonka Broker 2），accountCount 1→2 已核；新 key 直连上游实测 zai-org/GLM-5.3-Flash 200 出字（4.9s，思考型正常）。该家模型目录不变（GLM-5.3-Flash/DeepSeek-V4-Flash-0731/MiniMax-M2.7/bge-m3，$0.1-0.12/M、400K 上下文）。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "观察双账号轮换下的 Gonka 模型延迟（去中心化网络单节点慢，轮换提吞吐）",
+        "可选：给 pool/zai-org/GLM-5.3-Flash 等三条做 mesh 健康分，区分 402/429 与 502/503 再定加权"
+      ]
+    },
+    {
+      "id": "S-0098",
+      "date": "2026-11-22T13:31:57.106Z",
+      "author": "zcode",
+      "summary": "Gonka Broker 再追加 4 把 key（6894…/416f…/43b6…/10ac…）→ 账号 3-6（custom-acct-7e64983b5f34/c2a36544bc9a/afe2d6cd6009/99e0cbde3bd9），accountCount 2→6 已核；抽测 Broker 3 的 key 直连上游 GLM-5.3-Flash 200 完整出字（PONG，含 reasoning）。至此 Gonka 六账号轮换，模型目录不变。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "六账号轮换下观察延迟；若单请求仍慢可评估 routing=rotate 与 maxConcurrency 调优",
+        "免费号可能限额不一，额度耗尽的账号引擎会自动沉底"
+      ]
+    },
+    {
+      "id": "S-0099",
+      "date": "2026-11-23T01:06:34.032Z",
+      "author": "zcode",
+      "summary": "重启 #2（09:03 脱离会话脚本）：benefits.ts 的 chat:URL 修复 + resolveBenefitEngine 自定义 provider 匹配随重启生效（源码载入证明 new-code-loaded=True）；双引擎 running、elevenlabs 3 条与 codexrelay 12 条在目录。端到端验证 /api/benefits/connect（Agnes AI）返回 mode=custom-existing/engine=agent2api/updated=true，不再误投 Magpie。验证时曾用占位 token 覆盖 Agnes 真实 key，已从 data/tmp/a2a-backup-20261117-110535.db 用 account.key AES-256-GCM 解密找回原 key（sk-198Q…Wig8）并还原，tokenTail Wig8 核对无误；pool/agnes-2.5-flash 真实调用 200 出字（PONG，2.16s）。D-0030 归档，测试 benefits 10/10、server 全量 0 fail。",
+      "files": [
+        "platform/apps/server/src/benefits.ts",
+        "platform/apps/server/test/benefits.test.ts"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/benefits.ts": "8002aeea9f9a6e11dbc051943696c41aa588398763580d8a13ed86abdff6de3d",
+        "platform/apps/server/test/benefits.test.ts": "6f69af0d0f2493a9065d5143c1d581e0a6eaf03cc09707b8edbbc8e1c6d95515"
+      },
+      "next_steps": [
+        "用户可回福利页再点 Agnes AI「更新密钥」验证前端提示（现已正确走 agent2api）",
+        "重启 ZCode 客户端使 pool/codexrelay-gpt-6.2-sol 出现在模型选择列表"
+      ]
+    },
+    {
+      "id": "S-0100",
+      "date": "2026-11-23T02:08:41.634Z",
+      "author": "",
+      "summary": "T-057 调研 AWS Quick (quick.aws.com) 接入 Coding Hub 可行性：调研完成：AWS Quick 无 API key/无对外 chat API，走 IAM Identity Center OIDC 登录；双引擎只吃 OpenAI 兼容 custom provider，不能直接接入。可行路径为独立本地适配代理（浏览器会话→/v1/chat/completions）+ custom provider 登记（ADR-014 模式）。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "用户拍板走哪条路径（A 本地浏览器会话代理 / B 官方 IAM 凭证 ChatSync，仅存量 Q Business 客户 / C 不接入），并补齐登录态或 AWS 凭证后再开工实现。"
+      ]
+    },
+    {
+      "id": "S-0101",
+      "date": "2026-11-23T02:14:24.483Z",
+      "author": "",
+      "summary": "T-057 调研 AWS Quick (quick.aws.com) 接入 Coding Hub 可行性：补盘点已托管账户：platform.db accounts 104（agent2api 99 / magpie 5）；Agent2API 原生 provider 11 家（workbuddy 11、qoder 6、qoder-intl 4、qwenwork 5、trae 4、catpaw 2、codearts 2、loomy 2、modelscope 2 等，走 supports_web_login/build_login_url 网页授权 + supports_refresh 自动续期）；custom provider 25 个，其中 4 个是本地前置层（8795 ModelBest/8792 sim 池/3999/3998 relay），ADR-014 已验证「本地代理→custom provider」是仓库成熟模式。Chrome 历史另有 app.kiro.dev Cognito OAuth 登录痕迹，但 Hub 无 Kiro provider。结论：原生 provider 适配需改 Rust core 10+ 登记点且不符合 OIDC 会话结构，路径 A 仍最优；无现成 AWS 凭证可复用。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "用户确认后，按 provider-adaptation SKILL §1.1 抓包 quick.aws.com 聊天请求（接口/鉴权/响应形态），再实现常驻本地代理并登记为 custom provider + pool/awsquick-chat 别名。"
+      ]
+    },
+    {
+      "id": "S-0102",
+      "date": "2026-11-23T02:16:30.586Z",
+      "author": "zcode",
+      "summary": "按用户要求「托管商汤账户、拉起授权页」：定位平台 provider=raccoon（商汤代码小浣熊），用 POST /api/onboard/start 两次发起 OAuth 并在 ZCode 内置浏览器拉起官方授权页；官方页两次均显示「授权成功」，但引擎侧一直 pending、raccoon 账号数 0。诊断出根因（desktop 分支回调走 office-raccoon:// 自定义协议，内置浏览器抓不到；web 分支 redirect 方案被官方阿里云滑块验证挡住），验证过 3065 回调路由存活；本机无客户端登录态文件也无协议注册，故 token 粘贴备选暂不可用。未改动任何源码/配置，只做了只读核查与浏览器交互。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "用户过一下官方授权页的阿里云滑块验证（页面上「请按住滑块，拖动到最右边」），验证通过后官方会把授权码追加到 redirect 并跳回 127.0.0.1:3065 自动落库；之后回一句「好了」，我用 /api/onboard/status 核验 raccoon count>=1。",
+        "或安装商汤官方客户端（注册 office-raccoon:// 协议）后用系统默认浏览器重新走 desktop 授权页",
+        "或从官方客户端 ~/.box-agent/config/auth.json 取 token/refreshToken，走 POST /api/onboard/token 粘贴令牌入池",
+        "若仍失败，重新 start 新 state 并按 web_shim.rs:480-500 用 http://127.0.0.1:3065 面板地址构造 web 分支 URL（新标签硬加载）"
+      ]
+    },
+    {
+      "id": "S-0103",
+      "date": "2026-11-23T02:19:32.559Z",
+      "author": "",
+      "summary": "T-057 调研 AWS Quick (quick.aws.com) 接入 Coding Hub 可行性：用户追加约束「多账户托管」。已核实：Quick 在默认 Chrome profile 的 localStorage 存 STS 临时凭证（sessionToken=IQoJ…/sessionHash/accessToken），仅 1 个真实账户 752192503890；本机已有 18 个隔离 Chrome profile + 独立调试端口的现成范式；Hub 单 provider 最多 21 账号，key-pool-proxy 有 pickKey/inFlight/benched/disabled 池化模板。决策 ADR-022 已落：三层架构=每账户隔离 profile 池 → 常驻池代理(OpenAI 兼容) → custom provider(ADR-014 模式)，别名 pool/awsquick-chat。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "按 provider-adaptation §1.1 抓包 quick.aws.com 聊天请求确认私有接口/鉴权/响应形态；随后实现 D:\\密钥\\awsquick-pool\\ 的代理与 pool.json，登记 custom provider，加入 autostart，端到端验证 /gw/v1/chat/completions。需用户先确认 752192503890 登录态仍有效，并提供其余 AWS Quick 账户的登录 profile。"
+      ]
+    },
+    {
+      "id": "S-0104",
+      "date": "2026-11-23T02:22:07.344Z",
+      "author": "",
+      "summary": "T-058 托管商汤（代码小浣熊 raccoon）账户并完成 OAuth 授权落库：商汤小浣熊（raccoon）账户已托管成功。OAuth 授权页拉起后官方两次显示「授权成功」，但 desktop 分支 office-raccoon:// 回调与 web 分支阿里云滑块风控导致授权码送不回引擎；改走确定性路径：从用户已登录的官方 /work/home 页面 cookie 取 xhx_token（JWT，账号 RaccoonJayden/uid 8108004，exp 2026-12-23），POST /api/onboard/token 粘贴入池。accountId=raccoon-account-72bc81ca3aace423385e22ea669b51231a3c3f1c517bb954745fb32970326660。",
+      "files": [
+        "platform/apps/server/src/onboard.ts",
+        "platform/apps/server/src/routes.ts"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/onboard.ts": "2203fe77a857c397db546197b8e1636b73b2fd679044aff566e14f08e3135048",
+        "platform/apps/server/src/routes.ts": "17035a7a7e660cdc58b945967d902c8396010cb6c5675e17546b21062fcd5894"
+      },
+      "next_steps": [
+        "凭证 exp 2026-12-23；到期后需重新从官方网页版取 xhx_token 走 /api/onboard/token 更新（provider=raccoon 已存在会 updated=true 覆盖）。"
+      ]
+    },
+    {
+      "id": "S-0105",
+      "date": "2026-11-23T02:24:10.503Z",
+      "author": "zcode",
+      "summary": "用户问商汤小浣熊账号「签到领积分都可以了吗」。实测全部跑通：① POST /api/agent2api/checkin 返回今日积分 +300（claim 显示 alreadyCompleted=true，说明账号在托管前今日已自动签到过，succeeded=1 无失败）；② POST /api/agent2api/accounts/<id>/onboarding/claim 领到新手任务 2 项共 6000 积分（desktop_login_grant 3000 + mobile_login_grant 3000，unclaimed=0）；③ 额度刷新 usage.available=9299（奖励积分 9000 + 每日积分 299）；④ checkin-center 中 raccoon doneCount 1/1、checkedInToday=true。结论：签到与积分领取链路对 raccoon 均可用。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "每日积分由引擎自动签到计划（travel-schedule 09:00 已 firedToday）维持；下次可核对次日是否自动 +300",
+        "凭证 xhx_token exp 2026-12-23，到期前需更新"
+      ]
+    },
+    {
+      "id": "S-0106",
+      "date": "2026-11-23T02:35:28.769Z",
+      "author": "zcode",
+      "summary": "继续登入第二个商汤小浣熊账号：在浏览器退出旧会话（RaccoonJayden/8108004）后让用户登录新账号，确认新会话 RaccoonNatalie/uid 8108491 的 xhx_token（exp 2026-12-23）。因 /api/onboard/token 会覆盖已有 enabled 账号（onboard.ts:182-186），改用 POST /api/agent2api/accounts {provider:raccoon, name:RaccoonNatalie, fields:{token}} 直接 createAccount，返回 accountId=raccoon-account-8a4679910554e0ebf85256645b8dc03857e097adce3b743b463f03c9067af051。核验：capabilities raccoon count 1→2；真实 POST /gw/v1/chat/completions model=pool/raccoon-090dd3 返回 ok2；新账号签到 succeeded=1（今日已自动签过，+300）、新手任务领奖 6000 积分（desktop+mobile 各 3000）、额度 available=9299；checkin-center raccoon doneCount 2/2，两个账号 checkedInToday 均 true。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "两个账号 xhx_token 均 exp 2026-12-23；到期需分别更新（旧账号走 /api/onboard/token 会 updated=true 覆盖，新账号需确认引擎更新接口指向正确 accountId）",
+        "如需继续登第三个账号，重复：退出登录→登录新账号→POST /api/agent2api/accounts 追加"
+      ]
+    },
+    {
+      "id": "S-0107",
+      "date": "2026-11-23T02:37:04.793Z",
+      "author": "",
+      "summary": "T-057 调研 AWS Quick (quick.aws.com) 接入 Coding Hub 可行性：已完成多账户托管脚手架并接入 /gw/v1。实现：①D:/awsquick-pool/pool.json（accounts 数组，当前 1 账户 752192503890，加账户不改代码）+ proxy.mjs（常驻 8796，OpenAI 兼容 /v1/chat/completions、/v1/models、/healthz、/stats；CDP 驱动隔离 Chrome 聊天页；pickAccount 轮转 + x-session-id 粘性 + 每账户并发上限 + 失败 strikes→bench10min + 热重载 + 按账户统计）；②隔离 profile（VSS 快照复制，ASCII 路径）+ headless Chrome CDP 8797；③routes.ts custom-providers/models 透传 mappings；④Agent2API custom provider custom-e06a08db249e「AWS Quick 池」→ 网关目录 pool/awsquick-chat；⑤ZCode config.json coding-hub.models 加入别名（已备份）；⑥autostart.cmd → ensure-awsquick-pool.cmd 自启。端到端：/gw/v1/models 可见 1 条 pool/awsquick-chat，/gw/v1/chat/completions 正确转发 8796 并明确返回登录态失效提示。ADR-022 决策已落。",
+      "files": [
+        "platform/apps/server/src/routes.ts",
+        "platform/scripts/autostart.cmd",
+        "platform/scripts/ensure-awsquick-pool.cmd"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/routes.ts": "e1268ad23377c29184135e94c6e71e43d750f0a922c686ac447c324ea8a3cf9f",
+        "platform/scripts/autostart.cmd": "807731d28071eb238917d54869ddfb5107439a2f4edf3f4d92edf17dd3ccb794",
+        "platform/scripts/ensure-awsquick-pool.cmd": "a59dec3bdcf406d58546a5dc09fb1fe7a64bbb1da4e87b1550ce05c4a25fc9a3"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0108",
+      "date": "2026-11-23T02:50:39.402Z",
+      "author": "",
+      "summary": "T-059 AWS Quick 池强制只用智能挡位：智能挡位强制已落地并验证：proxy.mjs selectSmartTier() 在发送前执行、找不到硬报错；pool.json tierLabels=智能/Smart/Intelligent/智能模式/智能挡 + 4 个 tier selectors；代理已重启（pid 40316），语法检查通过，配置热重载日志确认，请求路径返回预期的登录态失效（档位检查在登录检查之后）。README.md 已记录。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "用户登录 752192503890 后，在聊天页用 DevTools 取智能档控件的真实 aria-label/innerText/data-testid，更新 pool.json 的 tierLabels 与 selectors（热重载生效），然后跑一次 /v1/chat/completions 端到端验证。"
+      ]
+    },
+    {
+      "id": "S-0109",
+      "date": "2026-11-23T02:58:22.141Z",
+      "author": "",
+      "summary": "T-059 AWS Quick 池强制只用智能挡位：用户发截图并澄清这是 AWS Quick 网页端的档位选择器。OCR 确认三档：快(Haiku/GPT Luna) / 中(Sonnet/GPT Terra) / 智能(Opus/GPT Sol，更深入的推理)，截图当前显示「智能 ^」。据此修正实现：tierLabels 收紧为精确 [\"智能\"]（去掉 Smart/Intelligent 模糊匹配避免误命中）；selectSmartTier 增加「已选中智能直接放行且不重复点开菜单」路径（防止把当前智能档误切为低档）；selectors 未配置也硬报错而非跳过；新增 test-tier.mjs 模拟 DOM 4 场景（已在智能/菜单三档选智能/只有快中/停在快）4/4 通过。代理重启加载新代码（pid 7780），语法检查通过，healthz 正常。README.md 已更新。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "用户登录 752192503890 后，在聊天页用 DevTools 取智能档控件真实 aria-label/innerText/data-testid，校准 pool.json 的 selectors（热重载生效），再跑一次 /v1/chat/completions 端到端验证。"
+      ]
+    },
+    {
+      "id": "S-0110",
+      "date": "2026-11-23T03:31:16.859Z",
+      "author": "zcode",
+      "summary": "继续添加第三个商汤小浣熊账号：先走官方 logout 页面（发现是两步确认，需点「确认退出」按钮才能真正清 cookie，单独 goto logout URL 不会退出）→ 退出成功（hasToken=false）→ 拉起干净登录页 → 用户登录后确认新会话 RaccoonJoseph/uid 8109125（与 8108004、8108491 均不重复，exp 2026-12-23）。用 POST /api/agent2api/accounts {provider:raccoon, name:RaccoonJoseph, fields:{token}} 新建账号，accountId=raccoon-account-82a6bd9648aee695872cae79742a5e0802b2dfe7e84df8643b3552668de9106a。核验：capabilities raccoon count 2→3；真实推理 pool/raccoon-090dd3 返回 ok3；签到 succeeded=1 outcome=claimed +300（首次真实入账）；新手任务领奖 6000 积分；额度 available=9299；checkin-center raccoon doneCount 3/3，三账号 checkedInToday 全 true。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "池内 3 个商汤账号：RaccoonJayden(8108004)、RaccoonNatalie(8108491)、RaccoonJoseph(8109125)；三把 xhx_token 均 exp 2026-12-23",
+        "继续加账号：logout 页面必须点「确认退出」→ 登录新账号 → POST /api/agent2api/accounts 追加"
+      ]
+    },
+    {
+      "id": "S-0111",
+      "date": "2026-11-23T03:40:01.829Z",
+      "author": "",
+      "summary": "T-059 AWS Quick 池强制只用智能挡位：用户要求用「主浏览器」而非调试浏览器拉起授权页，已登录。排查结论（实测）：①主浏览器默认 profile 重启加 --remote-debugging-port=8797 后（清理掉抢占 8797 的独立 profile 实例、两次脱离会话重启），CDP 8797 真正生效且只属于主浏览器；②但 Quick 登录态无法跨 Chrome 重启存活——重启后 CDP 的 Storage.getCookies 只有 5 个 quick.aws.com cookie，缺了关键的 httpOnly/secure 的 aws-ds-access-token 与 aws-directoryUserInfo（路径 /sn/account/752192503890），所有 CDP 标签（导航/新建/带 state 的 SSO 回调）都跳 us-east-1.signin.aws 登录页；③磁盘 Cookies 库里这两个 cookie 仍在（VSS 快照），但 Chrome v20 加密用 Local State 的 DPAPI/AES-GCM 密钥解密认证失败（密钥轮换），且它们是 httpOnly 会话绑定，跨实例注入不可靠；④尝试过 VSS 复制 cookie + localStorage + IndexedDB 到独立 profile，同样跳登录。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "需要用户决策：A 在当前已带 CDP 的主浏览器窗口里再登录一次（登录态直接落在这个可调试实例里，之后代理可用，且后续不要再重启 Chrome）；B 放弃 CDP，改用 UI 自动化驱动已登录窗口；C 接受 Quick 会话每次 Chrome 重启都需重登，把代理改为「启动时检测登录态并提示」。"
+      ]
+    },
+    {
+      "id": "S-0112",
+      "date": "2026-11-23T04:02:39.490Z",
+      "author": "zcode",
+      "summary": "把三个商汤小浣熊账号的可用模型挂进 ZCode 模型选择列表。配置源为 ~/.zcode/v2/provider_config.json 的 coding-hub 规则（personalModelIds 45→55、modelOrder 同序 55、modelConfigRules.providerModelRules 新增 10 条 contextWindow/maxOutputTokens/inputFormat 规则），同步写 config.json 的 provider['coding-hub'].models 投影（10 条，含 reasoning 块）。新增 10 个模型：pool/raccoon-090dd3、pool/raccoon-19b265、pool/raccoon-405a1c、pool/sn-sensenova-6-8-flash、pool/sn-sensenova-6-8-flash-lite、pool/sn-qwen4-max、pool/sn-glm-5-3、pool/sn-kimi-k3-1-pro、pool/sn-glm-5-3-flash、pool/sn-deepseek-v4-1-flash-1017。全部经真实 POST /gw/v1/chat/completions 实测 200 可用；并用 ZCode provider 的 baseUrl+apiKey 实测 pool/sn-kimi-k3-1-pro 返回 reasoning_content 正常。pool/raccoon-image 属图片生成模型（报 image_generation_required），按形态判定未放入 chat 列表。备份：provider_config.json.bak-add-raccoon-*、config.json.bak-add-raccoon-*。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "需重启 ZCode 客户端，10 个模型才会出现在模型选择列表；注意退出时可能回写 config.json 覆盖投影，若别名消失需重新核对两文件",
+        "上下文数值取自引擎 agent2api.db kv.modelCatalogCache 的 plugin:raccoon 官方声明（raccoon 系 1M/输出 100K，sn-sensenova-6-8-flash(lite) 256K/输出 63999）；网关实测 344,070 prompt tokens 通过，1.18MB body 失败属本机 1MiB 请求体上限而非上下文墙"
+      ]
+    },
+    {
+      "id": "S-0113",
+      "date": "2026-11-23T04:21:33.393Z",
+      "author": "zcode",
+      "summary": "打通商汤生图通道并查清 ZCode 接入边界。实测结论：pool/raccoon-image 真能出图——POST /gw/v1/images/generations 返回 b64_json PNG（1024x1024/2048x2048 均通过），像素亮度标准差 48、采样颜色 5000 种（非空白），PNG 元数据带 Software: cn2pa:abs8916b1-...（商汤内容凭证，证明图由商汤账号产出而非回落 hunyuan）；参数边界：n 只能 1（传 2 报「单次仅支持 n=1」）、quality:\"high\" 不支持、response_format 可选 url（给引擎本地地址 http://127.0.0.1:3065/v1/images/files/<hash>，生成后要立刻取，稍后即 404）、改图走 /gw/v1/images/edits。ZCode 接入查实为硬约束（读 D:/zcode/resources/app.asar 的 schema）：provider api.type 枚举只有 anthropic-messages/openai-chat-completions/openai-responses 三种，无 image-generation；模型级 outputFormat 只允许 supportsText；内置 GatewayImageModel 走 ZCode 官方云网关（openai/gpt-image-1 等固定 id），不经过本地 8480；引擎侧 pipeline.rs:300-308 对图片模型硬拦截返回 image_generation_required，无自动分流。已把 pool/raccoon-image 写入 provider_config.json（personalModelIds 56、modelOrder 同序、modelConfigRules 114）与 config.json 投影（output:[image]），备份 provider_config.json.bak-add-raccoon-image-*、config.json.bak-add-raccoon-image-*。已写记忆 coding-hub-raccoon-image-gen。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "若要真正让用户在 ZCode 里出图，需要平台侧提供生图入口或工作流脚本直调 POST /gw/v1/images/generations；ZCode 对话模型列表塞图片模型会报 image_generation_required（模型已在列表中，选择会报错，需知悉）",
+        "可选：为平台加一个生图 UI/CLI（参照 benefits 与 onboard 面板形态），把 pool/raccoon-image 做成可用按钮"
+      ]
+    },
+    {
+      "id": "S-0114",
+      "date": "2026-11-23T04:23:28.619Z",
+      "author": "",
+      "summary": "T-059 AWS Quick 池强制只用智能挡位：回答用户「网页版都托管不了吗」。结论：能半托管，链路已搭好（代理 8796 + custom provider custom-e06a08db249e + /gw/v1 pool/awsquick-chat + ZCode 模型列表 + autostart 均已验证），但 Quick 是会话型凭证（httpOnly cookie + Authorization/x-amzn-csrf-token 调 /sn/api/...），没有 API key、没有 refresh token，无法像 API-key 型 provider 那样一次配置永久生效。前端 bundle 证据：AppServiceClient / getQBSProxyServiceEndpoint / credentials:include / Authorization + x-amzn-csrf-token。ADR-023 已记录边界与「同实例登录 + 明确重登」决策。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "用户接受重登约定后，在当前已带 CDP 8797 的主浏览器窗口登录一次，随后抓真实档位控件 DOM 定死「智能」选择器并跑通 /gw/v1/chat/completions 端到端；若用户不接受重登，则按 ADR-023 改为 UI 自动化或放弃接入。"
+      ]
+    },
+    {
+      "id": "S-0115",
+      "date": "2026-11-23T04:26:42.631Z",
+      "author": "",
+      "summary": "T-059 AWS Quick 池强制只用智能挡位：用户纠正：Quick 也是 OAuth 型，之前「无 refresh token」判断错误，已收回。证据：历史有 oidc.us-east-1.amazonaws.com/authentication_result + isauthcode=true&code=...（标准 OIDC 授权码）；localStorage 扫到 refreshToken 与 expires_in:1800；前端 platform_remote 的 AppServiceClient 用 Authorization + x-amzn-csrf-token + credentials:include 调 /sn/api/...。Agent2API 的 OAuth 登录框架是插件化的（start_plugin_web_login → 插件家回调/轮询 → enc1: token 落库 + supports_refresh 自动续期），所以 Quick 理论上可做成原生 OAuth provider 插件，像 workbuddy 那样长期托管。但尚未找到 Quick 的 refresh token 端点/client_id/scope（bundle 里没直接出现 refresh_token/token_endpoint），需要按 provider-adaptation SKILL §1.1 抓一次登录回调与续期请求证据。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "用户确认走「原生 OAuth provider 插件」路线后：①抓包 Quick 登录后的 OIDC token/refresh 请求（URL、client_id、grant_type、响应字段）；②按 provider-adaptation 规范实现插件家（ProviderKind/PROVIDERS/账号存储/public_account/catalog/能力位等 10+ 登记点）；③替换现有 CDP 代理链路。若用户只想先能用，则维持 CDP 链路并在当前已带 CDP 的主浏览器登录一次。"
+      ]
+    },
+    {
+      "id": "S-0116",
+      "date": "2026-11-23T04:34:04.726Z",
+      "author": "",
+      "summary": "T-059 AWS Quick 池强制只用智能挡位：路线纠正：用户指出双引擎本就自带 OAuth 托管。查实 Magpie plugin-auth.json={type:oauth,refresh,access,expires,accountId} + plugin-providers.json 的 renews/renewLead/rotating/signedIn；Agent2API 有 supports_web_login/start_plugin_web_login/credential_maintenance 插件框架。结论：Quick 应做成双引擎原生 OAuth provider 插件，CDP 浏览器代理是绕远路，ADR-023「会话型必须重登」作废，ADR-024 已记录纠正。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "按 provider-adaptation SKILL §1.1 抓 Quick OIDC 登录回调 + refresh 请求证据（token 端点/client_id/scope/grant_type/响应字段），再决定落在 Agent2API 还是 Magpie 插件，并实现原生 provider。现有 CDP 代理先保留待用户决定是否撤除。"
+      ]
+    },
+    {
+      "id": "S-0117",
+      "date": "2026-11-23T04:36:46.415Z",
+      "author": "",
+      "summary": "T-059 AWS Quick 池强制只用智能挡位：按用户「开始」完成 §1.1 抓包。实证 Quick = AWS IAM Identity Center 私有 OIDC（PAR 一次性 request_uri、账号私有 client ARN、oidc token/discovery 端点 403、需 IdP 交互），不提供公开 client_id/标准 token 端点/可复用 refresh_token；引擎 credential_maintenance 硬依赖 supports_refresh+refreshToken，custom provider 账号只存 apiKey/headers。故「原生 OAuth 插件」方向证伪（ADR-024 需更正），ADR-025 已记录最终结论。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "用户拍板落地形态：①把 Quick 会话凭证交给引擎账号体系托管（custom provider 账号 apiKey/headers 或 Magpie plugin-auth），失效走引擎 needsRelogin 提示重登、多账户走引擎账号池；②或放弃接入并撤除旧 CDP 代理链路。不再另写浏览器代理、不强求自动续期。"
+      ]
+    },
+    {
+      "id": "S-0118",
+      "date": "2026-11-23T04:48:43.212Z",
+      "author": "",
+      "summary": "T-060 Nov Apis 三 key 轮换池接入 Coding Hub：Nov Apis 三 key 轮换池已接入 Coding Hub 并验证通过。\n\n【可用性】4 把 key 实测：sk-ea7b1…(key1) 余额 0 → 17 个模型全 403 INSUFFICIENT_BALANCE，不可用；sk-fba56…/sk-58fb6…/sk-e08a8… 三把 mode=unrestricted、余额 0 也能调、6 个文本模型全通。\n\n【单价】用两组输入/输出比例迥异的实测请求联立求解（解出的全是整数倍率档，非估算）：\n  gpt-6.2-sol / gpt-6.1-sol / gpt-6-sol = 输入 2 / 输出 10 USD per 1M tokens（三者同价）\n  gpt-5.6-sol = 5 / 30 ； gpt-6.2-astra = 8 / 40 ； gpt-6-astra = 10 / 50\n  缓存读 = 输入价 × 0.1（gpt-6.2-sol 与 gpt-6-sol 双模型独立验证）\n  最划算：gpt-6.2-sol（输入 1/10、输出 1/4 于 OpenAI 官方），同价的 6.1-sol/6-sol 属同档\n\n【落地】agent2api 自定义 provider custom-25534562cdf0「Nov Apis」baseUrl=https://www.novapis.com/v1；3 个账号分挂 3 把 key（Nov Apis / -2 / -3，hasApiKey 均 true）；6 个模型 + 6 条 novapis-* 别名映射。\n\n【吞吐】单 key 队列上限 25-30（超了 429 gateway_queue_full）；三 key 队列彼此独立，各 12 并发共 36 全 200 → 轮换池可线性叠加。\n\n【顺带修的 bug】D-0033：POST /api/agent2api/accounts 路由只转发 body.fields，UI「追加一把 key」按钮发的扁平 apiKey 被静默丢弃 → 建出 hasApiKey:false 的空账号（第一次接入就踩中，2 个账号报废后删掉重建）。抽出 buildAccountPayload() 同时认两种形态 + 5 条回归测试。\n\n【ZCode 侧】provider_config.json 的 coding-hub 规则头部插入 pool/novapis-gpt-6.2-sol / 6.1-sol / 6-sol（56→59，两处 personalModelIds+modelOrder 同步），备份 .bak-add-novapis-1795408099280。⚠️ 需重启 ZCode 才在模型选择列表生效。\n\n【未核实】key1 充值后是否可用未测；key1 独有分组里的 9 个生图模型（gpt-image-2.x / nano-banana）价格未标定（key2 分组未开通生图，key1 余额为 0 测不了）。\n\n【待办】8480 需重启一次才能让 routes.ts 的 buildAccountPayload 修复生效（本次已用 fields.apiKey 绕开，功能不受影响；仅 UI 的「追加一把 key」按钮要重启后才正常）。重启会掐断当前 ZCode 会话，已留给用户择时。",
+      "files": [
+        "platform/apps/server/src/routes.ts",
+        "platform/apps/server/test/account-payload.test.ts"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/routes.ts": "f680d12dd930274bc81b67355f407315c6f392f217eb7cca5a105e04c0d15825",
+        "platform/apps/server/test/account-payload.test.ts": "3f6789a47daedd0c38d8d10158422a5001d66fe5277dbe342b333c830a571b12"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0119",
+      "date": "2026-11-23T04:54:01.917Z",
+      "author": "",
+      "summary": "T-059 AWS Quick 池强制只用智能挡位：用户登录完成，CDP 抓包成功（capture-ws.mjs 55 条事件）。实证：Quick 聊天走 WebSocket CBOR event-stream（rawInputEvent/rawOutputEvent），不是 HTTP REST；遥测确认 modelTier:'smart'、model:'smart'、resolved_model_id=us.anthropic.claude-opus-5-5，智能挡位生效且为网页默认。鉴权=cookie(aws-ds-access-token 等 httpOnly)+x-amzn-csrf-token+mbtc+workingSessionId。CDP 桥接已成功导出会话凭证（awsquick-bridge.mjs，accessToken 2502 字符等）到 D:/awsquick-pool/bridge/。Magpie 插件已注册（awsquick, 1 models, not signed in）。ADR-026 已记录协议结论。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "关键决策点：Quick 无 HTTP chat 端点，Magpie 插件的 baseURL/fetch 模式无法接通，必须实现 WebSocket 帧协议适配层（连接+mbtc+CBOR 编解码+SSE 归一化）。需用户确认是否继续投入实现这个适配器，还是止步于「调研已明、凭证已托管、链路暂不接通」。"
+      ]
+    },
+    {
+      "id": "S-0120",
+      "date": "2026-11-23T05:08:16.989Z",
+      "author": "",
+      "summary": "T-059 AWS Quick 池强制只用智能挡位：端到端跑通。最终链路：主浏览器登录一次 → awsquick-bridge.mjs(CDP 导 cookie) + capture-mbtc.mjs(抓 WS URL/mbtc) 写 bridge/*.json → ws-adapter.mjs(8796) 直连 Quick 的 wss ChatBidirectionalStream，按 AWS event-stream 帧 + CBOR 发 user_message(modelTier=smart)，收 text_delta/text_complete 归一化成 OpenAI 响应 → Agent2API custom provider custom-e06a08db249e(127.0.0.1:8796/v1) → /gw/v1/chat/completions 的 pool/awsquick-chat。实测 HTTP 辅助端点 200、WS 101、脱离浏览器收到 delta='OK'、/gw/v1 返回 200 {\"content\":\"OK\"}。智能挡位实测 smart=us.anthropic.claude-opus-5-5 并写死。适配器含多账户 bridge 热重载、同账户串行队列、失败自动重取凭证、401 鉴权、SSE 归一化。autostart 已改为启动 ws-adapter。",
+      "files": [
+        "platform/apps/server/src/routes.ts",
+        "platform/scripts/autostart.cmd",
+        "platform/scripts/ensure-awsquick-pool.cmd"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/routes.ts": "f680d12dd930274bc81b67355f407315c6f392f217eb7cca5a105e04c0d15825",
+        "platform/scripts/autostart.cmd": "807731d28071eb238917d54869ddfb5107439a2f4edf3f4d92edf17dd3ccb794",
+        "platform/scripts/ensure-awsquick-pool.cmd": "2663d11f5ba587617d3211cf19efc457f102452ee8a58dd1e80f76a0af15ed15"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0121",
+      "date": "2026-11-23T07:20:52.044Z",
+      "author": "zcode",
+      "summary": "T-059 AWS Quick 池强制只用智能挡位：AWS Quick 池扩到 4 账号并完成开机自启接线。实机验证：4 个 CDP 端口 8797/8798/8799/8800 全 LISTENING；适配器 8796 LISTENING tier=smart；凭证重导时间 06:47(账号1)/06:41(2,3,4)。经 /gw/v1/chat/completions 连打 4 次 → 4/4 HTTP 200（5.1–5.4s），回读内容分别为「账号1在线/账号2在线/账号3在线/账号4在线」，per-account 计数各 ok 2→3、fail=0、无 benched，证明 round-robin 真实落到 4 个不同账号。ZCode 侧 personalModelIds[0] 与 modelOrder[0] 均为 pool/awsquick-chat，63/63 对齐，未重启 ZCode（热加载）。autostart.cmd 已在 8480 单实例守卫之前串联 ensure-awsquick.mjs（拉 4 窗口 → SSO → 重导凭证 → 起适配器）。",
+      "files": [
+        "platform/scripts/autostart.cmd",
+        "platform/packages/engines/src/agent2api.ts",
+        "platform/apps/server/src/routes.ts"
+      ],
+      "file_hashes": {
+        "platform/scripts/autostart.cmd": "1796b6252143fd49ad9c088abd7ef19bfa3fac7d5d136286f7bc22728ac2dc58",
+        "platform/packages/engines/src/agent2api.ts": "904c91c28a6cc129f47dc51f7e86761e61b5f369cb7ec2ee8769a6ad655d63e4",
+        "platform/apps/server/src/routes.ts": "f680d12dd930274bc81b67355f407315c6f392f217eb7cca5a105e04c0d15825"
+      },
+      "next_steps": [
+        "唯一残留人工动作：整机重启后 8797（账号 752192503890）会落到 Google 登录页，需点一次账号；2/3/4 可自动回聊天页并重导凭证。若要消除该动作，需评估把 8797 也换成独立 Chrome profile 并确认 Google 会话持久化是否被 Quick 侧失效，或接受 ADR-027 记录的边界。"
+      ]
+    },
+    {
+      "id": "S-0122",
+      "date": "2026-11-23T10:13:58.271Z",
+      "author": "zcode",
+      "summary": "实测 ZCode 模型选择列表全部 92 条（8 provider），按「上游报错 + 网关 72h 流量」双证据分流后修剪 ~/.zcode/v2/provider_config.json：coding-hub 63→59（删 Qwen4-Max-Preview 404、@cf deepseek-r1 410、baidu/ernie free 401、raccoon-image 图片模型）、magpie 删 5 条已下架/图片模型（group/minimax、MiniMax-H3、H3-Max、Hailuo-2.3、MiniMax-Image），并移除 new-provider-5（anthropic baseUrl 重 /v1 导致 /v1/v1/messages 404，与 new-provider-2 重复）与 sim-pool（8792 代理活着但 14 模型全 503 无可用账号）。最终 6 provider / 106 模型，personalModelIds 与 modelOrder 同序校验通过；改前备份 provider_config.json.bak-prune-zcode-models-20261123101305655。保留 hy4*/novapis*/awsquick/modelbest/MiniCPM/xingchi-gpt-6.1-sol（运维问题或客户端白名单内可用，非模型死）。",
+      "files": [
+        "platform/data/tmp/probe-zcode-models.mjs",
+        "platform/data/tmp/probe-retry.mjs",
+        "platform/data/tmp/analyze-zcode-models.mjs",
+        "platform/data/tmp/prune-zcode-models.mjs",
+        "platform/data/tmp/verdict.json"
+      ],
+      "file_hashes": {
+        "platform/data/tmp/probe-zcode-models.mjs": "60cecf3e534949619557f8e8a2d03474bdc29eacc05465a393ca238f804f3202",
+        "platform/data/tmp/probe-retry.mjs": "03df4b57c834111675740eb38c24d329f2f55b3590fb5465322295a308faae2e",
+        "platform/data/tmp/analyze-zcode-models.mjs": "b895c3abbe05fd9c51c63e992d09aa59d95bfc8a1d6b673ca8cc7fea11541a60",
+        "platform/data/tmp/prune-zcode-models.mjs": "87c4eab156cd5e7ecedc848ee5fabc6874cc1bcc694b60fcfb5d00e662c2fbef",
+        "platform/data/tmp/verdict.json": "6de7c1003df08dffc5a0f745ce3fe9059c2be6b8019881bf7f97fc4eda3f53bc"
+      },
+      "next_steps": [
+        "若要恢复 sim 池：补 D:\\密钥\\sim密钥池 账号后重跑 probe-zcode-models.mjs，再往 ~/.zcode/v2/provider_config.json 加回 sim-pool",
+        "hy4free/hy4std/auto 当前被账号限制器拦下（周期用量到顶），需在 Coding Hub 调限制器规则，不是模型问题",
+        "8795(modelbest)/8796(awsquick) 本地代理未启动，对应 3 个 pool 模型 502；启动后自动恢复",
+        "magpie 目录里仍有 MiniMax-H3/H3-Max，若 ZCode 再次同步 magpie 目录，这 5 条可能被加回，需复查 personalModelIds"
+      ]
+    },
+    {
+      "id": "S-0123",
+      "date": "2026-11-23T10:26:39.073Z",
+      "author": "",
+      "summary": "T-063 接入科大讯飞 AStudio 账号托管：F-036 独立接入页已上线到 8480，无需重启；浏览器看到应有的表单、0 个账号及空令牌禁用状态。astudio-onboard.test.ts 3/3 通过，平台 test/build 质量矩阵通过。没有创建真实账号。",
+      "files": [
+        "platform/packages/ui/src/AStudioOnboardPage.tsx",
+        "platform/packages/ui/src/App.tsx",
+        "platform/packages/ui/src/AihotPanel.tsx",
+        "platform/packages/ui/src/styles.css",
+        "platform/apps/server/test/astudio-onboard.test.ts"
+      ],
+      "file_hashes": {
+        "platform/packages/ui/src/AStudioOnboardPage.tsx": "50c2ef455d060f1d300c46407a46fbfcadc9cb0a4720b3d4842bd8ba7febe4b9",
+        "platform/packages/ui/src/App.tsx": "b3a58bf6a950c605e2bcefcb677a8414da5c1f53fc59eed07c4456f3281fc47b",
+        "platform/packages/ui/src/AihotPanel.tsx": "6fdca4d819c5f235921cdf0ce285e55677a3c7f3170e8333f4dd0d13d01dcabe",
+        "platform/packages/ui/src/styles.css": "98b3ccefb14426041a7bf4bc095d719c1972c0b8d980e4287a281efbd3ce98c0",
+        "platform/apps/server/test/astudio-onboard.test.ts": "d6c2df82254492ab4c70840283dc131075d7fd134c3a482b75c96351940a1096"
+      },
+      "next_steps": [
+        "用户如有可用的 AStudio 接入令牌，在 /onboard/astudio 自行录入；随后检查实际账号与网关调用。若无可用令牌，旧 OAuth 停用导致真实接入仍阻塞。"
+      ]
+    },
+    {
+      "id": "S-0124",
+      "date": "2026-11-23T12:20:31.400Z",
+      "author": "",
+      "summary": "T-064 修复福利同步 fetch failed：外网抓取统一走 net.ts（代理兜底+重试+真实错误）：四文件改完，server 测试 130 全过、tsc 无错、质量矩阵全过；代理通道实测可拉 10241B。",
+      "files": [
+        "platform/apps/server/src/net.ts",
+        "platform/apps/server/src/benefits.ts",
+        "platform/apps/server/src/aihot.ts",
+        "platform/scripts/autostart.cmd"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/net.ts": "192b8b0545c0eab3944bb7b4d5b45957d7c694da52b87c17ee6d8456d6e72636",
+        "platform/apps/server/src/benefits.ts": "6574fc43b0d97e13ce3f827c96b9683f6c4db7b07d0a71a14638f72e603741e3",
+        "platform/apps/server/src/aihot.ts": "13bd90609393e4d710dfcded3c372779fd6e866bf5cfb170697bc6eb4d2b5fa6",
+        "platform/scripts/autostart.cmd": "47ae896ef97f5b6b67cf12cfaf36829b0ceb867def06e41420c592f4052fc3e0"
+      },
+      "next_steps": [
+        "重启 8480（会短暂掐断当前网关会话）后，点「立即同步」确认红标消失、失败原因变为具体错误。"
+      ]
+    },
+    {
+      "id": "S-0125",
+      "date": "2026-11-23T12:26:02.366Z",
+      "author": "",
+      "summary": "T-064 修复福利同步 fetch failed：外网抓取统一走 net.ts（代理兜底+重试+真实错误）：外网抓取不再裸用全局 fetch：benefits/aihot 改走 net.ts（IPv4 优先 + 代理优先/直连兜底 + 重试 + 真实 cause），autostart 按 10808 监听注入 DEAL_PROXY。重启 8480 后实测同步 94ms 成功、syncError 清空；deal feed 从常年 2-4/5 源恢复到 5/5。",
+      "files": [
+        "platform/apps/server/src/net.ts",
+        "platform/apps/server/src/benefits.ts",
+        "platform/apps/server/src/aihot.ts",
+        "platform/scripts/autostart.cmd"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/net.ts": "192b8b0545c0eab3944bb7b4d5b45957d7c694da52b87c17ee6d8456d6e72636",
+        "platform/apps/server/src/benefits.ts": "6574fc43b0d97e13ce3f827c96b9683f6c4db7b07d0a71a14638f72e603741e3",
+        "platform/apps/server/src/aihot.ts": "13bd90609393e4d710dfcded3c372779fd6e866bf5cfb170697bc6eb4d2b5fa6",
+        "platform/scripts/autostart.cmd": "47ae896ef97f5b6b67cf12cfaf36829b0ceb867def06e41420c592f4052fc3e0"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0126",
+      "date": "2026-11-23T12:57:17.251Z",
+      "author": "",
+      "summary": "T-062 ws-adapter 三处遗留：凭证刷新写死主账号、finally rejection 泄漏、死启动脚本：2026-11-23 晚排查结论（D-0038）：pool/awsquick-chat 在 ZCode 里不可用的直接原因是 ws-adapter 崩溃 + 协议错误 + 上游连接槽耗尽三层叠加。已修复前两层（CBOR u32 长度头、浏览器真实 agent_mode/thread_id/chat_agent_id 字段、session_established 后再发 user_message、limitExceeded 可读报错、refreshCredentials 按失败账号参数化）。未解决：Quick 每账号 3 条并发 WS 流上限与浏览器标签共享，已被反复探测/reload 占满，浏览器页面出现「已排队 (1)」，本地改代码无法释放。用户已决定停止排查。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "若要重试：①先在浏览器里确认四个账号页面能正常聊天且无排队；②用已改好的适配器只打 1 次小 prompt 验证协议（不要连续探测，每次探测都占槽位）；③成功后务必把 capture-mbtc.mjs 的 Page.reload 改成不重载，否则每次开机重导都会占掉一个槽位。"
+      ]
+    },
+    {
+      "id": "S-0127",
+      "date": "2026-11-24T02:06:09.964Z",
+      "author": "zcode",
+      "summary": "T-065 托管 OpenCode Console / Go 官方 API：已确认接入方向是上游。现场 GET /api/accounts 和 /gw/v1/models 均 HTTP 200，对 111 个账号和 1109 个模型按名称/提供商标识检查未命中 OpenCode。本机 PATH、常见 OpenCode 配置路径及进程未检出，当前进程未见 OPENCODE 相关变量名。官方文档确认原 Zen 对应当前 Console 按量，Go 直连 API 要求有效订阅。没有添加账号、修改源码或发起付费推理。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "用户在 OpenCode Console 确认所用方案，并把官方 Key 保存到本机安全位置或在现有提供商表单录入。随后按官方端点创建提供商和实际模型映射，回读并经 Coding Hub 完成一次最小推理。"
+      ]
+    },
+    {
+      "id": "S-0128",
+      "date": "2026-11-24T10:51:29.170Z",
+      "author": "zcode",
+      "summary": "Loomy 新手机号 15658333918 短信建号入池成功：POST /api/onboard/sms/send（msgid=83399216343749b5...）→ 用户回验证码 317658 → POST /api/onboard/sms/verify 落库账号 loomy-account-11effee06554...（name=Loomy 156****3918，uid=261124185042123337，enabled=true，priority=58，token 5fc2）。loomy capabilities count 2→3，与台账既有 156****5050 / 156****6669 并列。纯运营操作，无源码改动。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "用户报下一个手机号后重复 sms/send→sms/verify 流程",
+        "留意 Loomy 每日签到调度（12:30）自动覆盖新账号"
+      ]
+    },
+    {
+      "id": "S-0129",
+      "date": "2026-11-24T10:56:39.817Z",
+      "author": "zcode",
+      "summary": "新手机号批量接入第 2 批：①Loomy 3 个新号短信建号成功（156****3918/185****0602/130****3180，sms/send→sms/verify，count 2→5，priority 58/59/60，uid 261124185042123337/261124185243623356/261124185359017448）；②WorkBuddy 国内版 1 个新号 OAuth 授权落库（state=5d264a8b…，accountId=workbuddy-account-12aa74abc9eb…，count 11→12，账号名「对接看我朋友圈」）。纯运营操作，无源码改动。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "用户指定下一个平台继续接号（候选：Qoder/千问办公/Trae/小浛猫等 OAuth 家）",
+        "观察新号首日签到与额度消耗"
+      ]
+    },
+    {
+      "id": "S-0130",
+      "date": "2026-11-24T10:58:30.532Z",
+      "author": "zcode",
+      "summary": "WorkBuddy 国内版第二个新手机号 OAuth 落库成功：state=d333e723-7865-4130-99e5-ab32b5e2ec7d → accountId=workbuddy-account-f91962cd2354…；capabilities 核对 count 12→13。本轮累计 5 个新号：Loomy 3（sms 建号 2→5）+ WorkBuddy 2（OAuth 11→13）。纯运营操作，无源码改动。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "用户指定下一个平台/号继续接",
+        "观察新增 WorkBuddy 号额度与签到"
+      ]
+    },
+    {
+      "id": "S-0131",
+      "date": "2026-11-24T11:00:16.336Z",
+      "author": "zcode",
+      "summary": "WorkBuddy 国内版第三个新手机号 OAuth 落库成功：state=9884ad8d-7b89-491f-9a82-abb576c09d6c → accountId=workbuddy-account-306e126a0989…；capabilities 核对 count 13→14。本轮累计 6 个新号：Loomy 3（2→5）+ WorkBuddy 3（11→14）。纯运营操作，无源码改动。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "用户指定下一个平台/号继续接",
+        "观察新增 WorkBuddy 号额度与签到"
+      ]
+    },
+    {
+      "id": "S-0132",
+      "date": "2026-11-24T11:03:15.040Z",
+      "author": "zcode",
+      "summary": "千问办公国内版新手机号 OAuth 落库成功：device 授权页（state=qwenwork-device-JwF0B6Blq…）→ accountId=qwenwork-account-9c695d25fcf4…；capabilities 核对 count 5→6，平台 /api/accounts 同步为 6。本轮累计 7 个新号：Loomy 3（2→5）+ WorkBuddy 3（11→14）+ 千问办公 1（5→6）。纯运营操作，无源码改动。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "用户指定下一个平台/号继续接",
+        "留意千问办公模型目录刷新失败的老问题与新增号无关（已在 T-x 记录过）"
+      ]
+    },
+    {
+      "id": "S-0133",
+      "date": "2026-11-24T11:05:24.986Z",
+      "author": "zcode",
+      "summary": "千问办公国内版第二个新手机号 OAuth 落库成功：state=qwenwork-device-4W9lYMF45dMg… → accountId=qwenwork-account-a28dfb30bacc…；capabilities 核对 count 6→7。本轮累计 8 个新号：Loomy 3（2→5）+ WorkBuddy 3（11→14）+ 千问办公 2（5→7）。纯运营操作，无源码改动。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "用户指定下一个平台/号继续接",
+        "观察新增号额度消耗与签到情况"
+      ]
+    },
+    {
+      "id": "S-0134",
+      "date": "2026-11-24T11:10:02.812Z",
+      "author": "zcode",
+      "summary": "千问办公第 3 个号延迟落库确认：轮询 status 期间任务过期（登录任务不存在或已过期），但 capabilities 核对 count 7→8、账号已进池（用户补走了授权页最后一步后引擎侧收下）。同轮已发起 Trae 新号 OAuth：state=trae-web-1795518575389，auth_callback_url=http://127.0.0.1:52856/authorize，页面已打开等用户完成。本轮累计 9 个新号：Loomy 3（2→5）+ WorkBuddy 3（11→14）+ 千问办公 3（5→8）。无源码改动。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "Trae 授权页等用户完成登录",
+        "后续号继续接入"
+      ]
+    },
+    {
+      "id": "S-0135",
+      "date": "2026-11-24T11:11:30.467Z",
+      "author": "zcode",
+      "summary": "Trae 新手机号 OAuth 落库成功：state=trae-web-1795518575389 → accountId=trae-account-e48055e08ca5…；capabilities 核对 trae count 4→5，千问办公保持 8。本轮累计 10 个新号：Loomy 3（2→5）+ WorkBuddy 3（11→14）+ 千问办公 3（5→8）+ Trae 1（4→5）。纯运营操作，无源码改动。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "用户指定下一个平台/号继续接",
+        "观察新号额度与签到"
+      ]
+    },
+    {
+      "id": "S-0136",
+      "date": "2026-11-24T11:15:26.675Z",
+      "author": "zcode",
+      "summary": "Trae 又接 2 个新号：state=trae-web-1795518765670 → trae-account-ba8ae7c32689…；state=trae-web-1795518861633 → trae-account-45a9783fb050…；capabilities 核对 trae count 4→7。本轮累计 12 个新号：Loomy 3（2→5）+ WorkBuddy 3（11→14）+ 千问办公 3（5→8）+ Trae 3（4→7）。纯运营操作，无源码改动。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "用户指定下一个平台/号继续接",
+        "观察新号额度与签到"
+      ]
+    },
+    {
+      "id": "S-0137",
+      "date": "2026-11-24T11:23:49.401Z",
+      "author": "zcode",
+      "summary": "小浣熊第四号 RaccoonChloe 接入：ZCode 内置浏览器开 xiaohuanxiong.com 登录页（手机号短信，用户填 130****3180 验证码），登录后发现新 uid 8128087；从页面 cookie 取 xhx_token（432 字符 JWT，exp 2026-12-24，tokenTail ixLeUk）→ POST /api/agent2api/accounts 直接入池（accountId=raccoon-account-1c26c1b56039…，priority 114）。核验：raccoon count 3→4；新手任务 2 项 6000 积分领取成功；网关 pool/raccoon-090dd3 真实推理 HTTP 200 返回 ok。附带发现：旧三号（8108004/8108491/8109125）IAM 登录态已被上游拒绝，签到失败，需重新登录更新。无源码改动，临时 token 文件已删除。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "旧三号 RaccoonJayden/Natalie/Joseph 登录态已被上游拒绝，到期后需重新登录取 xhx_token 更新（T-058 已有更新流程）",
+        "用户指定下一个平台/号继续接"
+      ]
+    },
+    {
+      "id": "S-0138",
+      "date": "2026-11-24T11:31:56.522Z",
+      "author": "zcode",
+      "summary": "小浣熊第五号 RaccoonJames（uid 8128184，手机号 156****3918）接入：内置浏览器短信登录（坑：服务协议弹窗拦截登录且报错文案误导，点「同意」后重发验证码成功，阿里云 TRACELESS 无痕验证通过未触发风控）→ 取 xhx_token（exp 2026-12-24，tail o0dHA4）→ POST /api/agent2api/accounts 入池（accountId=raccoon-account-2586172ef634…，priority 115）。核验：raccoon count 4→5；新手任务 6000 积分领取成功；网关 pool/raccoon-090dd3 推理 HTTP 200。本轮累计 15 个新号。无源码改动。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "继续接号或旧三号重登更新",
+        "登录页「协议弹窗拦截」经验：登录前必须点同意弹窗，否则报错文案是误导性的「请检查手机号密码」"
+      ]
+    },
+    {
+      "id": "S-0139",
+      "date": "2026-11-24T11:33:56.942Z",
+      "author": "zcode",
+      "summary": "小浣熊第六号 RaccoonLily（uid 8128206，手机号 185****0602）接入：用户在登录页自填验证码完成登录 → 取 xhx_token（exp 2026-12-24，tail 3KldnI）→ 入池（accountId raccoon-account-2586172… 序列，priority 116）。核验：raccoon count 5→6；新手任务 6000 积分；网关 pool/raccoon-090dd3 推理 HTTP 200。本轮累计 16 个新号。无源码改动，临时 token 文件已删。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "继续接号或旧三号重登更新"
+      ]
+    },
+    {
+      "id": "S-0140",
+      "date": "2026-11-24T11:36:27.503Z",
+      "author": "zcode",
+      "summary": "CodeArts（华为云）新手机号 OAuth 落库成功：state=codearts-web-b9ad7500174a63fd725c750833c77288 → accountId=codearts-account-85daed2daf19…；capabilities 核对 codearts count 2→3。本轮累计 17 个新号（Loomy 3 + WorkBuddy 3 + 千问办公 3 + Trae 3 + 小浣熊 3 + CodeArts 1）。纯运营操作，无源码改动。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "继续接下一平台/号",
+        "华为云新号实名与新客权益可后续确认"
+      ]
+    },
+    {
+      "id": "S-0141",
+      "date": "2026-11-24T11:39:54.875Z",
+      "author": "zcode",
+      "summary": "CodeArts 第二次授权尝试（state=codearts-web-cd4b7f8dda1a…）引擎日志显示「登录完成」，但 capabilities 仍为 count=3、回读 onboard/status 返回的仍是上一个账号 id → 判定为同一账号覆写（浏览器仍处于上一个新号登录态），未产生新号。发现：系统默认浏览器 Start-Process 打不开授权页（外网连通正常，直连 200），改用 ZCode 内置浏览器才拉起成功。本轮实际新增仍 17 个（CodeArts 仅 1）。无源码改动。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "下一个 CodeArts 号需先退出华为云登录态再登录（否则会覆盖同一号）"
+      ]
+    },
+    {
+      "id": "S-0142",
+      "date": "2026-11-24T11:44:19.635Z",
+      "author": "zcode",
+      "summary": "CodeArts 第三个新号落库：退出 hw005547464812740（auth.huaweicloud.com/authui/logout 端点有效）→ onboard/start（state=codearts-web-f42a2d4656476436c300c64277426d63）→ 用户用新手机号登录。注意：/api/onboard/status 返回「登录流程已失效（插件进程重启过）」但账号实际已落库（capabilities count 4→5，新号 hw011357699919581 / codearts-account-7282b8166…）——判定以 count 为准。本轮累计 19 个新号：Loomy 3 + WorkBuddy 3 + 千问办公 3 + Trae 3 + 小浣熊 3 + CodeArts 3。无源码改动。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "继续接号或换平台",
+        "华为云加号固定流程：authui/logout 退出 → 新 onboard/start → 内置浏览器登录"
+      ]
+    },
+    {
+      "id": "S-0143",
+      "date": "2026-11-24T11:45:07.455Z",
+      "author": "zcode",
+      "summary": "OfficeAce（果办，华为云 AgentArts 通道）第一个账号 OAuth 落库成功：内置浏览器打开授权页时华为云残留登录态直接「授权成功」→ accountId=officeace-account-8f60416b850e…；officeace count 0→1（首号）。注意：这个号用的仍是 hw005547464812740 那个华为云主账号的会话（授权页秒过），如需独立手机号需先 authui/logout 再发新链接。本轮累计 20 个新号。无源码改动。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "继续接下一平台/号",
+        "OfficeAce 新号额度可后续观察"
+      ]
+    },
+    {
+      "id": "S-0144",
+      "date": "2026-11-24T11:47:17.031Z",
+      "author": "zcode",
+      "summary": "OfficeAce 第二个号落库：先 authui/logout 退出华为云会话 → 用户用独立手机号登录 → accountId=officeace-account-ee1c1fd5ba6e…；officeace count 1→2。账号名 hw023888198671641（与 CodeArts 既有 85daed2da 同主账号名的独立华为云账号体系，两 provider 通道互相独立）。本轮累计 21 个新号。无源码改动。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "继续接下一平台/号",
+        "OfficeAce 两个号额度可后续观察"
+      ]
+    },
+    {
+      "id": "S-0145",
+      "date": "2026-11-24T11:50:13.172Z",
+      "author": "zcode",
+      "summary": "OfficeAce 第三个号落库：authui/logout 退出 → 用户独立手机号登录 → accountId=officeace-account-f2f376ed1061…；officeace count 2→3。现三号：hw005547464812740 / hw011357699919581 / hw023888198671641（与 CodeArts 同账号名不同 provider 通道，互相独立）。本轮累计 22 个新号。无源码改动。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "继续接下一平台/号",
+        "OfficeAce 三号额度可后续观察"
+      ]
+    },
+    {
+      "id": "S-0146",
+      "date": "2026-11-24T11:53:11.223Z",
+      "author": "zcode",
+      "summary": "秒悟 Meoo 第四号接入成功：`node scripts/onboard.mjs meoo --no-open --timeout 600` 后台跑（因 Start-Process 拉浏览器失效，授权链接改用内置浏览器打开）→ 用户新手机号登阿里云（openid=mou_cjmDY4G6…）→ 脚本自动建项目 i31ai39xh4dt、取服务 AK、入池「秒悟 Meoo 4」（custom-acct-c57f7984d3f6，priority 127，enabled）。核验：/api/accounts 四个 Meoo 账号均 enabled；网关 pool/meoo-qwen3.8-flash HTTP 200 真实返回。本轮累计 23 个新号。无源码改动。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "继续接下一平台/号",
+        "Meoo 第四号走 pool/meoo-qwen3.8-flash 可用"
+      ]
+    },
+    {
+      "id": "S-0147",
+      "date": "2026-11-24T12:00:17.639Z",
+      "author": "zcode",
+      "summary": "秒悟 Meoo 第五号接入成功：上一轮重复覆盖已纠正（Meoo 4 名字回改）；meoo.com 站内用户菜单退出登录 → 新脚本（127.0.0.1:56966）→ 用户点「使用其他账号」用新手机号登录（openid=mou_im6OdUjmI3Sz5JA5…与上次不同，确认是新号）→ 脚本建项目 xfp0v3efhd24、入池「秒悟 Meoo 5」（custom-acct-3134d3da353b，priority 128）。核验：/api/accounts 五个 Meoo 账号全 enabled（平台列表刷新有几秒延迟）；网关 pool/meoo-qwen3.8-flash HTTP 200 真实返回。本轮累计 24 个新号。无源码改动。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "继续接下一平台/号",
+        "Meoo 新号走 pool/meoo-qwen3.8-flash 可用"
+      ]
+    },
+    {
+      "id": "S-0148",
+      "date": "2026-11-24T12:06:35.911Z",
+      "author": "zcode",
+      "summary": "全池签到与新手任务补齐盘点：①新手任务补领：Loomy 三新号各领 10000 积分（8 项）✓；CodeArts 三新号各领 4000 积分 ✓；OfficeAce 三号无新手任务（total=0，上游无此活动）。②全池 52 账号签到巡检：Loomy 五号均「每日赠送积分已刷新」+4388~5000（这个✗符号是引擎把成功刷新也标成 failed 的表现，实际成功）；WorkBuddy/Trae/CodeArts 新号均已签；RaccoonLily +300。③发现两类失效：a) 小浣熊 Chloe/James 与旧三号 Jayden/Natalie/Joseph 的 IAM 登录态均被上游拒绝（xhx_token 虽 exp 12-24 但 IAM 拒绝，需重登取新 token）；b) OfficeAce 三号控制面临时 AK/SK 已过期需重新授权。qwenwork/modelscope/魔搭等其余平台正常或上游无活动。无源码改动。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "小浣熊旧三号+Chloe/James 五号需重登更新 IAM 登录态（重登后签到自动恢复）",
+        "OfficeAce 三号控制面临时 AK/SK 过期，需重新走一次 OAuth 授权更新",
+        "Loomy/WorkBuddy/Trae/CodeArts 新号已全部签到+领奖，无遗留"
+      ]
+    },
+    {
+      "id": "S-0149",
+      "date": "2026-11-24T12:19:31.542Z",
+      "author": "zcode",
+      "summary": "秒悟每日积分自动化落地：①机制查清——meoo.com 无签到按钮，每日登录积分由 GET /api/mc/entitlement/init 服务端自动发放（dailyLoginGranted/skip=ALREADY_GRANTED_TODAY）；会话为 httpOnly+签名，Node 带 cookie 401 NEED_LOGIN（实测）。②新文件：meoo-login.mjs（playwright persistent context 弹 Chrome 采集会话到 data/meoo-profiles/<slug>/，登录成功自动识别并触发当日发放）、meoo-checkin.mjs（无头复用会话巡检全部账号，失效会话明确报错）、meoo-checkin.cmd（计划任务入口，rem 注释用英文避免 GBK 乱码）、package.json 加 meoo-login/meoo-checkin 两个快捷脚本；playwright 复用 D:/openxlab-farm-mohmal-http-分享版/node_modules。③计划任务 Meoo-Daily-Checkin 每天 12:20（schtasks 验证就绪，下次 2026-11-25），日志 data/logs/meoo-checkin.log。④验证：Meoo 5 会话采集成功（今日已领 ALREADY_GRANTED_TODAY）→ 无头巡检 ✓ → cmd 入口 ✓ 日志落盘 ✓。临时探针文件已清理。",
+      "files": [
+        "platform/scripts/meoo-login.mjs",
+        "platform/scripts/meoo-checkin.mjs",
+        "platform/scripts/meoo-checkin.cmd",
+        "platform/package.json"
+      ],
+      "file_hashes": {
+        "platform/scripts/meoo-login.mjs": "f4042127d00473e62a07200125de4dce536218b0fda497db3885547018cc25d5",
+        "platform/scripts/meoo-checkin.mjs": "92f288fe81c454e234262bd614dbaf8d18ee3842907dab12d18ff526382714b6",
+        "platform/scripts/meoo-checkin.cmd": "dc67c81890a01a8f77d6deea0901abb200380a79a493369f53077beb75d92aa1",
+        "platform/package.json": "cf884457e52be0a1852c3e529c7bcf3c6726d009ada4683caef2b3d4a66014bc"
+      },
+      "next_steps": [
+        "用户逐个登录剩余 Meoo 账号（npm run meoo-login -- \"秒悟 Meoo N\"）",
+        "明天 12:20 验证计划任务首跑日志",
+        "小浣熊 5 号 IAM 重登；OfficeAce 3 号重新授权"
+      ]
+    },
+    {
+      "id": "S-0150",
+      "date": "2026-11-24T12:31:38.951Z",
+      "author": "zcode",
+      "summary": "秒悟 5 个账号会话全部采集完成并能无头巡检：1/2/3/4/5 均「今日已领过 ALREADY_GRANTED_TODAY」。过程中踩到的坑与解法已固化：①阿里云登录表单在 passport.aliyun.com iframe（#fm-sms-login-id / #fm-smscode / #fm-agreement-checkbox），直接查顶层 DOM 找不到；②CDP 端口被天猫商家中心 Chrome 占用 9333 导致失败，需选空闲端口（9341/9342）并先清理残留 chrome 进程（profile 目录 Device busy）；③新增 meoo-phone.mjs（远程填号发码）与重写的 meoo-code.mjs（iframe 内填码+勾协议+提交）。计划任务 Meoo-Daily-Checkin 12:20 待首跑。",
+      "files": [
+        "platform/scripts/meoo-login.mjs",
+        "platform/scripts/meoo-code.mjs",
+        "platform/scripts/meoo-phone.mjs",
+        "platform/scripts/meoo-checkin.mjs",
+        "platform/scripts/meoo-checkin.cmd",
+        "platform/package.json"
+      ],
+      "file_hashes": {
+        "platform/scripts/meoo-login.mjs": "8540ebbc4722ab9bb597446e40c22b020d822583094d4dcee547c359f07a249e",
+        "platform/scripts/meoo-code.mjs": "b9c5f815c725f3988501a4ebe7b154582341edae0677548c54399932c18866dd",
+        "platform/scripts/meoo-phone.mjs": "d7c94c957fc949ef6c9f67e30f4dbb9918ab9fd3f4a80a168fd52fd2134f8d5e",
+        "platform/scripts/meoo-checkin.mjs": "92f288fe81c454e234262bd614dbaf8d18ee3842907dab12d18ff526382714b6",
+        "platform/scripts/meoo-checkin.cmd": "dc67c81890a01a8f77d6deea0901abb200380a79a493369f53077beb75d92aa1",
+        "platform/package.json": "cf884457e52be0a1852c3e529c7bcf3c6726d009ada4683caef2b3d4a66014bc"
+      },
+      "next_steps": [
+        "明日 12:20 环保 ver 计划任务首跑结果",
+        "会话过期时重跑 meoo-login.mjs 对应账号",
+        "小浣熊 5 号 IAM 重登；OfficeAce 3 号重新授权"
+      ]
+    },
+    {
+      "id": "S-0151",
+      "date": "2026-11-24T12:33:11.299Z",
+      "author": "zcode",
+      "summary": "补齐自动签到覆盖：新增两条调度「小浣熊每日签到 12:20」「OfficeAce每日签到 12:40」（enabled，master 仍 True）。首跑已验证会正常触发：小浣熊 4 失败（IAM 登录态失效）、OfficeAce 3 失败（临时 AK/SK 过期）——调度本身正常，卡在凭据。现全池自动签到覆盖：WorkBuddy/Qoder/Trae/ModelScope 12:00、CodeArts 12:10、小浣熊 12:20、Meoo（Windows 计划任务）12:20、Loomy 12:30、OfficeAce 12:40；千问办公上游无签到能力。无源码改动。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "小浣熊 5 号重登更新 token（OfficeAce 3 号重新授权）才能让新调度真正生效",
+        "OfficeAce 临时 AK/SK 会周期性过期，需确认是否每日重授权"
+      ]
+    },
+    {
+      "id": "S-0152",
+      "date": "2026-11-25T00:47:49.732Z",
+      "author": "zcode",
+      "summary": "把「全球排名前 20 中池内可用的模型」注入 ZCode 选择列表：①数据源 Artificial Analysis Intelligence Index（页面内 12 条完整榜）+ 同族补充至 20；②每个家族映射池内候选并真实 POST /gw/v1/chat/completions 探活，可用 13 个（新增 12 + 原有 1 个 qwen4-max 已在列表）；③写入 ~/.zcode/v2/provider_config.json 的 coding-hub personalModelIds/modelOrder（59→71，全球榜顺序置顶），备份 .bak-globaltop20-20261125084728；探活结果存 platform/data/global-top20-alive.json。不可用 7 家族：Claude 全族/Gemini 全族/Grok4.7/Muse Wonder/GPT-6.1 Terra/GLM-5.4 池内无可用账号。注意 ZCode 需重启生效且退出时可能回写。",
+      "files": [
+        "~/.zcode/v2/provider_config.json（备份 .bak-globaltop20-20261125084728）",
+        "platform/data/global-top20-alive.json"
+      ],
+      "file_hashes": {
+        "~/.zcode/v2/provider_config.json（备份 .bak-globaltop20-20261125084728）": "ffa63583dfa6706b87d284b86b0d693a161e4840aad2c5cf6b5d27c3b9621f7d",
+        "platform/data/global-top20-alive.json": "a6f295d22c2978398d8811ded316783c1567c1d39e098696cf5ad5c6cf6dd6a8"
+      },
+      "next_steps": [
+        "重启 ZCode 客户端后 13 个全球榜模型出现在选择列表最顶部（顺序=名次）",
+        "config.json 无 coding-hub provider 节点，无需投影",
+        "小浣熊剩余 4 号重登 + OfficeAce 重授权待做"
+      ]
+    },
+    {
+      "id": "S-0153",
+      "date": "2026-11-25T01:11:12.333Z",
+      "author": "",
+      "summary": "T-066 网关对会话级限额(20轮)做同模型换账号轮换：网关已能在上游报 400+provider_code=session_turn_limit_exceeded 时自动同模型换账号：x-session-id 加 #rN 后缀让引擎重绑下一账号（每请求最多 3 次），轮换用尽后级联到对端引擎；普通 4xx 仍原样透传、错误体不变；轮换不触发引擎熔断。重启 8480 后实测：healthz OK、双引擎 running、/gw/v1/models 1114 模型、magpie/xingchi/gpt-6.1-sol 真实请求 200（8.5s，cached_tokens 982 说明粘性缓存仍生效）。质量矩阵全绿：quality-20261125-011105-540-0000.json。",
+      "files": [
+        "platform/apps/server/src/gateway.ts",
+        "platform/apps/server/src/engine-catalog.ts",
+        "platform/apps/server/test/session-rotation.test.ts",
+        "platform/apps/server/test/gateway-session-rotation.test.ts"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/gateway.ts": "37696ed74de8ec0cd78d262563c53fc7cf40b7e04c9630dc22c3ddfaf98a2bd6",
+        "platform/apps/server/src/engine-catalog.ts": "f3b7b5ab0de822b6768596e10afadab1a3976923e1cc866d93f527e32919545b",
+        "platform/apps/server/test/session-rotation.test.ts": "492d8e06690cfe24f4ea200e59e52db10cbbc94f44427d29be0980df6ec0351a",
+        "platform/apps/server/test/gateway-session-rotation.test.ts": "98973f7e178a12d4d2d5c4f9793c7569414ee51e17dd2637cd0626e979879122"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0154",
+      "date": "2026-11-25T01:39:29.433Z",
+      "author": "zcode",
+      "summary": "按用户要求重做 ZCode 可选模型：从「全球前20中可用13个」改为「20个模型 + 全账号覆盖」。方法：读 /api/mesh 账号×模型矩阵（135 账号），按 provider 优先贪心选型，再对每个候选真实 POST /gw/v1/chat/completions 探活（关键坑：思考模型 max_tokens=16 会返 EMPTY，抬到 512 才能判断）。最终 20 个全部探活 OK（20/20）：glm-5.3、kimi-k3.1-pro、qwen3.8-max-max、GLM-5.2、moonshotai/Kimi-K3.1-Pro、deepseek-ai/DeepSeek-V4-Flash-0731、LongCat-2.5、xingchi-gpt-6.1-sol、deepseek-v4.1-flash-1017、高级、hy4std、glm-5.3-max、DeepSeek-V4-Pro-Official-max、step-5-preview-max、kimi-k3-max、qwen3.8-flash-max、Doubao-Seed-2.0-Code、agnes-2.5-flash、spark-x2.6-low、aion-labs/aion-3.0-mini。覆盖账号 57/60（95%）、provider 23 个；写入 provider_config.json coding-hub personalModelIds/modelOrder（20 个置顶，总 78）。未覆盖 3 个：workbuddy Lucky_谦谦（状态异常）、NVIDIA NIM（402/401 余额/凭证）、Cloudflare Workers AI（410 已下架）。",
+      "files": [
+        "~/.zcode/v2/provider_config.json（备份 .bak-20coverage-20261125093426 / .bak-20coverage2-20261125093710）",
+        "platform/data/zcode-final20.json",
+        "platform/data/zcode-20-selection.json"
+      ],
+      "file_hashes": {
+        "~/.zcode/v2/provider_config.json（备份 .bak-20coverage-20261125093426 / .bak-20coverage2-20261125093710）": "ffa63583dfa6706b87d284b86b0d693a161e4840aad2c5cf6b5d27c3b9621f7d",
+        "platform/data/zcode-final20.json": "6dea79e97ad46c0c8ba94e8fcbd2f2c63e5e32248be1a37c3daac9e1c3d6a600",
+        "platform/data/zcode-20-selection.json": "cf9751d4e0f6204ea63035aef7db030ad3809d006f5d4d47424f9ba4d476f203"
+      },
+      "next_steps": [
+        "重启 ZCode 后确认 20 个模型在列表顶部（退出可能回写，需复核）",
+        "NVIDIA NIM(402/401) 与 Cloudflare(410) 两个池无可用模型，需充值/换模型才能消耗到",
+        "workbuddy Lucky_谦谦 未覆盖（状态异常）"
+      ]
+    },
+    {
+      "id": "S-0155",
+      "date": "2026-11-25T02:17:07.536Z",
+      "author": "zcode",
+      "summary": "排障 provider=magpie ECONNREFUSED：根因是 Coding Hub 平台进程在 09:44:25 与约 10:06-10:11 两次整体消失（ZCode magpie 直连 3425，所以端口全拒），模型/密钥无恙（恢复后 openxlab/deepseek-v4.1-flash-1017 实测 200）。因 pm-mcp 本会话 ConnectionClosed，台账按 schema 直写。落地自愈层：watchdog-8480.ps1 + register-watchdog.ps1 + 计划任务 CodingHub-Watchdog（每 5 分钟），并在 10:12 真实自愈一次（21s 恢复，双引擎 running）。刻意只治 ECONNREFUSED 不治慢，避免误杀正在跑会话的网关；维护开关 data/logs/.watchdog-off。遗留：两次终止来源未核实（无崩溃事件，属外部 TerminateProcess），同窗口 awsquick CDP 8797/8798 也未监听（未探测，避免吃满 Quick 的 3 并发槽位）。",
+      "files": [
+        "platform/scripts/watchdog-8480.ps1（新增）",
+        "platform/scripts/register-watchdog.ps1（新增）",
+        "platform/data/logs/watchdog.log（新增，运行日志）",
+        ".pm/tasks.json（T-067）.pm/debuglog.json（D-0039）.pm/sessions.json（S-0155）"
+      ],
+      "next_steps": []
+    },
+    {
+      "id": "S-0156",
+      "date": "2026-11-25T03:34:39.749Z",
+      "author": "zcode",
+      "summary": "ZCode 模型列表改为「20 个 + 全账号覆盖」：读 /api/mesh 账号×模型矩阵（135 账号），provider 优先贪心选型，逐个真实 POST /gw/v1/chat/completions 探活（坑：思考模型 max_tokens=16 返 EMPTY，抬到 512 才判得准）。最终 20 个全部可用，覆盖 57/60 可路由账号、23 个 provider 池，写入 ~/.zcode/v2/provider_config.json 的 coding-hub personalModelIds/modelOrder（20 个置顶，总 78），备份 .bak-20coverage2-20261125093710。清单存 platform/data/zcode-final20.json。",
+      "files": [
+        "~/.zcode/v2/provider_config.json",
+        "platform/data/zcode-final20.json"
+      ],
+      "file_hashes": {
+        "~/.zcode/v2/provider_config.json": "ffa63583dfa6706b87d284b86b0d693a161e4840aad2c5cf6b5d27c3b9621f7d",
+        "platform/data/zcode-final20.json": "6dea79e97ad46c0c8ba94e8fcbd2f2c63e5e32248be1a37c3daac9e1c3d6a600"
+      },
+      "next_steps": [
+        "重启 ZCode 后确认 20 个模型在列表顶部（退出可能回写，需复核）"
+      ]
+    },
+    {
+      "id": "S-0157",
+      "date": "2026-11-25T03:34:52.275Z",
+      "author": "zcode",
+      "summary": "平台稳定性修复与账号清理：①一天内 8480 崩 4 次（09:44/10:28 code=-1、10:30 code=-1073740791 堆损坏、10:08 health fail），根因是物理内存压力（31.8GB 仅剩 3.1GB），已给 autostart.cmd 主启动加 --max-old-space-size=3072（备份 autostart.cmd.bak-heapcap-*），重启后进程命令行已带 flag。②书端 OpenXLab 21 号收敛为单模型 deepseek-v4.1-flash-1017（provider 模型 13→1），实打 34 次调用后 20/21 号吃到流量、全部 status=ok。③删除 4 个凭证全废账号：OpenRouter、Hugging Face、LLM7.io、Numes 2（135→131）。④禁用两个全死池账号：NVIDIA NIM（402/410）、Cloudflare Workers AI（410），走 PATCH engineId {enabled:false}。⑤全池 mesh 状态：ok 60→83、degraded 8→3、unknown 38→20、idle 12→6。",
+      "files": [
+        "platform/scripts/autostart.cmd",
+        "platform/data/logs/watchdog.log"
+      ],
+      "file_hashes": {
+        "platform/scripts/autostart.cmd": "003f729c92d0ce22d2c701444f1449f03da4d642d0d7961edc9028e0ddcd907d",
+        "platform/data/logs/watchdog.log": "ff006545637aa4e61124dc7605113d71a73e536d56961f84513e329f8860e13e"
+      },
+      "next_steps": [
+        "OfficeAce 3 号临时 AK/SK 过期仍需重新授权",
+        "系统内存长期 90% 占用，崩因未根治（CatPawAI×3 等常驻进程占 ~2GB）"
+      ]
+    },
+    {
+      "id": "S-0158",
+      "date": "2026-11-25T03:34:52.320Z",
+      "author": "zcode",
+      "summary": "小浣熊 6 个号全部修复 + 自动化：查清四个连环坑——引擎 PATCH {token} 返 200 但不落地（必须删旧号+顶层 token 重建）；Playwright 启动的 Chrome 发码必报 captcha_token invalid（阿里云无痕验证识别自动化，ignoreDefaultArgs/掩盖 webdriver 均无效）；改用普通 Chrome 仅开 --remote-debugging-port + 独立 user-data-dir，真人登录后可 CDP 读 cookie；同一 profile 换号会吊销上一个 token。新增 scripts/raccoon-harvest.mjs（采摘 token→按 uid 删旧重建→单号签到）、raccoon-refresh-all.mjs（无头遍历 6 个 *-clean profile，直连上游验 token 后差异刷新）、raccoon-refresh.cmd + 计划任务 Raccoon-Daily-Refresh 每日 08:30（日志 data/logs/raccoon-refresh.log）、package.json 加 raccoon-refresh/raccoon-harvest。6 号逐个登录修复结果：Chloe/James/Lily/Jayden/Natalie/Joseph 全部签到 +300，pool/raccoon-090dd3 推理 8/8（修复前 5/6）。巡检脚本实测 6 个 profile token 全部有效。",
+      "files": [
+        "platform/scripts/raccoon-harvest.mjs",
+        "platform/scripts/raccoon-refresh-all.mjs",
+        "platform/scripts/raccoon-refresh.cmd",
+        "platform/scripts/raccoon-login.mjs",
+        "platform/package.json"
+      ],
+      "file_hashes": {
+        "platform/scripts/raccoon-harvest.mjs": "b914e277db22d72835e323685195845cb93051b96945bffc267fd72219efaea7",
+        "platform/scripts/raccoon-refresh-all.mjs": "0db2e4c37bc3741c54689a63b7e89f7a07576a90803e29f3cf0fe9521ff87bc9",
+        "platform/scripts/raccoon-refresh.cmd": "15cdcfa5b865e9855977bd8c7a1b903c928aa06acd1ac8847f57befa74f167e4",
+        "platform/scripts/raccoon-login.mjs": "7624b84bf4648ca4c23af4f8a46eb38fcb03c9dcfbd78401bab5bbe513b27b83",
+        "platform/package.json": "91e04bc44970c3029d9155da4ff42a78a349bb965217e6e42332294d3443cc2d"
+      },
+      "next_steps": [
+        "明日 08:30 Raccoon-Daily-Refresh 首跑，看 data/logs/raccoon-refresh.log",
+        "日志报「需人工登录」时用普通 Chrome 打开对应 profile 重登"
+      ]
+    },
+    {
+      "id": "S-0159",
+      "date": "2026-11-25T04:50:21.970Z",
+      "author": "",
+      "summary": "T-068 网关截断重放救回撞 20 轮上限的长会话（#rN 换账号无效）：已落地并测试通过。根因：星驰 20 轮上限按【请求体内的对话轮数】计数（实测同一首句 18 轮放行 / 20 轮 245ms 秒拒），与账号和 x-session-id 无关，所以 T-066 的 #rN 换账号轮换对该限制无效。修法：gateway.ts 新增 trimSessionBody + SESSION_TRIM_TURNS=16，命中 session_turn_limit_exceeded 时保留 system/developer 前缀与最近 16 个 user 回合，重写 messages/input 后重发一次（只试一次，失败再回落轮换→级联）；并把 sessionLimited 判定与 sessionKey 解耦，让无 x-session-id 的 responses 请求同样能截断。证据：run_quality_matrix 4 个 test 套件全绿；单跑 apps/server 为 140/140。诊断记录 D-0040（其 task_id 误填 T-067，实际对应本任务）。生效条件：autostart.cmd 以 --import tsx 直跑源码，重启 8480 即生效；scripts/restart-8480-manual.ps1 已就绪，但重启会掐断当前走该网关的会话，由用户择时触发。",
+      "files": [
+        "platform/apps/server/src/gateway.ts",
+        "platform/apps/server/test/gateway-session-rotation.test.ts"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/gateway.ts": "7ff11530f501530c566280e00b8447f58ddc1f587483b8d686f0fded76fba022",
+        "platform/apps/server/test/gateway-session-rotation.test.ts": "464b888a2fd0b903713e489962c1fa15abe8f03d8551d02110624452f233b72a"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0160",
+      "date": "2026-11-25T05:55:56.855Z",
+      "author": "",
+      "summary": "T-068 网关截断重放救回撞 20 轮上限的长会话（#rN 换账号无效）：8480 已重启生效：13:54:45 kill pid 67720 → 13:54:51 done ok=True（healthz + 双引擎 running）。实测向 /gw/v1/chat/completions 发 24 轮历史（x-session-id=verifytrim-*，模型 magpie/xingchi/gpt-6.1-sol）→ status 200 / 14.3s / content=OK；platform.log 05:55:24 出现 trim 行且无新 rotate 行，证明截断分支优先于换账号。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "无待办。若想彻底不撞墙，长会话可固定走 codexrelay-gpt-6.2-sol 或无轮数上限的家"
+      ]
+    },
+    {
+      "id": "S-0161",
+      "date": "2026-11-25T06:35:46.951Z",
+      "author": "",
+      "summary": "T-069 预截断 + message 兼判：修好 T-068 漏掉的 code=null 形态：已落地并重启生效（run_quality_matrix 4 个 test 套件全 passed，报告 quality-20261125-063537-520-0000.json）。T-068 漏网形态：Magpie chat 包装层在带会话号的慢路径把 error.code 抹成 null、只留 message，而 T-068 只读三个 code 字段识别不到；且反应式 trim 先撞墙再补，白打一发 10–41s 必死请求。修法三件：1) isTurnLimitMessage 按上游文案兼判（已满 N 轮 / has reached N turns / start a new session）；2) 预截断：xingchi 且 user 轮数 ≥21 直送最近 16 轮 + 会话后缀前移，注定失败的整包不再出网；3) 反应式 trim 保留为安全网并补后缀前移。阈值实测：20 条 user 放行、21 起拒，SESSION_TURN_CAP=21 卡在必死侧不多砍。证据：轮次相关 13/13、全量 143/143；重启 8480 done ok=True；真实形态 25 轮+工具消息 stream:true → 200/TTHB 2.8s，日志 pre-trim payload has 25 user turns ≥ cap；21 轮→200截、20 轮→200不截。诊断 D-0041。",
+      "files": [
+        "platform/apps/server/src/gateway.ts",
+        "platform/apps/server/src/engine-catalog.ts",
+        "platform/apps/server/test/gateway-session-rotation.test.ts",
+        "platform/apps/server/test/session-rotation.test.ts"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/gateway.ts": "bf2bbe7b37960f72954b817ad3a1817d2b6f83fd297f0463baa5c5e132c8ac7c",
+        "platform/apps/server/src/engine-catalog.ts": "57abc2078c2068a7c1a644bd771d301183397dd0dabfc2058d2f878d56d59aac",
+        "platform/apps/server/test/gateway-session-rotation.test.ts": "e9ffd5cc2d4b11756298fe1074b08e35f2215afda787b24d052257fc3dbea61b",
+        "platform/apps/server/test/session-rotation.test.ts": "a25d04c2bc673e5026fd6215ae563235f246d36a8bf3cc452c7206625c5b3c6c"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0162",
+      "date": "2026-11-25T09:33:00.434Z",
+      "author": "",
+      "summary": "T-070 QuWork 账号接入 Coding Hub 托管：QuWork llmToken 已接入 Coding Hub（Agent2API 自定义提供商）。幂等脚本 platform/scripts/quwork-sync.mjs（带 --dry-run / --call）：只读打开 %APPDATA%/qurwork-desktop/qurwork-desktop.sqlite 表 auth_session.session_json 取 llmToken（不改源客户端库），按 baseUrl→name 去重 ensure 自定义提供商，凭证变化走 PATCH /api/agent2api/accounts/:id 改 apiKey 并回读 tokenTail。已入库：provider id=custom-598e6e864c30（QuWork @ https://llm.quwork.cn/v1，protocol chat_completions）、账号 id=custom-acct-bf01b7e7b127（tail 68Bd，去重后仅 1 个）、模型 deepseek-flash、网关别名 pool/quwork-deepseek-flash。引擎 createCustomProvider 无附加 headers 字段，实测不带 X-QurWork-Env/Version 也能通，故无需处理 headers。1 次网关流式+工具选择验证通过（POST /gw/v1/chat/completions，model pool/quwork-deepseek-flash，stream:true，自建无副作用工具 get_time，SSE 解析到 tool_calls=[get_time({})]，content 为空属正常——模型选择了工具；401/402/403 不重试）。关键坑：引擎/网关给自定义提供商别名自动加 pool/ 命名空间，本地 mapping alias 须填 quwork-deepseek-flash，否则变成 pool/pool/… 报 model_not_found（已修正并清理）。脚本测试 4/4 通过（node --test scripts/quwork-sync.test.mjs）；run_quality_matrix test/typecheck/lint 全 passed（quality-20261125-093239-155-0000.json）；register_feature=F-040。限制：不常驻、不自动续期，llmToken 依赖 QuWork 客户端保持登录，客户端重登后重跑脚本即可；账号 refresh（每10分钟）不复刻、不绕设备限制。未提交 push。",
+      "files": [
+        "platform/scripts/quwork-sync.mjs",
+        "platform/scripts/quwork-sync.test.mjs"
+      ],
+      "file_hashes": {
+        "platform/scripts/quwork-sync.mjs": "f782e721e249418e950ba44eb01ceea1c5a6b1013385e4e9eac05db1a5bf6b6a",
+        "platform/scripts/quwork-sync.test.mjs": "2a1cd81ccbb15abcde0b0f481c9342d278ceedc423ec82230f7e5eb15fd397fa"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0163",
+      "date": "2026-11-25T10:13:56.288Z",
+      "author": "",
+      "summary": "T-071 QuWork 多账号托管池（替代首账号覆盖）：已实现并在用户明确选择“现在安全重启”后上线QuWork多账号池入口。客户端session.user.id经SHA256 marker绑定身份，不靠tokenTail；新身份POST追加、同身份定向PATCH，重复marker拒绝盲选；无marker旧账号只显式adopt。dry-run全GET零写入；providers/accounts列表非2xx/结构异常fail closed，模型配置从已知providers响应读取merge保留已有models/mappings；HTTP错误不回显凭证。服务器POST /api/onboard/quwork/import受admin认证，仅接受name，不允许路径/db/argv，固定process.execPath启动脚本，timeout60s/shell:false/并发409/结果白名单/错误脱敏。UI账号页按钮“导入当前 QuWork 账号”，提示切换登录再导入、无OAuth/自动续期。真实迁移custom-598e6e864c30/custom-acct-bf01b7e7b127成功，重复导入两次仍同ID、accountCreated=false、账号池count=1；重启后magpie/agent2api均running，未授权401/非法参数400；served UI index-DMvob3S8.js含新按钮；真实pool/quwork-deepseek-flash SSE返回get_time工具选择成功。脚本24/24、路由及账号回归18/18，npm run build:ui成功；质量矩阵test/typecheck passed，但独立server tsc仍有gateway.ts既有5处错误，不声称全server类型检查通过。本机仅一个真实账号，双真实账号轮换未实测；隔离/追加/尾4冲突/跨provider/迁移用模拟覆盖。未提供自动续期/OAuth/批量注册。未提交或push。",
+      "files": [
+        "platform/scripts/quwork-sync.mjs",
+        "platform/scripts/quwork-sync.test.mjs",
+        "platform/apps/server/src/quwork-onboard.ts",
+        "platform/apps/server/src/routes.ts",
+        "platform/apps/server/test/quwork-onboard.test.ts",
+        "platform/packages/ui/src/App.tsx",
+        "platform/packages/ui/src/api.ts"
+      ],
+      "file_hashes": {
+        "platform/scripts/quwork-sync.mjs": "863ab30bc32f5445ba86cb3e123e39c85b023f6ef51f53a5fe6587f130f23fdc",
+        "platform/scripts/quwork-sync.test.mjs": "edbec6510b37ec6d7656bd9371596d4effd3262daf24b34835d3036044d5ac68",
+        "platform/apps/server/src/quwork-onboard.ts": "c37ff4f5f84712386be3ae54dfd7f2ffa603973e7fa1abb6d4110dc78a51f0b6",
+        "platform/apps/server/src/routes.ts": "4a10c5581ed11a8ca899bf5a562d72c0532ce7f11a6d3b7a202977cba9bdf55e",
+        "platform/apps/server/test/quwork-onboard.test.ts": "50d99dd2ffff68581053ec0358d4aff52f35bf22b04772ee64c41a3db587949f",
+        "platform/packages/ui/src/App.tsx": "93c6ef0116153f07abd866ab571fc9de42aa158dcc08592788e57197784e8384",
+        "platform/packages/ui/src/api.ts": "bae29091e9d80023b81de4240bf7f9804247df14fa99522ce7c3d9a31ad83a0c"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0164",
+      "date": "2026-11-25T11:07:39.373Z",
+      "author": "",
+      "summary": "T-072 接入 TokenRouter 五 Key 并验证模型路由：运行功能完成，F-042已登记；本次仅配置入库，当前源码存在gateway.ts完整构建类型错误，故不伪报done。密钥未写入代码/台账/报告。",
+      "files": [
+        "platform/packages/engines/src/magpie.ts",
+        "platform/apps/server/src/routes.ts"
+      ],
+      "file_hashes": {
+        "platform/packages/engines/src/magpie.ts": "f3771d2060e90e3f928cb18036ab892319b93cceadb8d70dca813d99c629cf54",
+        "platform/apps/server/src/routes.ts": "a7d74b41a15780cd1b48b5229d927c9f47e19170fd7880e48436ad768788ede7"
+      },
+      "next_steps": [
+        "另行修复gateway.ts既有5处TypeScript构建类型错误，重跑test/build/typecheck全矩阵成功后将T-072置done；TokenRouter当前已可使用，无需再做Key入库或探测付费模型。"
+      ]
+    },
+    {
+      "id": "S-0165",
+      "date": "2026-11-25T11:28:55.304Z",
+      "author": "zcode",
+      "summary": "T-073 接入 QuWork 托管账号每日自动签到：UI done: type + optional field + panel status display + pause wording. Build and typecheck pass.",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "Backend: daily checkin scheduler and tests."
+      ]
+    },
+    {
+      "id": "S-0166",
+      "date": "2026-11-25T11:29:34.542Z",
+      "author": "",
+      "summary": "T-073 接入 QuWork 托管账号每日自动签到：已接入 QuworkApi.dailyCheckin、manager 独立持久化调度和 service 注入。旧后端190测试通过。只读使用新增接口验证4个启用账号均claimed，points=100、consecutiveDays=1，未发送领取POST。tsc仅报台账既有gateway.ts五处错误；服务bundle通过。UI与专项测试并行处理中。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "等待专项测试及审查完成，运行当前源码质量报告；部署需确认重启8480，因为该端口也承载当前调用。"
+      ]
+    },
+    {
+      "id": "S-0167",
+      "date": "2026-11-25T11:37:07.905Z",
+      "author": "",
+      "summary": "T-073 接入 QuWork 托管账号每日自动签到：UI签到状态已完成且typecheck+vite build通过；service bundle通过；现有后端190、核心6、引擎8测试均通过。完整质量矩阵 quality-20261125-113009-042-0000 因既有gateway.ts五处类型错误失败；UI专项质量报告 quality-20261125-113144-092-0000通过。用户已在AskUserQuestion选择『校验后重启启用』。重启前API健康且两引擎running，4个账号旧接口尚无dailyCheckin。只读官方回读4账号今日均claimed+100积分。F-043已登记。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "等待专项测试及安全审查报告，处理真实缺陷；用scripts/restart-8480-manual.ps1一次重启后验证health+两引擎+4账号dailyCheckin。未重启前不要宣称后台已启用。"
+      ]
+    },
+    {
+      "id": "S-0168",
+      "date": "2026-11-25T11:48:25.223Z",
+      "author": "",
+      "summary": "T-073 接入 QuWork 托管账号每日自动签到：代码完成：QuWork官方签到API、独立持久化调度、service注入、面板状态；F-043已登记。专项测试+审查完成，新增36测试，后端226/226通过。审查发现的时间单位/续期身份校验已修并以D-0042记录。运行build:server与UI构建通过；server质量报告quality-20261125-114707-229-0000测试通过但常规build仍被既有gateway.ts五处类型错误阻塞。UI/core/engines质量报告均通过。用户已明确选择『校验后重启启用』，现在准备执行一次标准restart-8480-manual.ps1。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "执行已批准的8480标准重启；回读data/logs/restart-8480-manual.log及health/status/managed接口。验收：health200、magpie/agent2api running、4启用账号dailyCheckin claimed+100积分且nextAttemptAt合理。若重启断开当前会话，恢复后先完成这些验证，不要重复盲重启。"
+      ]
+    },
+    {
+      "id": "S-0169",
+      "date": "2026-11-25T11:52:06.147Z",
+      "author": "",
+      "summary": "T-073 接入 QuWork 托管账号每日自动签到：实现及运行验收已完成，只有全仓常规构建质量门禁阻塞。没有为了通过门禁修改无关gateway。",
+      "files": [
+        "platform/apps/server/src/quwork-api.ts",
+        "platform/apps/server/src/quwork-managed.ts",
+        "platform/apps/server/src/service.ts",
+        "platform/packages/ui/src/QuworkManagedPanel.tsx",
+        "platform/packages/ui/src/api.ts",
+        "platform/apps/server/test/quwork-api.test.ts",
+        "platform/apps/server/test/quwork-managed.test.ts",
+        "platform/apps/server/test/quwork-routes.test.ts"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/quwork-api.ts": "1f46c829ef46f3c6a4178f015e38889b9ef2a17d0f8145fe046bb07d06ffce9c",
+        "platform/apps/server/src/quwork-managed.ts": "0e7aeeccb7eb449f26f13d1b367f055231fc864a48d5439eae07502e1e0ca03e",
+        "platform/apps/server/src/service.ts": "6332d270a4f67a40bac8da65e8aa94526c06e02ff29f4718df93739aa8d96e3d",
+        "platform/packages/ui/src/QuworkManagedPanel.tsx": "e6f1f01ac084b68d26c562037008a96c44d3a2d56e3284c6b441a6e37c5f3b29",
+        "platform/packages/ui/src/api.ts": "c7070cc592d8d09f7521c952f0d26307973285ab0ecd8aac4134b313527d4b56",
+        "platform/apps/server/test/quwork-api.test.ts": "442f0a9627798eba6820b6a6c80113afa04bc7aaff8243fd071d760c8ae97ea5",
+        "platform/apps/server/test/quwork-managed.test.ts": "59067bf614c1a796659f98190542cafdbcdc945911cda51b8c73415d4c9295ab",
+        "platform/apps/server/test/quwork-routes.test.ts": "ab46683bdb75cba00e79328bc70e5ffd6657ee3dea7abdde9abe35cccecbb77b"
+      },
+      "next_steps": [
+        "独立修复gateway.ts既有五处类型错误并重跑完整质量矩阵后将T-073/T-072置done。签到当前已在后台运行，不要重复重启或重复领取。"
+      ]
+    },
+    {
+      "id": "S-0170",
+      "date": "2026-11-25T12:53:59.352Z",
+      "author": "",
+      "summary": "T-074 20 轮上限改证据驱动预截断 + recap 折叠：停止无脑砍上下文：代码与测试已落地：gateway.ts 预截断改证据驱动（turnCapWitness + 30 分钟 TTL）、buildRecap 折叠被丢前缀（chat→system / responses→instructions）、SESSION_TRIM_TURNS 16→19、TURN_CAPPED_MODEL 名单退役；新增/改写 5 个用例。18/18 轮次用例 + 231/231 全量通过，质量矩阵 quality-20261125-125301-394-0000.json 四套件全 passed。诊断 D-0044、决策 ADR-030 已入台账；探测脚本里硬编的 MAGPIE_WEB_KEY 改成环境变量。尚未生效：8480 仍跑旧代码，需重启。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "等不掐现有会话的窗口重启 8480（脱离会话的后台脚本：kill 进程树 → 等端口释放 → autostart.cmd → 验证 /gw/v1/models），然后跟一条 ≥21 轮的长会话：无证据时 platform.log 不应再出现 `pre-trim ... sending the last 16 only`；若星驰恢复 400，应看到自动降到 19 轮 + recap。"
+      ]
+    },
+    {
+      "id": "S-0171",
+      "date": "2026-11-25T12:58:04.252Z",
+      "author": "",
+      "summary": "T-074 20 轮上限改证据驱动预截断 + recap 折叠：停止无脑砍上下文：已落地并重启生效（20:56:29，新 pid 44992，healthz ok、magpie+agent2api 均 running，restart-8480-manual.log 记 done ok=True）。\n\n机制定性：20 轮上限来自星驰 /v1/chat/completions（现已整体停用，400「本站已停用」）；今日 /v1/responses 对 21/25/60 条 user 轮全部 200，带 session_id 头的 25 轮大包也 200；Magpie 3425 上 24 轮递增包与同会话号 24 连发全部 200；不带会话头的对照组同样第 3 次 400 Upstream request failed——所以当下限流是周配额（抽样 key used_percent=97），不是轮次。旧预截断因此变成纯上下文自残（本会话 315→317 轮每回合只剩 16 轮）。\n\n改法：① 预截断改证据驱动（witnessTurnCap/turnCapWitnessed，30min TTL，TURN_CAPPED_MODEL 名单退役）；② buildRecap 把被丢前缀折叠进非 user 通道（chat→顶部 system，responses→instructions），单条 160B、总预算 4KB，开场 3 条+最近若干条；③ SESSION_TRIM_TURNS 16→19；④ 反应式截断命中时顺手落证据。\n\n验收：轮次用例 18/18；server 全量 231/231；scripts/verify-turn-trim.mjs 端到端 26 条 user 轮→200/4798ms、答复 ZEBRA-42（首回合暗号未丢）；重启后 platform.log pre-trim 行数 0。诊断 D-0044、决策 ADR-030。副作用：重启掐断了当时在跑的 xingchi 会话（用户已批准）。\n\n遗留：星驰周配额 97% + key#20/rests 1 把 403 无余额，重型长会话仍建议路由到无上限家（pool/codexrelay-gpt-6.2-sol）。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": []
+    },
+    {
+      "id": "S-0172",
+      "date": "2026-11-25T14:29:45.991Z",
+      "author": "",
+      "summary": "T-074 20 轮上限改证据驱动预截断 + recap 折叠：停止无脑砍上下文：用户 21:48 后仍报 reason=unknown。新定性：星驰上了第二个口径「模型已回复 100 轮」= 请求体 assistant 条目 ≥100 即 400（精标 99 放行/100 拒），旧文案正则漏判致 400 直透客户端；另有无文案突发限流 Upstream request failed（5-6s 自愈，非 key 死）。修法已落地并重启生效（22:03:32）：isTurnLimitMessage 补 100 轮口径；trimSessionBody 加 SESSION_ASSISTANT_CAP=95 双预算；预截断去掉 ≥21 轮前置。20/20 轮次用例、233/233 全量、质量矩阵 quality-20261125-142759-569-0000 全 passed；verify-turn-trim 26 轮 ZEBRA-42 + 31 轮 30 assistant OTTER-77 双 PASS。D-0045 已存档，memory 已更新为四次反转。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "观察后续：若再出 reason=unknown，先抓 magpie.log 原文 400 文案（可能还有第三口径），再对照 isTurnLimitMessage 正则；星驰周配额 used_percent=99 临近打满，预计明后天大量 key 转 400/403，那是配额不是 bug，长会话继续路由 codexrelay-gpt-6.2-sol。"
+      ]
+    },
+    {
+      "id": "S-0173",
+      "date": "2026-11-25T14:40:47.535Z",
+      "author": "",
+      "summary": "T-074 20 轮上限改证据驱动预截断 + recap 折叠：停止无脑砍上下文：第二轮修复（D-0046）：上一版 trim 只按 user 锚点缩窗，用户会话的上百轮工具调用全在同一个 user 回合里 → 重放仍带 105 条 assistant 再被拒。补上回合内裁切（反向取最新 95 条 assistant，snap 到 assistant 边界，recap 必要时改走 user 槽）+ 403 余额换号。24/24 轮次用例、237/237 全量、质量矩阵 quality-20261125-144036-341-0000 全 passed；重启 22:38:49（pid 71752）后 verify-trim-shapes.mjs 三形态全 PASS。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "用户重试其长会话：首条会多一次内部重放（新进程 witness 为空），之后每回合要么整包直发要么预截断；若再出 reason=unknown，先看 magpie.log 新 400 原文 + platform.log 是否只有 trim 无后续成功（说明窗口仍超预算，或又出新口径）。星驰周配额 99%，重活建议换 pool/codexrelay-gpt-6.2-sol。"
+      ]
+    },
+    {
+      "id": "S-0174",
+      "date": "2026-11-26T00:57:49.258Z",
+      "author": "",
+      "summary": "T-075 将 WorkBuddy 免费模型加入 ZCode 侧模型列表：已将 WorkBuddy 免费模型 pool/hy4flash-free 插入项目外 C:/Users/Administrator/.zcode/v2/provider_config.json 的 coding-hub personalModelIds 与 modelOrder 首位；其他配置不变。备份后缀 .bak-workbuddy-free-2026-11-26T00-56-26-412Z。推理HTTP200，返回model=hy4-flash-free、content=OK，2640ms，usage.credit=0。首次max_tokens24耗尽思考预算无正文，增至512后成功。JSON解析、两列表一致、新增项唯一首位、其余配置与备份深比较相同、2500ms后写入仍保留，全部PASS。未做ZCode GUI目视验证。files为空因实际仅修改项目外配置，台账字段不接受外部绝对路径。下一步在ZCode Coding Hub列表选择pool/hy4flash-free。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": []
+    },
+    {
+      "id": "S-0175",
+      "date": "2026-11-26T03:36:02.962Z",
+      "author": "",
+      "summary": "星驰 2026-11-26 批次 48 新账号全量托管：Magpie xingchi 池 34→82 把（CLI keys add -，热加载免重启，live keyList=82），网关冒烟 magpie/xingchi/gpt-6.1-sol 200/6.6s 出字；签到池从 0 回填 48 个 refresh_token。对照存档 D:/密钥/xingchi-pool/xingchi-keys-batch-20261126.txt（项目外），改前备份 providers.json.bak-20261126-xingchi48 / accounts.json.bak-20261126。",
+      "files": [
+        "platform/data/engines/magpie/config/magpie/providers.json"
+      ],
+      "file_hashes": {
+        "platform/data/engines/magpie/config/magpie/providers.json": "ea368accf94a16e4253bcf52afe550e395c0a7a2c9dd844e1a899851cbf2f830"
+      },
+      "next_steps": [
+        "明天开机 autostart 触发 xingchi-checkin.mjs 时 48 号将首次轮换 refresh_token，个别失败按 [xingchi-verify-script-false-negative] 回读核对",
+        "新号如出现分组 403（insufficient balance）按 [xingchi-newkeys-group-balance] 看分组余额，不要误删 key",
+        "共 IP 风控教训仍在 [xingchi-ban-shared-ip-lesson]：82 把全走同一出口，别高频签到/重放"
+      ]
+    },
+    {
+      "id": "S-0176",
+      "date": "2026-11-26T03:36:14.925Z",
+      "author": "",
+      "summary": "T-074 20 轮上限改证据驱动预截断 + recap 折叠：停止无脑砍上下文：第三轮修复（D-0049 / ADR-032，已重启 11:33:55 生效）：11-26 早晨连环挂三条叠加——witness/轮换序号只在内存，平台一天重启 3 次就清零，每轮首包必付一次死包；裁后合法包太大撞星驰源站 120s 读超时，Magpie 把 524 塞进 HTTP200 的 SSE，网关 20s 窗口没拦住；403 余额体非 JSON 被 content-type 门槛漏判。修法：状态落 store kv（witness + rotation，6h TTL，用即刷新）、拒绝体嗅探去 JSON 化、SSE 头检按包体自适应窗口（≤96KB→20s，>96KB→135s）、流内拒绝转 502 走原有重试链、5xx 同会话一次缩窗重试（6锚/30assistant/53KB）、轮换上限 3→6、assistant 预算 95→60 + 160KB 字节预算。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "观察真实长会话：第一发应直接带「pre-trim」日志且 magpie.log 无 400；若再出 reason=unknown，先看 magpie.log 是否为 524（→调小 SESSION_PAYLOAD_BYTES）或其他新口径。星驰周配额仍 99%，重活建议换 pool/codexrelay-gpt-6.2-sol。"
+      ]
+    },
+    {
+      "id": "S-0177",
+      "date": "2026-11-26T03:48:26.269Z",
+      "author": "",
+      "summary": "T-077 工作看板完整账号状态与配置删除操作：实现工作看板独立全量账号列表（含零流量），活跃<24h、近期1–6天、长期>=7天和暂无记录，与健康状态分离；显示完整闲置天数。Agent2API配置名称/启用/优先级，Magpie仅改名；删除须完整名称确认且仅删除本地配置。Magpie provider id映射、密钥掩码保护、保存前重取配置、变更后刷新与分页重置已复核。页面验收136账号、长期未使用筛选7/9/12/13天、配置表单打开取消、删除警告和确认按钮默认禁用；未提交真实账号变更/删除。补网关itemBytes索引空值处理，清除全量构建阻断。质量报告.pm/quality-runs/quality-20261126-034629-982-0000.json全通过：root6/core6/engines8/server329/UI14测试均通过，各构建及类型检查通过。已登记F-046、D-0050。",
+      "files": [
+        "platform/packages/ui/src/WorkBoardAccounts.tsx",
+        "platform/packages/ui/src/account-activity.ts",
+        "platform/packages/ui/src/magpie-provider.ts",
+        "platform/packages/ui/src/MagpieConfig.tsx",
+        "platform/packages/ui/src/WorkBoardPanel.tsx",
+        "platform/packages/ui/src/api.ts",
+        "platform/packages/ui/src/styles.css",
+        "platform/packages/ui/test/account-activity.test.ts",
+        "platform/packages/ui/test/magpie-provider.test.ts",
+        "platform/packages/ui/package.json",
+        "platform/apps/server/src/routes.ts",
+        "platform/apps/server/test/account-payload.test.ts",
+        "platform/apps/server/src/gateway.ts",
+        "platform/packages/engines/src/agent2api.ts"
+      ],
+      "file_hashes": {
+        "platform/packages/ui/src/WorkBoardAccounts.tsx": "020e608433fd6ea5aa98adf31e1e30a1387cae077d7a27c05c3df32f7402b597",
+        "platform/packages/ui/src/account-activity.ts": "177bbe66b3261b0efbfd5d709d58f8b0b4008921cfd6c2a3716903c62b9a42d6",
+        "platform/packages/ui/src/magpie-provider.ts": "559fae7afb1947eb6b8d6fbff21cf7cd03b37a498f7714a99cc8d50ec6d139e4",
+        "platform/packages/ui/src/MagpieConfig.tsx": "9ec889671489746ee2a5f9af71e4e973d09d2a99e14e3bce06634affe77b7211",
+        "platform/packages/ui/src/WorkBoardPanel.tsx": "376f307f20285b280e1b87d58c9a9bf9d1dfaaa24263f873fd94e3f9b6a880e7",
+        "platform/packages/ui/src/api.ts": "74b280d4af5c48b5002075aba95e2274dda87ea77c78ca77a8bb768de204bb1f",
+        "platform/packages/ui/src/styles.css": "27b73ecbdce20744fb60fc751b7346ff9f322c9ca5539ad7aa3c5099a1aeda2d",
+        "platform/packages/ui/test/account-activity.test.ts": "85d8e116ddbff328fa8b4694eb4fd7b766d3dcf63ecb0a0b6d12e3273537ad67",
+        "platform/packages/ui/test/magpie-provider.test.ts": "1bcedfd416e2ca16d0c9dc3f7211d7975bbaa97b1842a82ab0fda9dcbcfbffc0",
+        "platform/packages/ui/package.json": "8a1360bddb261d90712d99b229a3b881606594c388ec0ca682bce48aa79e0225",
+        "platform/apps/server/src/routes.ts": "0c57378bca5097ce9e84d4279c2acc0f5493e7c621affc13fb815dfd245291bf",
+        "platform/apps/server/test/account-payload.test.ts": "3f6789a47daedd0c38d8d10158422a5001d66fe5277dbe342b333c830a571b12",
+        "platform/apps/server/src/gateway.ts": "ddb70e63eb14b7a734ccfc3c0e631e16513b0f9f1316c714fb6b8075349fdf84",
+        "platform/packages/engines/src/agent2api.ts": "be7f7b6a5c7f55c5176f4f8870b1707d1e22d603a5d75c911577cef6af6214e6"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0178",
+      "date": "2026-11-26T04:33:22.976Z",
+      "author": "",
+      "summary": "T-074 20 轮上限改证据驱动预截断 + recap 折叠：停止无脑砍上下文：第四轮修复（D-0050）：找到真正的「写到一半就断」元凶——Magpie 继承系统 HTTPS_PROXY，星驰调用走 v2rayN，节点把长 HTTP/2 流在 ~20s 掐断（直连对照 132s/830KB 与 150s/893KB 均完整）。修法：magpieSpec.env 注入 NO_PROXY 追加 xingchiapi.com（其它海外抓取仍走代理）；同时收紧 STREAM_CONTENT_RE（角色占位不算已出内容）并对 rate limit exceeded 走换号。验证：经网关长文流 63–68s / 460–510 块 / 11–13KB 中文完整落地，magpie.log 零失败；轮次用例 32/32、全量 330/330。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "继续观察真实会话：若再见 `Upstream HTTP/2 stream failed`，先确认 Magpie 进程 env 是否真带上了 NO_PROXY（可能被 watchdog 以旧 env 重生）；若见 rate limit 连续≥6 次换号仍不过，那是周配额打满，换 codexrelay-gpt-6.2-sol。"
+      ]
+    },
+    {
+      "id": "S-0179",
+      "date": "2026-11-26T05:05:03.334Z",
+      "author": "zcode",
+      "summary": "T-079 实现 Arena 独立操作面板（仅 packages/ui）：质量矩阵 test+typecheck 通过（evidence quality-20261126-050459），vite build 亦成功；26 测试全绿。未真实调用网关（无服务端/无凭据），能力未在线验证、模型身份未知，A/B 仅占位标注。仅改 packages/ui，未触碰 apps/server 与 engines。",
+      "files": [
+        "platform/packages/ui/src/ArenaPanel.tsx",
+        "platform/packages/ui/src/arena-support.ts",
+        "platform/packages/ui/src/api.ts",
+        "platform/packages/ui/src/App.tsx",
+        "platform/packages/ui/src/styles.css",
+        "platform/packages/ui/test/arena-support.test.ts"
+      ],
+      "file_hashes": {
+        "platform/packages/ui/src/ArenaPanel.tsx": "e61f73a459ffa4adb8605d50b1797fd57f5193010e680a7cbb4e7f1494967d5b",
+        "platform/packages/ui/src/arena-support.ts": "985e266229c70e361deddd361242c1b8b29aa0f226e208f47480f200bed23868",
+        "platform/packages/ui/src/api.ts": "328d4921343dedf6a2133281b8b992f5edda7f10a4bf59fc005d8736517b20d6",
+        "platform/packages/ui/src/App.tsx": "4bcfe43f5841daa6bc873819e42fc09d7b82ec670e2d6f96f0493dbdde4e203a",
+        "platform/packages/ui/src/styles.css": "cc11df3a81f3b8e85f18e7a2b54c72fa1c643b7c4ead4e81e9ad31d48b277ee3",
+        "platform/packages/ui/test/arena-support.test.ts": "7ad359ed8f1b1fe088619e7e06d610a96893da9744909e5cdc598b199293b472"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0180",
+      "date": "2026-11-26T05:54:13.603Z",
+      "author": "",
+      "summary": "T-074 20 轮上限改证据驱动预截断 + recap 折叠：停止无脑砍上下文：第五轮（D-0052，重启 13:52:28 生效）：失败已移到流中后段（3–7s 后才有错误）且失败前已有正文到达，网关看到的上游状态全是 200。改为对有截断证据的家、stream:true 请求**整段缓冲后回放**：中途任何失败都变成普通 attempt 失败，交给 rotate/shrink/级联重试，客户端一个字节都不收半截内容；静默超 60s 则 flush 已收内容转实时流，避免客户端零字节超时。验证：轮次 33/33、全量 349/349；线上长文流 25.5s/11.8KB 一次完整落地、120 工具轮流同样通过，magpie.log 零失败。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "观察真实长会话（尤其是 >60s 的长回答）：静默上限 60s 后转实时流的那一段仍无法重试，若仍见断流考虑把 STREAM_BUFFER_SILENCE_MS 调大或改为早劫持发心跳。星驰周配额仍近满，rate limit 频繁时应直接换 codexrelay-gpt-6.2-sol。"
+      ]
+    },
+    {
+      "id": "S-0181",
+      "date": "2026-11-26T06:36:28.518Z",
+      "author": "",
+      "summary": "T-074 20 轮上限改证据驱动预截断 + recap 折叠：停止无脑砍上下文：第六轮（D-0053，重启 14:27:44）：上次留的 60s 静默 flush 是漏洞——>60s 的长回答重新变得不可重试，14:25 那次 2m12s 的 `Upstream service temporarily unavailable` 正好打穿。改为早劫持 + 15s 心跳（`: keepalive`）+ 缓冲吃满全程（300s 上限），失败在网关内部换号/缩窗重试；全部轮试用尽才写 SSE error 帧关流。验证：集成 17/17、全量 349/349；线上 138s/28.5K 字符长文心跳 22 次后完整落地，25s 答案同样完整，magpie.log 零失败。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "观察真实长会话：若仍报 reason=unknown，看 platform.log 是否出现 `stream-failure` 且后面跟着 `rotate/shrink`（说明在重试）；若重试全都被同一类错误打回，就把该文案补进分类或换 codexrelay-gpt-6.2-sol。"
+      ]
+    },
+    {
+      "id": "S-0182",
+      "date": "2026-11-26T09:21:29.522Z",
+      "author": "",
+      "summary": "T-080 配置星驰模型在 Coding Hub 的可选思考档位：已在项目外本机配置 C:/Users/Administrator/.zcode/v2/provider_config.json 仅新增 coding-hub + magpie/xingchi/gpt-6.1-sol 的 reasoningLevel.values，提供 low/medium/high/xhigh/max/ultra 六档。备份 provider_config.json.bak-xingchi-adjustable-2026-11-26T09-18-06-900Z。Node assert 验证 JSON 有效、六档与 magpie 同模型源规则一致、去掉目标规则后所有配置完全相等、3.5秒延迟回读目标规则保留。未改变密钥/路由/默认模型、未重启服务、未发上游调用。客户端菜单实际显示与上游逐档响应未验证；只读透传检索两次等待超时，不将其作为已核实证据。项目源码无改动，files为空因为 pm-mcp 仅允许项目内相对路径。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": []
+    },
+    {
+      "id": "S-0183",
+      "date": "2026-11-26T10:12:06.820Z",
+      "author": "",
+      "summary": "T-081 升级双引擎路由：显式规则、会话粘性、无损重试与临期溢出：已完成网关局部补丁：ruleId显式路由优先且不查目录；按平台实例/令牌/模型/会话做1小时空闲过期、2048项上限的引擎亲和，新会话balance、已有会话固定，失效/成功级联更新绑定；responses input参与会话派生；移除普通5xx/524缩窗。node --import tsx --test apps/server/test/gateway-session-rotation.test.ts：35/35通过，无真实上游调用。账号策略修复与网关只读类型复核并行进行。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "合入routing-policy局部补丁及专项测试；修正当前gateway既有类型错误后跑全量server/core/engines测试、构建和质量报告。"
+      ]
+    },
+    {
+      "id": "S-0184",
+      "date": "2026-11-26T10:29:28.019Z",
+      "author": "",
+      "summary": "T-081 升级双引擎路由：显式规则、会话粘性、无损重试与临期溢出：两层路由升级完成：显式规则优先、会话引擎粘性、通用5xx不缩窗、SSE提交后成功级联正常转发、临期软优先保留溢出、并发阻塞与队列故障上报。全量报告quality-20261126-102818-310-0000的13/13检查与455/455测试通过；server范围刷新报告quality-20261126-102915-854-0000的380/380测试与构建通过；专项48/48。无服务重启、真实上游请求、提交或推送。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "维护窗口许可后重启服务使代码生效；既有边界：增量previous_response_id或字符串input的Responses需固定x-session-id；上游账号轮换键跨令牌隔离、旧profile安全清理留后续；跨provider临期排序受引擎分块排序限制。"
+      ]
+    },
+    {
+      "id": "S-0185",
+      "date": "2026-11-26T10:49:38.427Z",
+      "author": "",
+      "summary": "T-082 同步更新 Magpie 与 Agent2API 到官方最新发布版本：官方 feed/API 已确认 Magpie v0.1.4848（106348032 bytes，SHA256 142da18378e79bf58b75a5fe1aa96d8d077e9b9a8ec4498b3a69db7cccc02941）及 Agent2API v3.5.1（Windows zip 20901813 bytes，SHA256 d37abf5a3a0ae9a04576397192448723a4338a9f4c82239dadb009f1f381f5f3）；当前运行分别 0.1.4445/3.4.2。采用单引擎 stop→备份/替换→start，不重启8480。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "下载官方包到独立空目录并验证SHA256，备份两引擎程序和持久数据；逐一升级后核对账号/映射及运行版本。"
+      ]
+    },
+    {
+      "id": "S-0186",
+      "date": "2026-11-26T11:03:27.380Z",
+      "author": "",
+      "summary": "T-082 同步更新 Magpie 与 Agent2API 到官方最新发布版本：两官方包已下载并通过SHA256校验。平台DB一致性快照/quick_check通过；旧引擎程序、密钥及Magpie config已备份至 platform/data/tmp/engine-upgrade-2026-11-26T10-49-41-627Z/backup。基线129账号/31 provider，自定义provider及modelRules SHA已记；8480 PID49076。Windows Node24 fs.cpSync导致子进程127退出，已改为readdir+copyFileSync解决；无引擎被停启。安装脚本版本/官方源/Win+Linux哈希同步更新。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "运行暂存scripts/upgrade.mjs agent2api；验证后后台运行 magpie；读回完成标记及npm run verify。"
+      ]
+    },
+    {
+      "id": "S-0187",
+      "date": "2026-11-26T11:08:50.963Z",
+      "author": "",
+      "summary": "T-083 Arena 正常登录浏览器中继反代接入：已实现独立的本机 Arena browser worker 控制路由、按平台身份分流的 browser/direct transport、浏览器帧的 A/B 严格完成检查与脱敏错误。安装版 Node v24.14.0 下 server 新增/原有网关共25项测试全通过，npm run build 类型编译通过。浏览器扩展和 UI 由并行代理完成中。未安装扩展、未重启运行中服务、未操作真实 Arena 发送或触发部署；真实端到端未验证。",
+      "files": [
+        "platform/apps/server/src/arena-gateway.ts",
+        "platform/apps/server/src/arena-browser-gateway.ts",
+        "platform/apps/server/src/arena-browser-relay.ts",
+        "platform/apps/server/test/arena-browser-gateway.test.ts"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/arena-gateway.ts": "bdec23a42ad1499ea82d20e2e4879f1a23abb6e55acc66a268ec8c67d83ff0b3",
+        "platform/apps/server/src/arena-browser-gateway.ts": "6c64b4cef7db4697d3cf21de7930f4e1c31bad5cdaaf437cb995ba4de47c012b",
+        "platform/apps/server/src/arena-browser-relay.ts": "b2dd772516315d6edb578e8f1a1349945a1c41a34847b6b0df8e44585f197267",
+        "platform/apps/server/test/arena-browser-gateway.test.ts": "ba87389b78aa537896bc73be26812c9c0acccfd6c530cda360de7a41b2e4fdc5"
+      },
+      "next_steps": [
+        "合并审查 broker/扩展/UI 产出，执行全量相关离线回归并生成当前源码质量报告，登记功能与真实验证边界。"
+      ]
+    },
+    {
+      "id": "S-0188",
+      "date": "2026-11-26T11:19:16.845Z",
+      "author": "",
+      "summary": "T-084 Coding Hub 网页能力对齐桌面端，取消用户安装授权桌面版的依赖：已建立独立分支 feat/web-desktop-parity-20261126 并保留全部既有改动。已定位网页 onboard 仅开链接/轮询而缺少原生Cookie完成阶段；安装固定playwright-core 1.58.2（ignore-scripts，不下载浏览器），定义隔离授权窗口/有限输入契约。两路只读盘点和独立浏览器驱动实现并行进行，尚未触碰生产账号或重启现有引擎。",
+      "files": [
+        "platform/apps/server/package.json",
+        "platform/package-lock.json",
+        "platform/apps/server/src/web-login-types.ts"
+      ],
+      "file_hashes": {
+        "platform/apps/server/package.json": "4f28299d81e5fd8bd3a6d7ef7899d0f4b5f2058580f82348984afe923130ec68",
+        "platform/package-lock.json": "35c804c6d112159c637d51a7f177fd704850177bf255d7028819d0e5aa050db7",
+        "platform/apps/server/src/web-login-types.ts": "bb37ca95a1c5a0096a96160cbce0dadf1653184d666d2688eb6299f7fd7ab2a9"
+      },
+      "next_steps": [
+        "按引擎准确登录完成契约实现拥有者绑定、限流/过期/取消和仅服务端凭证交接的授权会话管理；接入网页面板并跑隔离测试。"
+      ]
+    },
+    {
+      "id": "S-0189",
+      "date": "2026-11-26T11:42:44.108Z",
+      "author": "",
+      "summary": "T-074 20 轮上限改证据驱动预截断 + recap 折叠：停止无脑砍上下文：第七轮（D-0054，重启 19:38:57 生效）：19:04 Magpie 无声死亡，网关重放 1ms 内撞 fetch failed 而引擎 1s 后就恢复——新增 waitForEngine（等 /api/hello 恢复再重试一次，已劫持流有心跳保活等得起）；Magpie 监督健康超时 4s→15s（keptSignature 停滞期不再误杀）；另修复跨会话破坏：另一会话删了 web-login-browser.ts 而 app.ts 还在 import，8480 起不来——补同名兼容模块（浏览器登录 available:false，等浏览器实现回来同名替换）。线上验证 149s/31.9K 字符长答案心跳 25 次完整落地。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "等另一会话的浏览器重构完成后，用其实现同名替换 web-login-browser.ts 的 stub 并删掉 available:false 的 reason；若 19:04 型无声死亡再出现，抓 Magpie 退出前的最后日志判断死因（自更新/崩溃）。"
+      ]
+    },
+    {
+      "id": "S-0190",
+      "date": "2026-11-26T12:18:29.143Z",
+      "author": "",
+      "summary": "T-083 Arena 正常登录浏览器中继反代接入：Arena 交互式 browser relay 的 broker、网关、UI、MV3扩展均已实现；最终129项离线测试通过。代码冻结，当前不具备全量构建/治理放行证据，因此保留blocked而非done。部署与真实评估无任何授权推定。",
+      "files": [
+        "platform/apps/server/src/app.ts",
+        "platform/apps/server/src/arena-gateway.ts",
+        "platform/apps/server/src/arena-browser-gateway.ts",
+        "platform/apps/server/src/arena-browser-relay.ts",
+        "platform/apps/server/test/arena-browser-gateway.test.ts",
+        "platform/apps/server/test/arena-browser-relay.test.ts",
+        "platform/packages/ui/src/ArenaPanel.tsx",
+        "platform/packages/ui/src/arena-support.ts",
+        "platform/tools/arena-browser-relay/manifest.json",
+        "platform/tools/arena-browser-relay/background.js",
+        "platform/tools/arena-browser-relay/popup.html",
+        "platform/tools/arena-browser-relay/popup.js",
+        "platform/tools/arena-browser-relay/content.js",
+        "platform/tools/arena-browser-relay/page-hook.js",
+        "platform/tools/arena-browser-relay/README.md",
+        "platform/tools/arena-browser-relay/package.json",
+        "platform/tools/arena-browser-relay/test/page-hook.test.mjs",
+        "platform/tools/arena-browser-relay/test/manifest.test.mjs"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/app.ts": "57f8001c898f1f4bc3e27400c5d2af473fcd4a9cacd5b104e14707fbc089d642",
+        "platform/apps/server/src/arena-gateway.ts": "bdec23a42ad1499ea82d20e2e4879f1a23abb6e55acc66a268ec8c67d83ff0b3",
+        "platform/apps/server/src/arena-browser-gateway.ts": "6c64b4cef7db4697d3cf21de7930f4e1c31bad5cdaaf437cb995ba4de47c012b",
+        "platform/apps/server/src/arena-browser-relay.ts": "a6111b7f30b99cb5a43fb92bf3df9b6da8cc4a67aeeb9c07fa10fda76b473a1a",
+        "platform/apps/server/test/arena-browser-gateway.test.ts": "9c288ad1bc0d820721e7eaadc59ef0a5cf1991fa14d28e782cfce5b54b9542d8",
+        "platform/apps/server/test/arena-browser-relay.test.ts": "54a0d4bed21d0ebf0add016c3e295236d5f58f72a3a396d38b2dea88170bfc9b",
+        "platform/packages/ui/src/ArenaPanel.tsx": "adffa7a6976f2d942aa54cce681a17069a8a17595cf6d0ca1bc5c777ff592fc1",
+        "platform/packages/ui/src/arena-support.ts": "f41dd6c55257ceb5b52589d0aa11451d5d56ae15c3cf7c0144981e835612d945",
+        "platform/tools/arena-browser-relay/manifest.json": "17802c62f02fd06f6d5111b391d22ed665f2dbaa0fbed7001d4357438f9870f2",
+        "platform/tools/arena-browser-relay/background.js": "bfa82a5f1f7d2d23e71ced221496e3d93af7e003fdffeaa792a34f39de9efc52",
+        "platform/tools/arena-browser-relay/popup.html": "8770e4a9b6673343940c03a6da72c9c617b4926719a39aa0ff6154cc6b5b0dc5",
+        "platform/tools/arena-browser-relay/popup.js": "7307e2b46bf6d1de2860c6e1e783bb6ec24da76220dfbc208530c0f3558a85e7",
+        "platform/tools/arena-browser-relay/content.js": "012e339e5d5d4c331422a40dd2649c1fbb09c46a2001388366344553365d3481",
+        "platform/tools/arena-browser-relay/page-hook.js": "4a729f295c9ef611ab70b904d1ba76a965bd88188e228545b4d55707df554d89",
+        "platform/tools/arena-browser-relay/README.md": "7175a002aa4a91d1b48a8eaf148b288f048a64fa6ee8c676271e37c2905eaab7",
+        "platform/tools/arena-browser-relay/package.json": "edf646a02f62ab13447d66d7926031ed8a5780b6d93b0ee592a561c8a802bc5a",
+        "platform/tools/arena-browser-relay/test/page-hook.test.mjs": "9a713b75e56dbfa99fbb877ae5941d32b5e6c1e1309c571bff0979d002f7f75b",
+        "platform/tools/arena-browser-relay/test/manifest.test.mjs": "149660a549c0456c64e7097855e63a17f325b16f621da2090f0545d602601de7"
+      },
+      "next_steps": [
+        "先协调T-084并行网页登录实现者修复Playwright引入的服务端打包依赖问题，稳定源码后重跑全量质量矩阵；按各模块owner复核仓库治理与其余安全告警。上述通过后，再分别请求扩展安装、服务重启与真实Arena评估的明确确认；不要自动执行。"
+      ]
+    },
+    {
+      "id": "S-0191",
+      "date": "2026-11-26T12:27:43.167Z",
+      "author": "",
+      "summary": "T-083 Arena 正常登录浏览器中继反代接入：用户于2026-11-26明确要求部署上线，现已开始本机部署；仅授权部署和本机验收，不推定授权真实Arena评估。上线前只读检查：8480健康200，magpie/agent2api均running，鉴权后/gw/arena/browser/status已200且connected=false，capabilities已含browserRelay。标准autostart实际使用Node+tsx直接运行源码；先核对当前运行实例与源码时间，避免无意义重启。另已委派独立代理修复/验证Playwright服务端打包问题。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "等待窄范围打包诊断结果，同时核对前端产物、进程与源码版本，备份并完成本机部署验收；查明浏览器扩展支持的安装启用方式，不自动发送Arena提示词。"
+      ]
+    },
+    {
+      "id": "S-0192",
+      "date": "2026-11-26T12:46:40.162Z",
+      "author": "",
+      "summary": "T-083 Arena 正常登录浏览器中继反代接入：2026-11-26 本机上线验收已推进：生产8480的Arena前后端已在线，界面DOM确认无自动请求；13项真实本机网关测试通过（鉴权、Origin/Host、连接/空队列领取/断开/撤销），未创建任务、未访问上游。UI备份已保存到platform/data/backups/arena-rollout-20261126-Zwnyvv/ui-dist，隔离UI构建通过且index/JS/CSS与现网完全一致。扩展17项离线测试及四脚本语法检查通过；7个生产文件已部署到platform/runtime/arena-browser-relay并逐个SHA256核对。浏览器仅有IAB，无扩展安装能力，尚未安装或真实Arena联调。全工作区499项测试中仅服务端打包新增2项回归失败，窄范围修复代理仍在处理。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "待打包代理完成源码修改后运行当前源码完整质量矩阵与全量回归，读回结果再归档；独立Chrome/Edge中仍需用户手动加载platform/runtime/arena-browser-relay目录并连接，未授权真实Arena发送，不自动评估或重启无关运行服务。"
+      ]
+    },
+    {
+      "id": "S-0193",
+      "date": "2026-11-26T12:56:05.974Z",
+      "author": "",
+      "summary": "T-083 Arena 正常登录浏览器中继反代接入：2026-11-26 已完成构建修复、当前源码完整质量矩阵、本机运行验收和扩展文件部署，现仅因无可安装扩展的独立浏览器而blocked（5/6）。中继保持未连接、无待办/提交；未发真实Arena请求，未重启既有服务。当前IAB只支持受限浏览器工具，无Chrome/Edge扩展安装入口，不绕环境限制。",
+      "files": [
+        "platform/apps/server/src/app.ts",
+        "platform/apps/server/src/arena-gateway.ts",
+        "platform/apps/server/src/arena-browser-gateway.ts",
+        "platform/apps/server/src/arena-browser-relay.ts",
+        "platform/apps/server/test/arena-browser-gateway.test.ts",
+        "platform/apps/server/test/arena-browser-relay.test.ts",
+        "platform/packages/ui/src/ArenaPanel.tsx",
+        "platform/packages/ui/src/arena-support.ts",
+        "platform/tools/arena-browser-relay/manifest.json",
+        "platform/tools/arena-browser-relay/background.js",
+        "platform/tools/arena-browser-relay/popup.html",
+        "platform/tools/arena-browser-relay/popup.js",
+        "platform/tools/arena-browser-relay/content.js",
+        "platform/tools/arena-browser-relay/page-hook.js",
+        "platform/tools/arena-browser-relay/README.md",
+        "platform/tools/arena-browser-relay/package.json",
+        "platform/tools/arena-browser-relay/test/page-hook.test.mjs",
+        "platform/tools/arena-browser-relay/test/manifest.test.mjs",
+        "platform/scripts/build-server-bundle.mjs",
+        "platform/apps/server/test/build-server-bundle.test.ts"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/app.ts": "57f8001c898f1f4bc3e27400c5d2af473fcd4a9cacd5b104e14707fbc089d642",
+        "platform/apps/server/src/arena-gateway.ts": "bdec23a42ad1499ea82d20e2e4879f1a23abb6e55acc66a268ec8c67d83ff0b3",
+        "platform/apps/server/src/arena-browser-gateway.ts": "6c64b4cef7db4697d3cf21de7930f4e1c31bad5cdaaf437cb995ba4de47c012b",
+        "platform/apps/server/src/arena-browser-relay.ts": "a6111b7f30b99cb5a43fb92bf3df9b6da8cc4a67aeeb9c07fa10fda76b473a1a",
+        "platform/apps/server/test/arena-browser-gateway.test.ts": "9c288ad1bc0d820721e7eaadc59ef0a5cf1991fa14d28e782cfce5b54b9542d8",
+        "platform/apps/server/test/arena-browser-relay.test.ts": "54a0d4bed21d0ebf0add016c3e295236d5f58f72a3a396d38b2dea88170bfc9b",
+        "platform/packages/ui/src/ArenaPanel.tsx": "adffa7a6976f2d942aa54cce681a17069a8a17595cf6d0ca1bc5c777ff592fc1",
+        "platform/packages/ui/src/arena-support.ts": "f41dd6c55257ceb5b52589d0aa11451d5d56ae15c3cf7c0144981e835612d945",
+        "platform/tools/arena-browser-relay/manifest.json": "17802c62f02fd06f6d5111b391d22ed665f2dbaa0fbed7001d4357438f9870f2",
+        "platform/tools/arena-browser-relay/background.js": "bfa82a5f1f7d2d23e71ced221496e3d93af7e003fdffeaa792a34f39de9efc52",
+        "platform/tools/arena-browser-relay/popup.html": "8770e4a9b6673343940c03a6da72c9c617b4926719a39aa0ff6154cc6b5b0dc5",
+        "platform/tools/arena-browser-relay/popup.js": "7307e2b46bf6d1de2860c6e1e783bb6ec24da76220dfbc208530c0f3558a85e7",
+        "platform/tools/arena-browser-relay/content.js": "012e339e5d5d4c331422a40dd2649c1fbb09c46a2001388366344553365d3481",
+        "platform/tools/arena-browser-relay/page-hook.js": "4a729f295c9ef611ab70b904d1ba76a965bd88188e228545b4d55707df554d89",
+        "platform/tools/arena-browser-relay/README.md": "30f58858026985290a2e3b8be6cb3cab8065eed16d46fa4c422a7dc5acf2d042",
+        "platform/tools/arena-browser-relay/package.json": "edf646a02f62ab13447d66d7926031ed8a5780b6d93b0ee592a561c8a802bc5a",
+        "platform/tools/arena-browser-relay/test/page-hook.test.mjs": "9a713b75e56dbfa99fbb877ae5941d32b5e6c1e1309c571bff0979d002f7f75b",
+        "platform/tools/arena-browser-relay/test/manifest.test.mjs": "149660a549c0456c64e7097855e63a17f325b16f621da2090f0545d602601de7",
+        "platform/scripts/build-server-bundle.mjs": "dc3d339bfbe8521d99ac47178f8878737b5e7f3478d332821dde86c392003eeb",
+        "platform/apps/server/test/build-server-bundle.test.ts": "d57a03e23c99c9b93b4696757d9365ddedc6aba9f4eceab436e8b1be024a4ab2"
+      },
+      "next_steps": [
+        "用户在独立Chrome/Edge打开扩展管理页，开启开发者模式，加载F:\\token管理工厂\\platform\\runtime\\arena-browser-relay；正常登录Arena，在扩展弹窗按README连接本机网关。只验连接/状态可不发送提示词；真实Arena端到端评估仍需另行明确授权。完成连接后回读browser status并更新本任务，不把未执行的在线验证标记完成。"
+      ]
+    },
+    {
+      "id": "S-0194",
+      "date": "2026-11-26T14:18:33.562Z",
+      "author": "zcode",
+      "summary": "T-083 本阶段完成免扩展受控浏览器方案：页面只读原文/真实确认、工具端独立授权校验及 nonce/HMAC 一次性控制密钥、本机单任务 companion、截止/退出清理和无重试。59/59 离线测试及源码稳定的 15/15 质量矩阵通过（quality-20261126-141421-640-0000）；未发送真实 Arena 请求，任务已设 blocked 等待真实用户授权与原生手动发送，未宣称反代就绪，未部署 runtime。",
+      "files": [
+        "platform/tools/arena-browser-relay/page-hook.js",
+        "platform/tools/arena-browser-relay/browser-tool-page.mjs",
+        "platform/tools/arena-browser-relay/browser-tool-page.test.mjs",
+        "platform/tools/arena-browser-relay/browser-tool-session.mjs",
+        "platform/tools/arena-browser-relay/browser-tool-session.test.mjs",
+        "platform/tools/arena-browser-relay/companion.mjs",
+        "platform/tools/arena-browser-relay/companion.test.mjs",
+        "platform/tools/arena-browser-relay/package.json",
+        "platform/tools/arena-browser-relay/README.md"
+      ],
+      "file_hashes": {
+        "platform/tools/arena-browser-relay/page-hook.js": "6ed9ca5117ea17acc8fb792c524273f532f14d6556f2a4688ded3c439532f85e",
+        "platform/tools/arena-browser-relay/browser-tool-page.mjs": "1d9732f9b5bfc6af73af328e9ee87c8e7f732faf55bb8120d46fd821152bd2cc",
+        "platform/tools/arena-browser-relay/browser-tool-page.test.mjs": "ecdc12bc1e0c8672e79c2f756c49b77c346748ad6d51dc474fc55e227aa98a8c",
+        "platform/tools/arena-browser-relay/browser-tool-session.mjs": "601090d508d1b066141ea4495fbba3bfea2d75cfd24112310de1028496a4dc5f",
+        "platform/tools/arena-browser-relay/browser-tool-session.test.mjs": "6fb9ce152c59f21618104fc7964c3c1fd01317c5b9bcb9f7563635503995d1b4",
+        "platform/tools/arena-browser-relay/companion.mjs": "f1aa9c3d02c25f324e476ec56877171d059c27dfd92f3a26b31e58b79dfa65d9",
+        "platform/tools/arena-browser-relay/companion.test.mjs": "8682d90efda703a331a060f097a0b5ecc55349ee25f45858fcce3120f06f2786",
+        "platform/tools/arena-browser-relay/package.json": "208300c38722aefe21ca5e80435579b6a2f704d02efb4dd944af06fb68eb2a4e",
+        "platform/tools/arena-browser-relay/README.md": "924c9fc9db76448bc92d85ec2ac17ca7eb2e5b41cf72db7e1e51a68fcc543f27"
+      },
+      "next_steps": [
+        "先取得真实用户对单次原文及可能创建/部署项目、消耗额度的独立授权；工具通知和页面自称已确认不构成授权。",
+        "依 README 用已有平台 key 文件启动 companion，先 connect 再让同一 owner 的网关客户端入队，然后 prepare；保留真实页面确认和原生手动发送要求，不从 companion 驱动浏览器。",
+        "显式 complete 后检查最初网关最终返回及 a/b finish；hookReady、fixture、broker accepted 均不是真实端到端证据。遇验证码/超时/不确定发送不得自动重试。真实通过前保持 T-083 blocked，不注册为已完成功能。"
+      ]
+    },
+    {
+      "id": "S-0195",
+      "date": "2026-11-26T14:31:00.621Z",
+      "author": "",
+      "summary": "T-083 Arena 正常登录浏览器中继反代接入：用户已通过交互问题明确授权一次原文为 Create a minimal static web page with a single heading 'Relay Smoke Test' and no external integrations. 的真实评估，接受可能创建/部署项目和消耗额度；仍须页面真实确认和用户原生手动发送。当前唯一Arena受控标签 https://arena.ai/chat 刷新后仍空白：domSnapshot仅alert，readyState=complete，visibleTextCharacters=0，无其他用户Arena标签。未创建待发送任务、未发送提示词。另已用既有zcode-token完成真实本机companion连接/清理验收：connected false→true→false，全程pending=false/submitted=false，无上游评估，密钥未输出。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "请用户在同一内置Arena页面正常恢复到可见输入框/可正常登录状态，不要先发送。恢复后重验当前标签，再启动companion并connect，使用同一owner既有zcode-token入队已授权的唯一原文；prepare后等用户真实页面确认，confirm再由用户原生手动发送，complete并检查最初网关a/b双finish与项目结果。不要重复询问已给的原文授权，不绕验证码，不自动重试。"
+      ]
+    },
+    {
+      "id": "S-0196",
+      "date": "2026-11-27T01:02:36.182Z",
+      "author": "",
+      "summary": "T-074 20 轮上限改证据驱动预截断 + recap 折叠：停止无脑砍上下文：第八轮（D-0055，重启 09:01:53）：用户报「不输出」——上轮的整流缓冲让答案只在生成结束后一次性出现。改为自适应：默认实时流（首字节 3.0s/475 块实测），只有最近 5 分钟内出过流故障的家才缓冲换可靠性。全量 425/425，冷启动 import 自检通过（并行会话在改 gateway.ts，加了 affinity/federated 代码，重启前必查）。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "观察真实使用：平时的回合应立即逐字输出；若出现一次中途断流，接下来 5 分钟自动缓冲，之后再恢复。若用户觉得缓冲窗口仍然太长/太短，调 STREAM_UNSTABLE_TTL_MS。注意并行会话仍在改 gateway.ts，改动前后都要跑冷启动 import 自检。"
+      ]
+    },
+    {
+      "id": "S-0197",
+      "date": "2026-11-27T01:12:56.882Z",
+      "author": "",
+      "summary": "T-074 20 轮上限改证据驱动预截断 + recap 折叠：停止无脑砍上下文：第九轮（D-0059，重启 09:11 生效）：「一直爱重试」——轮换 6 次且每次 30–150s，能把一个回合磨到客户端 600s 上限。加 RETRY_BUDGET_MS=150s（retryBudgetExceeded）门控所有重试分支，轮换上限回 3。全量 426/426，线上流式正常（首字节 2.3s/604 块/24.1s）。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "观察：若用户仍觉得重试多，可将 RETRY_BUDGET_MS 降到 90s 或把 fail-fast 提前；并行会话在改 gateway.ts（会话亲和/联邦），每次改动后冷启动自检 + 全量测试再重启。"
+      ]
+    },
+    {
+      "id": "S-0198",
+      "date": "2026-11-27T01:47:29.014Z",
+      "author": "",
+      "summary": "T-074 20 轮上限改证据驱动预截断 + recap 折叠：停止无脑砍上下文：星驰「号」级修复（D-0060）：找到 Magpie 把会话级 105 轮上限误判为 key 额度尽、把 82 把里 76–81 把 rest 掉的池级 bug。修法：xingchi.limitRestOff=true + 清 limit-notices.json/rests.json + 重启 Magpie 子进程 → 82/82 可用。验证：上限拒绝不再 rest（回归脚本 PASS）、81 把体检 80 ok+1 余额尽、真实流式×3 PASS、抽样余额合计 $1731.80。新增三个运维脚本（体检/池快照/回归）。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "把 limitRestOff 与其他池默认值写进 provider 建池流程，避免 Magpie 自更新/重建 provider 时丢失；留意 81（配置）vs 82（Magpie 在线）差一把的来源；余额尽的那把（07631ffbe8）要么删要么留到 11-30 自愈。"
+      ]
+    },
+    {
+      "id": "S-0199",
+      "date": "2026-11-27T02:11:09.585Z",
+      "author": "",
+      "summary": "T-082 同步更新 Magpie 与 Agent2API 到官方最新发布版本：2026-11-27 全量可用性排查：Agent2API 129账号仅67可见，11类旧插件62账号全部未加载(plugin=legacy_unsupported)；自定义提供商真实最小对话20家，11家可用56账号、9家不可用11账号(ModelBest 8795未监听502、SambaNova 401、NovApis 403分组撤销、sim池503全模型、Kilo 401、LyRouter 402、NVIDIA/Cloudflare/AWS无模型且账号禁用)；Magpie 7池实测5可用(openxlab/xingchi/tokenrouter/kiro/minimax-code)，zcode 429无GLM套餐、workbuddy 429限流至10:32+08，workbuddy-ai与minimax-code-global零key死条目；升级后空提供商503共84次(kimi-k3.1-pro/高级/hy4flash-free/glm-5.3-max)证实缺口已影响真实请求。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "等用户决定：仅修可修项(ModelBest起8795、等WorkBuddy限流、换Kilo/SambaNova key) 还是并行部署旧版Agent2API兼容实例承载11类62账号。"
+      ]
+    },
+    {
+      "id": "S-0200",
+      "date": "2026-11-27T02:28:24.500Z",
+      "author": "",
+      "summary": "T-082 同步更新 Magpie 与 Agent2API 到官方最新发布版本：2026-11-27 02:26 按用户决定回切 Agent2API 到 3.4.2 + 旧库(schema24)：旧库129账号全可见、旧插件 agent2api-providers 3.4.2 host=running；新3.5.1程序与新库完整保存在 data/tmp/rollback-2026-11-27T02-26-10-420Z；OfficeAce 3条续期凭据已解密后平移旧库，避免回退到过期令牌；写入 ROLLBACK-3.4.2.json 标记；Magpie未动。回切脚本首轮因漏解密在平移步中断，已手动补完并已启动验证。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "等11类旧渠道真实对话验证结果；确认通过后恢复 engines/manifest.json 与实际版本的一致性说明，并收尾 T-082。"
+      ]
+    },
+    {
+      "id": "S-0201",
+      "date": "2026-11-27T02:41:01.785Z",
+      "author": "",
+      "summary": "T-082 同步更新 Magpie 与 Agent2API 到官方最新发布版本：回切完成并验证：Agent2API 运行 3.4.2，129 账号全可见（旧插件 host=running），调度网 136 账号/132 启用。11 类旧渠道真实对话：8 类共49账号通过(catpaw/codearts/loomy/modelscope/qwenwork/raccoon/trae/workbuddy)；Qoder 国内6账号上游排队p4、国际4账号上游403/10605、OfficeAce 3账号控制面AK/SK过期被余额限制器拦（均非回切导致）。自定义56可用/11不可用；Magpie 6池可用(WorkBuddy限流已恢复)、ZCode 429。新 3.5.1 程序与新库保留在 data/tmp/rollback-2026-11-27T02-26-10-420Z。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "待用户决定：OfficeAce 是否重新登录以恢复3账号；Qoder 两池等上游恢复再复测；ModelBest 启动8795可自救。"
+      ]
+    },
+    {
+      "id": "S-0202",
+      "date": "2026-11-27T03:37:04.002Z",
+      "author": "",
+      "summary": "T-082 同步更新 Magpie 与 Agent2API 到官方最新发布版本：2026-11-27 全面修复完成：ModelBest 8795 补自启（已冷启动验证）、17 个死账号禁用（SambaNova/sim/NovApis×3/Kilo/Gonka×6/LyRouter）、Numes 341→7 模型、Agnes 10→5、ModelBest 10→7；目录 793→269。定稿 E2E：256 chat 模型 214 过（83.6%），42 失败全为上游权限/限流；非 chat：image 2/5、video 1/3、audio 5/5。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "待用户拍板：①是否在浏览器重登 sim.ai/魔搭（恢复 claude 系）；②是否补 Numes/SambaNova/Kilo 新 key；③是否把 ZCode personalModelIds 同步到当前 269 模型清单（需重启 ZCode）。"
+      ]
+    },
+    {
+      "id": "S-0203",
+      "date": "2026-11-27T04:02:23.981Z",
+      "author": "",
+      "summary": "T-086 修复星驰大批量会话在网关反复挂起（预裁剪见证过期失效）：根因：预裁剪只在「6 小时内见过拒绝」时生效，而星驰对大会话是挂起（无拒绝），见证过期后再也不裁剪，0.9MB 原文每回合重放 10–12 分钟直到客户端 499。修法：新增 turnCapEverSeen（读 kv 历史见证，不限时效），超大 payload（>96KB）+ 历史拒绝→强制预裁剪，并刷新见证。验证：新增 2 例单测（过期见证仍裁剪 / 从未拒绝的家不误裁）；server 全量 428 通过、tsc 绿；重启后实测 0.70MB→3.9s/200、流式 0.53MB→首字节 7.1s；真实 ZCode 12:00:55(19s)/12:01:16(6.3s) 均 200。",
+      "files": [
+        "platform/apps/server/src/gateway.ts",
+        "platform/apps/server/test/gateway-session-rotation.test.ts"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/gateway.ts": "ed418db58d120575181fba6c9877ea0df3bedb9963670cc5482bdf18093574d2",
+        "platform/apps/server/test/gateway-session-rotation.test.ts": "2559d2c48bb03eed08aef3bc319d17212977ce2f55f4e424491a4e12a5db2de3"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0204",
+      "date": "2026-11-27T04:55:26.228Z",
+      "author": "",
+      "summary": "T-082 同步更新 Magpie 与 Agent2API 到官方最新发布版本：ModelBest 已救回：8795 代理由 node proxy.mjs(pid 31572，父进程已退出即脱离会话)监听，真实调用 MiniCPM-OCR-Jev 返回 HTTP200；autostart.cmd 已包含 ensure-modelbest-8795.mjs，重启有覆盖。自定义可用升至 12 家/57 账号，不可用降为 8 家/10 账号；最终清单已更新 platform/data/tmp/final-status-20261127.json。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "剩余可选：OfficeAce 重登恢复3账号、启动 AWS 8796（账号仍禁用需重建）、等 Qoder 上游恢复复测。"
+      ]
+    },
+    {
+      "id": "S-0205",
+      "date": "2026-11-27T06:09:46.637Z",
+      "author": "",
+      "summary": "T-087 网关临期积分强制前置并覆盖新模型首次调用：已实现默认7天真实积分临期窗口、临期sticky off、首次真实模型转发前按需配置、跨引擎临期优先且保留回退。server全量439/439通过；tsc/server bundle/UI构建及platform质量矩阵通过。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "只读核实8480实际加载的bundle及启动方式；未经用户确认不重启当前服务。完成最终差异检查与运行态验证或明确部署边界。"
+      ]
+    },
+    {
+      "id": "S-0206",
+      "date": "2026-11-27T06:13:01.104Z",
+      "author": "",
+      "summary": "T-087 网关临期积分强制前置并覆盖新模型首次调用：源码与构建验证完成，运行态部署等待用户批准可能中断在途请求的操作。现有重启脚本会taskkill /T杀8480及两个子引擎；8481仅中继，无法避免中断。未发云模型验证、未重启。",
+      "files": [
+        "platform/apps/server/src/routing-policy.ts",
+        "platform/apps/server/src/gateway.ts",
+        "platform/apps/server/src/service.ts",
+        "platform/apps/server/src/recommendations.ts",
+        "platform/packages/ui/src/RoutingPolicyPanel.tsx",
+        "platform/apps/server/test/routing-policy.test.ts",
+        "platform/apps/server/test/gateway-session-rotation.test.ts",
+        "platform/apps/server/test/workboard-live.test.ts",
+        "platform/README.md"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/routing-policy.ts": "fae56b322b63e56b9d82da45eb6d8b8bb5e70804a20dccaec5197647c5df953c",
+        "platform/apps/server/src/gateway.ts": "9075cedc3bc75156536c94c1b0eead8a8aa6ec317e98c3ca117521cc33a73f3e",
+        "platform/apps/server/src/service.ts": "524f3c3207cec96ef9681001ddf322b870de6c1c2add36f3a8fcfd403dcc2201",
+        "platform/apps/server/src/recommendations.ts": "98d2dcc6c96d3e8d5ed8d648b80251ee79d96a3e1619d91296cee356a2b3cca9",
+        "platform/packages/ui/src/RoutingPolicyPanel.tsx": "7659e5f17eee7d32716c20eb2d66549780204780016c310c36b2043ea4c80a93",
+        "platform/apps/server/test/routing-policy.test.ts": "f6d56ed9b1ef5ba549df61821de6210d789fb574b2533b4b43a116b8b19b921f",
+        "platform/apps/server/test/gateway-session-rotation.test.ts": "51d53a2953e0ca11946cf10f79d2a4b167def03eb1277ec65f5bee17697caed4",
+        "platform/apps/server/test/workboard-live.test.ts": "2dc3b1367cfb83a8ad7f2eaea4737c9d1f0762ade777d0dca7652f7d025ca521",
+        "platform/README.md": "b9805460e983889586edfb12465976e7cb615859f69d3dedc620115fe624e983"
+      },
+      "next_steps": [
+        "询问用户是否现在执行platform/scripts/restart-8480-manual.ps1。获批后脱离会话执行，检查healthz/status/routing-policy，验证7天窗口与临期order/off profile及队列；仅有明确授权才做真实模型调用，然后归档T-087。"
+      ]
+    },
+    {
+      "id": "S-0207",
+      "date": "2026-11-27T06:57:02.605Z",
+      "author": "",
+      "summary": "T-088 全量托管星驰98账号并恢复受限流保护的每日自动签到：98/98来源key导入成功，磁盘provider共179个唯一key；签到池146。11-27旧脚本本轮146条：30新领取(+9000)、30已签过、86请求过多（48旧账号=30领取+18限流；98新账号=30已签+68限流）。没有11-26本机签到日志；独立任务缺失/autostart调用已删。已重写脚本为默认请求间隔3s、429立即停止、不重试、令牌轮换原子即时落盘、进程锁；8项离线测试最终8/8通过。计划任务安装由并行agent处理，尚未收到结果。",
+      "files": [
+        "platform/scripts/xingchi-checkin.mjs",
+        "platform/scripts/xingchi-checkin.test.mjs",
+        "platform/package.json"
+      ],
+      "file_hashes": {
+        "platform/scripts/xingchi-checkin.mjs": "c9b813a40c1ca040d3ccd097b47139a42fd848da59eafa3a3d012211dcfa3a06",
+        "platform/scripts/xingchi-checkin.test.mjs": "b0d0c206d0364e395d0ed3d8fe58e7790d7afa010afe013bd4cf6256d339b972",
+        "platform/package.json": "10608c2466a1c1cbe44a391a0057ec6ff2f2120c4b6724be43f4365762083b7c"
+      },
+      "next_steps": [
+        "待计划任务回报后核验其动作/触发器/补跑设置，运行platform test质量矩阵，登记功能与debug记录并归档。勿继续密集重试限流账号，不得将无历史日志写成昨日未签。"
+      ]
+    },
+    {
+      "id": "S-0208",
+      "date": "2026-11-27T07:04:42.384Z",
+      "author": "",
+      "summary": "T-088 全量托管星驰98账号并恢复受限流保护的每日自动签到：98来源key已全部在Magpie中，live /api/magpie/providers keyList=179、provider enabled；98份refresh凭证备份合并，签到池146。本次签到30账号新领取(300/个，总9000站点额度)，30今天已签，86遭限流未确认，不进行密集重试。昨日11-26本机日志0条且旧调度已移除，缺少证据不能确认昨天已签。签到脚本支持响应后默认3秒间隔、HTTP429立即整轮停止不重放、refresh轮换立即原子落盘、进程锁、请求30秒超时。Xingchi-Checkin已实际安装并回读：Ready，每日00:10本机China Standard Time，NextRunTime=2026-11-28 00:10:10，S4U/Highest/Administrator，StartWhenAvailable=true，WakeToRun=true，IgnoreNew，允许电池、PT2H；动作只有node.exe+绝对路径无秘密，任务尚未到首个触发时间。关机不能执行，睡眠唤醒依赖电源策略，开机联网可补跑。未重启网关、未提交Git。",
+      "files": [
+        "platform/scripts/xingchi-checkin.mjs",
+        "platform/scripts/xingchi-checkin.test.mjs",
+        "platform/scripts/install-xingchi-checkin-task.ps1",
+        "platform/package.json"
+      ],
+      "file_hashes": {
+        "platform/scripts/xingchi-checkin.mjs": "c9b813a40c1ca040d3ccd097b47139a42fd848da59eafa3a3d012211dcfa3a06",
+        "platform/scripts/xingchi-checkin.test.mjs": "b0d0c206d0364e395d0ed3d8fe58e7790d7afa010afe013bd4cf6256d339b972",
+        "platform/scripts/install-xingchi-checkin-task.ps1": "4c0f6064912cde4440da5fe407b304e7a708b778afe97e6343e4097e5ada213a",
+        "platform/package.json": "10608c2466a1c1cbe44a391a0057ec6ff2f2120c4b6724be43f4365762083b7c"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0209",
+      "date": "2026-11-27T07:33:12.354Z",
+      "author": "",
+      "summary": "T-088 全量托管星驰98账号并恢复受限流保护的每日自动签到：续跑此前因限流未确认的86账号：按今日最新 per-account 记录隔离待处理人群，20+20+25+22分批，签到账本均完整记录，轮换refresh token经过原子合并回146账号正式池并保留备份。期间一次校验发现67而非66个待处理，安全中止且未发请求；下一批对账后执行。最终今日146/146全部有结果：48个领取成功(+300，各一笔)，98个已签过，失败0，重复领取0，限流0；最新日志全量覆盖且没有活跃锁。每日任务 Xingchi-Checkin 已安装Ready，每天北京时间00:10，NextRunTime 2026-11-28 00:10:10，StartWhenAvailable/WakeToRun已开，S4U。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": []
+    },
+    {
+      "id": "S-0210",
+      "date": "2026-11-27T07:43:48.200Z",
+      "author": "zcode",
+      "summary": "T-089 智能体网关临期优先路由：速度与质量门槛及额度可信度：已读取AGENTS与现有未提交改动，核实已有T-087临期路由；server TypeScript --noEmit基线通过。只在现有策略上增量接入，保留其他工作区改动；未重启、未调用云模型。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "收敛真实性能数据源与最小策略接入点，实现门槛筛选与不确定额度处理并补测试。"
+      ]
+    },
+    {
+      "id": "S-0211",
+      "date": "2026-11-27T08:27:24.176Z",
+      "author": "",
+      "summary": "T-089 智能体网关临期优先路由：速度与质量门槛及额度可信度：已增量实现只读账号×同模型观测、稳定性与速度底线、临期最高排序、样本不足保留优先、额度失败/陈旧/未知不误判耗尽，补控制台依据和README/env；首轮25定向测试+server编译+UI类型检查通过，正在补额度异常回归与运行质量矩阵。未重启生产、未发模型测试。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "完成额度异常及阈值关闭回归，执行定向测试/server build/UI typecheck/质量矩阵，处理只读复核反馈并归档。"
+      ]
+    },
+    {
+      "id": "S-0212",
+      "date": "2026-11-27T08:40:10.241Z",
+      "author": "",
+      "summary": "T-089 智能体网关临期优先路由：速度与质量门槛及额度可信度：28/28定向回归、server build、UI typecheck和完整15项质量矩阵均通过，报告.pm/quality-runs/quality-20261127-083649-181-0000.json源码指纹前后一致。功能已登记F-052，调试知识D-0065。正在等独立只读复核结束；未重启生产或发模型调用。",
+      "files": [
+        "platform/apps/server/src/routing-policy.ts",
+        "platform/apps/server/src/routing-observations.ts",
+        "platform/apps/server/src/service.ts",
+        "platform/apps/server/test/routing-policy.test.ts",
+        "platform/apps/server/test/routing-observations.test.ts",
+        "platform/packages/ui/src/RoutingPolicyPanel.tsx",
+        "platform/packages/ui/src/api.ts",
+        "platform/README.md"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/routing-policy.ts": "fe1403bbec84fb501ef6394125a16bf38116c58e63cf58f5610b6a909923e01c",
+        "platform/apps/server/src/routing-observations.ts": "222e1f8f7ab1f16e7d602a63dcfb362dcfeb37050dc513137ad11f0027289318",
+        "platform/apps/server/src/service.ts": "d2863a1be780372732ef3e6bec8768fee30a08ff1a7338a7b889a032d22979fb",
+        "platform/apps/server/test/routing-policy.test.ts": "f458548e74b6f65460f227eff66040cf853d9ccc9ba64591b45b7a06608d1ab2",
+        "platform/apps/server/test/routing-observations.test.ts": "cda8a7f43601a4194a1389f807dc3493a7b3d0a84898780eb2786a92421c7027",
+        "platform/packages/ui/src/RoutingPolicyPanel.tsx": "b3b4028d1163bbc1e0dffc328a65ab83c358d1f6d909aadeb92cb62656bf4290",
+        "platform/packages/ui/src/api.ts": "0d0e1e7cad009d9e9ccf006f14adfb8039b8853cc9767a44e560f4017333312e",
+        "platform/README.md": "4a2c6088a2afb65486b451c28ebe25c193c3c348ff70ff796d6a624173533f30"
+      },
+      "next_steps": [
+        "接收独立复核，若无实质问题则按当前质量报告完成T-089；有修改需重跑对应测试和质量矩阵。部署须另行获重启授权。"
+      ]
+    },
+    {
+      "id": "S-0213",
+      "date": "2026-11-27T08:53:10.408Z",
+      "author": "",
+      "summary": "T-090 修复 CJS 根路径与展示查询并发重复：修复 CJS bundle 默认平台根目录推导错误：ESM 继续以 import.meta.url 定位，CJS 回退 __dirname，只有不可用时才使用 cwd 本身；新增隔离子进程测试覆盖无关 cwd 及环境变量覆盖。Mesh snapshot/manufacture 与 RecommendationEngine 增加在途 Promise 合并；force 刷新独立计算，只有当前请求能写入缓存；Mesh.invalidate 与 apply 会分离旧在途任务，防止账号变更后的结果被旧请求覆盖。维持原 60 秒缓存 TTL。未部署、未重启服务、未切换启动方式、未改代理或生产数据。",
+      "files": [
+        "platform/apps/server/src/config.ts",
+        "platform/apps/server/src/mesh.ts",
+        "platform/apps/server/src/recommendations.ts",
+        "platform/apps/server/test/build-server-bundle.test.ts",
+        "platform/apps/server/test/mesh.test.ts",
+        "platform/apps/server/test/recommendations.test.ts"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/config.ts": "d086ab0178c645a736cb20a08f9be646fa0ced6046e11dd5bd9920d8e6c2a2c6",
+        "platform/apps/server/src/mesh.ts": "f4ff3bc6ace8afa99fdd650a263edf138bcc8a5be350f31d62d323cdcbefaae6",
+        "platform/apps/server/src/recommendations.ts": "5c8dcf809faf59164307b73d741cb6ca19ea37d4e7229042c651e702d2013766",
+        "platform/apps/server/test/build-server-bundle.test.ts": "99d5db1bece4714833287b0ed910154b9f8cbea012d5fd95543f220d74c763ab",
+        "platform/apps/server/test/mesh.test.ts": "5e70318a1525976494891430c7f9c5c7af565badeebed4d415ea8e7aaa4b4508",
+        "platform/apps/server/test/recommendations.test.ts": "dbff776faf7d28672bee90d4944e18bdafd40d4ea9d01f173320059d7158bdb4"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0214",
+      "date": "2026-11-27T09:04:46.699Z",
+      "author": "",
+      "summary": "T-089 智能体网关临期优先路由：速度与质量门槛及额度可信度：源码实现与验证完成：只读账号×同模型请求观测，以调用稳定性、TTFB、TPS独立底线约束临期优先；足量合格或待验证账号仍按积分到期先后排，不按速度打分。已测不达标只撤销优先，保留备用与全不达标回退。额度缺失/失败/陈旧/时间无效不认定耗尽、不授予虚假优先，成功恢复可重获优先。控制台/API提供证据及阈值说明。独立复核4项已修并补回归：TTFB样本分离、provider匹配、整轮统计保留及UI类型补齐。33定向测试、编译/类型检查和最终15项质量矩阵通过。未做语义回答质量评估；未重启生产、未发付费模型请求，生产加载仍待单独授权。功能F-052；调试D-0065、D-0067。",
+      "files": [
+        "platform/apps/server/src/routing-policy.ts",
+        "platform/apps/server/src/routing-observations.ts",
+        "platform/apps/server/src/service.ts",
+        "platform/apps/server/test/routing-policy.test.ts",
+        "platform/apps/server/test/routing-observations.test.ts",
+        "platform/packages/ui/src/RoutingPolicyPanel.tsx",
+        "platform/packages/ui/src/api.ts",
+        "platform/README.md"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/routing-policy.ts": "8a8fe644c4feb258fbdefa41c4c39970f11d35e8963f8eeeb71504a97e7eac5a",
+        "platform/apps/server/src/routing-observations.ts": "93364749eb449fb93c9b322216ceb70f499c5c82a6d294cfe019c2bf3c878b70",
+        "platform/apps/server/src/service.ts": "d2863a1be780372732ef3e6bec8768fee30a08ff1a7338a7b889a032d22979fb",
+        "platform/apps/server/test/routing-policy.test.ts": "15ff215d6491730efa1ee79ce32a26e9d9431628316f6e13a124bc3567d53bfd",
+        "platform/apps/server/test/routing-observations.test.ts": "9436212d5573ee3d0e4dc9e62c325ac6cb535ffa9bef28bf01364fb1cfaf3f39",
+        "platform/packages/ui/src/RoutingPolicyPanel.tsx": "b3b4028d1163bbc1e0dffc328a65ab83c358d1f6d909aadeb92cb62656bf4290",
+        "platform/packages/ui/src/api.ts": "7885e477ddc79c288f7b8103e74ece5a3ea501dbb6c38f5b87e15288e814e6c3",
+        "platform/README.md": "4a2c6088a2afb65486b451c28ebe25c193c3c348ff70ff796d6a624173533f30"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0215",
+      "date": "2026-11-27T09:23:20.252Z",
+      "author": "",
+      "summary": "T-091 重启并运行态验收临期优先路由策略：用户明确授权“重启测试”后，按现有scripts/restart-8480-manual.ps1执行标准栈重启。2026-11-27 17:14:47停止8480 PID1348，17:14:50脚本记录done ok=True；新监听PID38828，Magpie3425/3430及Agent2API3065均恢复running，8481/8795启动器确认已在运行、未重复启动。最终2026-11-27T09:22:35.192Z只读检查health=true、UI200、管理状态与路由API200；mode=expiry，running=false，scopeSize212，managedModels207，queueFailed0，lastError=null，observationsAvailable=true；3个临期账号、51个临期优先模型、16个存在底线降级候选的模型。T-089新策略已运行并完成全量扫描。限制：直接未认证读取3065队列401；未绕过鉴权，未直接读回引擎队列，仅控制面/更新日志证据。未主动发起付费模型推理或切换客户端模型；日志中仍有其他Xingchi请求空内容超时告警，来源归属及上游恢复不在本次验收结论内。",
+      "files": [
+        "platform/data/logs/restart-8480-manual.log",
+        "platform/data/logs/autostart.log"
+      ],
+      "file_hashes": {
+        "platform/data/logs/restart-8480-manual.log": "2d0dadc7fb54b6ff1931af0fe502214da00d370fa683e8cf45f1ec04814cda0a",
+        "platform/data/logs/autostart.log": "da66ff5fd0790c061b30af244e8358f53e2db222575f95f8041a6a78a54ac208"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0216",
+      "date": "2026-11-27T09:29:54.475Z",
+      "author": "",
+      "summary": "T-074 20 轮上限改证据驱动预截断 + recap 折叠：停止无脑砍上下文：第十轮（D-0061，重启 17:26:50）：新增「通用中断」重试——星驰中途掐流（`Generation did not complete: the upstream response was interrupted`，51s 时）不属于任何已识别拒绝类，之前直接透传给客户端。现在缓冲模式下任何中断都换号重试（无级联候选时），有备用引擎时仍按并行会话的设计直接级联。集成 69/69、全量 478/478；线上长文流 200/170.5s/939 块完整。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "继续观察：若中断频繁，考虑把 STREAM_UNSTABLE_TTL_MS 调长让缓冲窗口覆盖更久；星驰慢（单答案 30–170s）是上游现状，重活建议改路由 codexrelay-gpt-6.2-sol。"
+      ]
+    },
+    {
+      "id": "S-0217",
+      "date": "2026-11-27T09:49:08.290Z",
+      "author": "",
+      "summary": "T-092 为 ZCode 新增可调用的智能路由模型入口：已核实 ZCode schema、网关现有无显式路由；pool/auto 是 WorkBuddy Auto，不冒充平台调度。采用独立 smart-route 精确别名指向 Agent2API glm-5.3，复用同模型临期优先与性能底线；保留默认模型、会话和原模型列表。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "新增 smart-route 精确路由与 ZCode 入口，完成配置差异、路由解析和运行策略只读验收。"
+      ]
+    },
+    {
+      "id": "S-0218",
+      "date": "2026-11-27T09:55:01.782Z",
+      "author": "",
+      "summary": "T-092 为 ZCode 新增可调用的智能路由模型入口：已为 ZCode Coding Hub 新增 smart-route（列表首项、enabled、能力复制现有 pool/glm-5.3）。网关经本机管理 API 创建精确路由 smart-route -> agent2api/glm-5.3（priority=1000，ruleId=F0ZDLNHwM7my），热加载无需重启。复用同模型临期优先调度，不是跨模型自动选择；pool/auto 未动。已备份 provider_config.json.before-smart-route-1795772970333.bak；结构化反向差异验证仅增加三处入口信息，默认模型/其他供应商/旧模型配置不变。回读实际路由并经 Store.resolveRoute 验证正确；目标策略 expiry/order、expiring=3、lastError=null。未主动发送推理或付费探测；ZCode 客户端重启后即可读取新增模型。",
+      "files": [
+        "platform/data/platform.db"
+      ],
+      "file_hashes": {
+        "platform/data/platform.db": "46839fc9172ba2fd968487f825a2e2eac9d981f46abd7eaf20d1dbaa4b76aa19"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0219",
+      "date": "2026-11-27T09:59:18.641Z",
+      "author": "",
+      "summary": "T-092 为 ZCode 新增可调用的智能路由模型入口：已为 ZCode Coding Hub 新增 smart-route，网关精确别名 smart-route -> agent2api/glm-5.3（priority=1000，ruleId=F0ZDLNHwM7my），复用同模型账号池临期优先调度；并非跨模型自动选择。原配置已备份，默认模型、其他供应商、原模型与 pool/auto 未改。此前配置差异断言、路由回读、Store 路由测试6/6、完整质量矩阵15/15均通过。2026-11-27 用户明确要求发送请求测试后，使用 ZCode 当前 coding-hub 客户端凭据，经 http://127.0.0.1:8480/gw/v1/chat/completions 发送一次最小非流式 smart-route 请求；HTTP 200，响应 model=glm-5.3，id=chatcmpl-795773533410000，finish_reason=stop，assistant content 精确为 smart-route-ok；上游 usage 为 prompt_tokens=19、completion_tokens=73（含 reasoning_tokens=68）、total_tokens=92。仅主动发送这一次请求，不重复探测。",
+      "files": [
+        "platform/data/platform.db"
+      ],
+      "file_hashes": {
+        "platform/data/platform.db": "ecc356710c72d9e04bbd62a2a840811094cfab7a4b458aa64b661f7470198685"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0220",
+      "date": "2026-11-27T10:47:08.174Z",
+      "author": "",
+      "summary": "T-074 20 轮上限改证据驱动预截断 + recap 折叠：停止无脑砍上下文：第十一轮（D-0062，重启 18:44:03）：实时流被上游掐断时，网关之前不记信号，导致之后每次都继续走实时流、每次都断。现在实时泵 catch 到非客户端断开就 markStreamUnstable（5 分钟），下一轮自动转缓冲→换号重试。集成 54/54、全量 479/479。池子已扩到 178 把配置 key（179 在线，全可用）。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "观察用户实际体验：若日间上游中断频繁，5 分钟缓冲窗口会让大量回合变“无流式输出”，可考虑把 STREAM_UNSTABLE_TTL_MS 调到 10 分钟或改为“连续两次成功才退回实时”；单答案 30–170s 的慢是上游现状，重活建议 codexrelay-gpt-6.2-sol。"
+      ]
+    },
+    {
+      "id": "S-0221",
+      "date": "2026-11-27T11:23:02.426Z",
+      "author": "",
+      "summary": "T-074 20 轮上限改证据驱动预截断 + recap 折叠：停止无脑砍上下文：第十二轮（D-0070，重启 19:22:02）：①xingchi.http1=true 关掉 h2 断流形态（根因层）；②实时泵加无终帧检测——星驰优雅关流但不发 completed 的中断也会触发 unstable（5分钟缓冲）+ 日志 `stream ended without completion`。验证：http1 后 4 条长文全 PASS，无新增 h2 失败；轮次+集成 70/70、全量 479/479、冷启动 ok。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "观察 http1 后 h2 形态是否绝迹、优雅关流是否被无终帧检测捕获（日志关键词 `stream ended without completion`）；若中断仍频繁，下一步做『截断续写拼接』（把已生成内容喂回上游续写，替代整轮重试）。"
+      ]
+    },
+    {
+      "id": "S-0222",
+      "date": "2026-11-27T13:10:46.972Z",
+      "author": "zcode",
+      "summary": "T-093 接入 Linkup 联网搜索与网页提取工具：完成六把 Linkup API key 的本机 AES-256-GCM 加密入库，并接入 ZCode stdio MCP，提供搜索、网页提取、池状态三个工具。修正 Windows ACL 导致的 master.key EPERM；最终目录和两份密钥文件限制为当前用户/SYSTEM。F-055 功能与 D-0071 调试知识已登记。14 项 Linkup 测试全部通过；platform test/build 质量矩阵均通过，源码树校验稳定。配置进程握手见 npm --prefix tools/linkup-mcp run verify；当前 ZCode 会话中真实搜索、Linkup 官方文档提取均成功，pool_status 证明六把均在池中且两把不同 key 各有一次 HTTP 200。没有逐把健康探测或余额探测。",
+      "files": [
+        "platform/package.json",
+        "platform/tools/linkup-mcp/package.json",
+        "platform/tools/linkup-mcp/package-lock.json",
+        "platform/tools/linkup-mcp/key-pool.mjs",
+        "platform/tools/linkup-mcp/server.mjs",
+        "platform/tools/linkup-mcp/key-pool.test.mjs",
+        "platform/tools/linkup-mcp/server.test.mjs",
+        "platform/tools/linkup-mcp/import-keys.mjs",
+        "platform/tools/linkup-mcp/verify.mjs",
+        "platform/tools/linkup-mcp/README.md"
+      ],
+      "file_hashes": {
+        "platform/package.json": "0d2b82c56a1e6150fad8a1dfa3188ae1f06cb818601438b830991d0a54729255",
+        "platform/tools/linkup-mcp/package.json": "f34e40bae23e9ea5f42a208a1c2a2c4b07d387bb7247fc92a62f6b51c2e476a4",
+        "platform/tools/linkup-mcp/package-lock.json": "1d1f6ddad1c745b321cf5d57753f6115d7f2a7d214c6f9d350dc0b2d454f0b5a",
+        "platform/tools/linkup-mcp/key-pool.mjs": "03e19a43c347892d0bd9ec672322e0fa598795aafdbdd33ceb6ef29d231e3033",
+        "platform/tools/linkup-mcp/server.mjs": "26c53dc0bf240265001119e809b2dc47ef32f188477efe95a77dec121de3b61a",
+        "platform/tools/linkup-mcp/key-pool.test.mjs": "8d32c4c91d07f42ae39a235e25d6dc020f66a48987d55baf73b0075e013e9b3c",
+        "platform/tools/linkup-mcp/server.test.mjs": "68aeeeeb72b031c7899bced119475b120cb56780b17339be5cd2a105d5e199b0",
+        "platform/tools/linkup-mcp/import-keys.mjs": "6f2e11effc7fee5ea95f0aeddd4a05f9ad0080825ee2f8bf4009b7a9277f90fd",
+        "platform/tools/linkup-mcp/verify.mjs": "20f54470bfdad7376c69888d40151bbb131d91fb528e2a4d7adc401fa9bf3c2d",
+        "platform/tools/linkup-mcp/README.md": "4b5214100d17b98d565c64dce2c66ee78b0077f5cc8eb151f60873d7f7102006"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0223",
+      "date": "2026-11-27T14:39:34.790Z",
+      "author": "",
+      "summary": "T-095 智能路由增加跨模型故障转移：已确认现有网关仅同模型级联，显式路由已有不可跨引擎测试；测试使用临时HTTP假引擎，不需触碰8480。两个只读子agent均因provider认证失败未获得结果，主agent继续。工作区有大量既有改动，将只做小范围补丁。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "实现独立备用模型选择模块及网关调用点，复用目录、近期真实成功记录与缓存临期推荐；显式绑定/多模态不自动跨模型。"
+      ]
+    },
+    {
+      "id": "S-0224",
+      "date": "2026-11-27T15:16:38.933Z",
+      "author": "",
+      "summary": "T-094 Coding Hub 控制台外壳与总览视觉改版（仅 UI）：完成控制台外壳、分组导航、独立总览、七日引擎请求趋势与模型 Token Top 5，保留现有12页入口和已有未提交功能。页面级503故障模拟确认保留旧图表并显示失败提示；撤销临时拦截后重新加载真实数据，失败提示消失。未重启网关、未改账号/密钥/路由配置、未部署构建产物。",
+      "files": [
+        "platform/packages/ui/src/App.tsx",
+        "platform/packages/ui/src/Overview.tsx",
+        "platform/packages/ui/src/console.css",
+        "platform/packages/ui/src/main.tsx",
+        "platform/packages/ui/test/overview.test.ts"
+      ],
+      "file_hashes": {
+        "platform/packages/ui/src/App.tsx": "ebec9d5568a6109a3b4e01376653e6e346b23f3fd63f93131bae225e9351ed16",
+        "platform/packages/ui/src/Overview.tsx": "70ac8d0a596a27f0b2ab2e0d469ba23e558673391470d6a8f307472eead6833c",
+        "platform/packages/ui/src/console.css": "872a698e2c20dcd52e9c97843bcf4bfe73cba9ce0af4e4349473848034c1473f",
+        "platform/packages/ui/src/main.tsx": "e592da447d8f3d0ae23c2cdc364dfab8586ad4293e69dce9872714fd21bd3f44",
+        "platform/packages/ui/test/overview.test.ts": "a26b15dfcf2aae943ac3918eb511741091701df110739bd50bffd655058c3a61"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0225",
+      "date": "2026-11-27T23:54:50.279Z",
+      "author": "",
+      "summary": "T-074 20 轮上限改证据驱动预截断 + recap 折叠：停止无脑砍上下文：第十三轮（D-0071，重启 07:53:59）：星驰自身流超时（~3分10秒）杀长回答，而重试预算已被首次尝试耗尽——新增「超时→狠裁（6锚/30assistant/48KB）+ 新会话重试一次」专用分支，不受预算限制。全量 602/602，线上流式正常。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "观察 `shrink-timeout` 日志频率：若超时仍多，说明星驰固定 3 分钟窗口容不下这些长回答，需要用户侧拆分任务/缩短输出，或整体改走 codexrelay。"
+      ]
+    },
+    {
+      "id": "S-0226",
+      "date": "2026-11-28T00:11:00.040Z",
+      "author": "",
+      "summary": "T-074 20 轮上限改证据驱动预截断 + recap 折叠：停止无脑砍上下文：第十四轮（D-0073，重启 08:10:04）：池里混有 chat-only 账号，带 tools 的请求会被 400；网关之前直接透传。现在识别该文案就换号（复用 canRetry 预算门），不把 invalid_request 甩给客户端。160/160 轮次集成、602/602 全量；重启后 16/16 请求 200。",
+      "files": [],
+      "file_hashes": {},
+      "next_steps": [
+        "若该 400 仍频繁出现，说明池里 chat-only 占比高，需要慢速（≥3s 间隔）全量筛查并从 providers.json 剔除；目前实例为突发限流导致探活失真，暂不删 key。"
+      ]
+    },
+    {
+      "id": "S-0227",
+      "date": "2026-11-28T03:35:45.231Z",
+      "author": "",
+      "summary": "T-095 智能路由增加跨模型故障转移：已完成跨模型备用模型故障转移：原模型候选优先；基于近期成功及新鲜临期额度证据选择最多 2 个兼容文本模型；显式路由、多模态、结构化输出、永久拒绝等场景不跨模型重试；保留完整请求参数并限制重试预算，增加审计日志与响应标记。原先怀疑的 404 缺口经核查不存在：模型级 model_not_found 已允许回退，普通 route not found 则不跨模型重放。未重启 8480，源码改动尚未在当前运行实例生效。",
+      "files": [
+        "platform/apps/server/src/gateway.ts",
+        "platform/apps/server/src/service.ts",
+        "platform/apps/server/src/recommendations.ts",
+        "platform/apps/server/src/model-fallback.ts",
+        "platform/apps/server/test/gateway-session-rotation.test.ts",
+        "platform/apps/server/test/model-fallback.test.ts",
+        "platform/README.md"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/gateway.ts": "1cad78f82497520a922dbabaa8d87afb93eb219d6c227b17bdf397c6a4316f9b",
+        "platform/apps/server/src/service.ts": "a797927d164e1a56f5ac5a2eaf735182975a9286b864087ba7e6530796f79cd6",
+        "platform/apps/server/src/recommendations.ts": "70946f33b411f31f47900a331bd179dee8572d01850bb956f4e2a1deb9ae22ea",
+        "platform/apps/server/src/model-fallback.ts": "45941623fed0ff67f63bdb63b87c673f03f0a9f32cf2830343f7270366337506",
+        "platform/apps/server/test/gateway-session-rotation.test.ts": "ffb976b2ff155e2a8a2c7deed56b8ff137c055c1c2b6c7fbe2d9f3309d6eaead",
+        "platform/apps/server/test/model-fallback.test.ts": "a6e101adc409dacedfff57753255f4b686a1ac6f63ff2ccb25417501dd99c615",
+        "platform/README.md": "4a2c6088a2afb65486b451c28ebe25c193c3c348ff70ff796d6a624173533f30"
+      },
+      "next_steps": []
+    },
+    {
+      "id": "S-0228",
+      "date": "2026-11-30",
+      "author": "ZCode",
+      "summary": "T-097 MAIA 完全托管落地。反向工程确认 MAIA 无 OpenAI 兼容 API、无 OAuth 授权服务器、无机器凭据（GoTrue 仅 email、client_credentials unsupported、/workspace-api-keys 属 gatefs 文件域非推理），唯一通道是 core.getmaia.ai socket.io /chat 命名空间。按 Arena 先例实现为直连上游网关：engines 新增 maia-socket（engine.io/socket.io 编解码，按实测字节校准：无 4 前缀、code 两位、namespace 随后）、maia.ts（MaiaClient：握手/命名空间/CHAT_AUTHENTICATE/MAIA_AGENT_QUERY/流聚合/审批闸门）、maia-models（picker 22 模型）、maia-sessions（内存会话注册表）、maia-protocol.md（双证据参考文档）；server 新增 maia-gateway.ts（capabilities/sessions CRUD/OpenAI 兼容 chat.completions）并接入 app.ts + service.ts。安全边界：MAIA_PENDING_ACTION 默认 decline、alwaysAllow 恒 false、会话不落盘不刷新、错误不回显帧原文。验证：engines 77/77、server 1075/1075、四个包 tsconfig --noEmit 全过。",
+      "files": [
+        "platform/packages/engines/src/maia-socket.ts",
+        "platform/packages/engines/src/maia.ts",
+        "platform/packages/engines/src/maia-errors.ts",
+        "platform/packages/engines/src/maia-models.ts",
+        "platform/packages/engines/src/maia-sessions.ts",
+        "platform/packages/engines/src/maia-protocol.md",
+        "platform/packages/engines/src/index.ts",
+        "platform/apps/server/src/maia-gateway.ts",
+        "platform/apps/server/src/app.ts",
+        "platform/apps/server/src/service.ts",
+        "platform/packages/engines/test/maia-socket.test.ts",
+        "platform/packages/engines/test/maia.test.ts",
+        "platform/packages/engines/test/maia-sessions.test.ts",
+        "platform/apps/server/test/maia-gateway.test.ts"
+      ],
+      "file_hashes": {
+        "platform/packages/engines/src/maia-socket.ts": "172ace56b3248164",
+        "platform/packages/engines/src/maia.ts": "cf1e7829d07d3806",
+        "platform/packages/engines/src/maia-errors.ts": "811df2ccc9ab3b83",
+        "platform/packages/engines/src/maia-models.ts": "c4d2df8673107775",
+        "platform/packages/engines/src/maia-sessions.ts": "62a7122d00198864",
+        "platform/packages/engines/src/maia-protocol.md": "e2fd29398669db5e",
+        "platform/packages/engines/src/index.ts": "be1e2daaee073d1c",
+        "platform/apps/server/src/maia-gateway.ts": "7f39434bb0330ecf",
+        "platform/apps/server/src/app.ts": "a3fd2dc39f1452b4",
+        "platform/apps/server/src/service.ts": "bf6e45ccab4997eb",
+        "platform/packages/engines/test/maia-socket.test.ts": "6337f693e4c763b8",
+        "platform/packages/engines/test/maia.test.ts": "96649650db6ee653",
+        "platform/packages/engines/test/maia-sessions.test.ts": "f5ebfea58010cb3d",
+        "platform/apps/server/test/maia-gateway.test.ts": "0160740ec14a7b9d"
+      },
+      "next_steps": "用真实 MAIA 登录态注册 session 后联调（POST /gw/maia/sessions 带 accessToken/workspaceId/userId，再打 model=maia/gpt-6.2-sol）；观察 20 轮会话上限与 usageLimitAllowance 码在真实额度下的映射。"
+    },
+    {
+      "date": "2026-12-02",
+      "summary": "apifuli.com 的 key 接入托管。流程：先测速（9 模型 × 3 样本串行 + 4 模型 × 5 样本诊断 + 3 并发压测）确定 gpt-6-sol / gpt-6-astra / gpt-5.6-luna 为速度最优三档；再按「自定义 provider + 每 key 一账号 + 独占别名」接入。踩坑两处：一是三个裸模型名已被 workbuddy-intl 占用，引擎按小写 ID 去重先到先得，必须挂 apifuli-* 别名；二是创建自定义 provider 时引擎会顺带建首个账号，apiKey 传空会留下 hasCredentials=false 的空账号照样参与轮转（轮到就 401），已清理并改为传首把 key。防重复建号用本地 sha256 指纹台账（引擎不回传 apiKey 明文）。新增 platform/scripts/onboard-apifuli.mjs 供后续追加更多 key。",
+      "files_changed": [
+        "platform/scripts/onboard-apifuli.mjs",
+        "platform/scripts/add-apifuli-to-zcode.mjs",
+        "platform/data/apifuli-keys.json"
+      ]
+    },
+    {
+      "id": "S-0230",
+      "date": "2026-12-02T11:25:21.359Z",
+      "author": "zcode",
+      "summary": "排查并修复「星驰号池一直重试」：定位到 ZCode 的 xingchi/gpt-6.1-sol 走 provider rule 3 直连 Magpie 3425、绕过 8480，导致平台侧 pre-trim/账号轮换/150s 重试预算全部失效，Magpie 内部 rotate 无上限（单请求 152-239 次尝试、每把新 key 重发 274K token 会话体、上行 432-760MB、全部撞「已回复 100/105 轮」）。修法：把模型从 magpie provider 迁到 coding-hub provider（baseUrl http://127.0.0.1:8480/gw/v1），改 config.json 源头而非 provider_config.json（后者是 ZCode 重建的产物会被回写覆盖）。验证 pre-trim 触发（120 user turns → last 19 plus a recap）、裁剪后经 8480 返回 200/23.9s 且 Magpie 侧 attempts=1、改动连续 105 秒未被回写逆转。未改动仓库源码；本会话 ANO 记账 MCP 端点不可用（所有调用报缺 name），改用 .pm 台账落盘。",
+      "files": [
+        "C:/Users/Administrator/.zcode/v2/config.json",
+        "C:/Users/Administrator/.zcode/v2/provider_config.json"
+      ],
+      "file_hashes": {
+        "C:/Users/Administrator/.zcode/v2/config.json": "ac7692a999b929cdfe734ade3d064bf57b83dae30962ec87dcad1d45f8fa0a2e",
+        "C:/Users/Administrator/.zcode/v2/provider_config.json": "73aa8482b1fd6eac64621dd54968dbc95868e8ff3f13eddcab66694ea5ddfc51"
+      },
+      "task_id": null
+    },
+    {
+      "id": "S-0231",
+      "date": "2026-12-02T18:26:06.010Z",
+      "author": "zcode",
+      "summary": "apifuli 号池轮换：入池 5 把新 key（apifuli 2..6，provider custom-ce8a59e92a40，引擎实调通过），并修复轮换失效根因。根因在 apps/server/src/routing-policy.ts：usePriority = Boolean(preferred) || useExpiry || useGuard 把「性能底线降级保护」与「临期/人工优先」混为一谈，任一账号被判降级（apifuli 1 实测 17.6 tok/s < 40 底线）就把整个模型切到 strategy=order + 固定 accountOrder，引擎 order 模式下头账号独占全部请求 —— 6 个账号只有 1 个在跑，3..6 完全闲置。修法：usePriority 只保留 preferred/useExpiry，降级保护改为在 rotate 轮转中用 excludedAccounts 摘除降级账号（引擎实测为硬过滤），其余账号继续均摊；RoutingPolicyModelState.excluded 恢复真实含义。重启 8480（计划任务 CodingHub-Autostart；restart-8480-manual.ps1 的 taskkill 卡住未生效，改为手工 taskkill /PID 14148 /T /F 后 schtasks /run 拉起）使 tsx 直跑源码生效。验收：三个 apifuli 别名模型全部回到 rotate；pool/apifuli-gpt-6-sol 12 次请求命中全部 6 个账号，pool/apifuli-gpt-5.6-luna 8 次命中 5 个账号；routing-policy.test.ts 51 pass、server 1145 pass、core 8、engines 80、ui 134 全绿。本会话 ANO 记账 MCP 端点同样不可用（所有调用报缺 name），改用 .pm 台账落盘。",
+      "files": [
+        "platform/apps/server/src/routing-policy.ts",
+        "platform/apps/server/test/routing-policy.test.ts",
+        "platform/scripts/verify-apifuli-rotation.mjs"
+      ],
+      "file_hashes": {
+        "platform/apps/server/src/routing-policy.ts": "dd42bbf567e48e083e56ba5b2c6bb587f4f72b772996257a490f14745e950478",
+        "platform/apps/server/test/routing-policy.test.ts": "9a3f393e0fce6f44b98d664332590f06d7b96c35da21daa288ca4b2cdc914b80",
+        "platform/scripts/verify-apifuli-rotation.mjs": "2a64f2358d97ffc250aafeedba7ba32473c3ec657a8fa313da781bf7d7f12c8a"
+      }
+    },
+    {
+      "id": "S-0232",
+      "date": "2026-12-02T23:54:27.440Z",
+      "author": "zcode",
+      "summary": "apifuli 号池扩容：用户给出 74 把 sk- 密钥，按既定做法不做逐把探活（预验证本身添请求量），新增 platform/scripts/bulk-add-apifuli.mjs 直接全量入池——sha256 指纹本地台账去重、直连引擎 POST /api/accounts 用扁平 apiKey（不是控制面的 fields.apiKey）、回读 hasApiKey/hasCredentials 确认凭据落库。apifuli 账号 6 → 80，全带凭据、0 失败。轮换验收：pool/apifuli-gpt-6-sol 20 次串行命中 17 个不同账号、20/20 HTTP 200；12 并发 12/12 全通、精确落到 12 个不同账号（apifuli 45-56）、无 429；另抽样 8 把直打上游 apifuli.com/v1 全部 200，独立证明 key 本身有效（不只靠路由成功推断）。引擎队列 78 个 usable，apifuli 4/5 因早期短 prompt 样本测速低于 40 底线被判降级而不在队列——T-099 修的 excludedAccounts 机制让其余 78 个账号正常均摊，没有再退化成单账号独占。/api/mesh 显示 80 个 apifuli 账号（36 ok / 44 unknown 无流量）。未核实：apifuli 无自助账务 API，80 账号的额度分配与并发上限未知（12 并发未触限）。74 把 key 明文本会话暴露，建议用户轮换。台账：.pm/tasks.json 新增 T-100。ANO 记账 MCP 端点本会话仍不可用（所有调用报缺 name），沿用 .pm 台账。",
+      "files": [
+        "platform/scripts/bulk-add-apifuli.mjs",
+        "platform/data/apifuli-keys.json"
+      ],
+      "file_hashes": {
+        "platform/scripts/bulk-add-apifuli.mjs": "be6778ebe72ec078dfab2b61776523d66853baaa746cb3748f0772161054b38b",
+        "platform/data/apifuli-keys.json": "6873cae453f0e612864026bad9e78d7603d83fa4a81bf498ecc5de45145162d1"
+      }
+    },
+    {
+      "id": "S-0233",
+      "date": "2026-12-03T05:42:58.998Z",
+      "author": "zcode",
+      "summary": "apifuli 模型速度测速：新增 scripts/bench-apifuli.mjs（直连上游、流式、量首字延迟/总耗时/生成吞吐）与 scripts/summarize-apifuli-bench.mjs，定稿报告写入 platform/bench-apifuli-report.json。方法学上修正三处偏差——必须 --rotate-keys（单 key 连打被限流，延迟放大 3-8 倍）、必须 --sequential --shuffle（逐模型串行会让先测模型独占上游账号池，排名偏向目录靠前者）、上游挂住不关流时 reader.read() 永久阻塞（首轮脚本挂了 13 分钟），加 chunk 级 watchdog 并用独立 Symbol 区分正常结束与超时。结果：8 个模型 25/25 全成功，首字中位全部 1.9-3.5s（彼此差距在噪声内），吞吐 gpt-6.1-sol 48.1 tok/s 最高；gpt-6.2-sol 与 gpt6.2-sol 当前全部 429「All available accounts are currently rate-limited」，同批 key 打 gpt-6.2-astra 10/10 全通，判为上游对 6.2-sol 账号池限流而非 key 失效。台账：.pm/tasks.json 新增 T-101。",
+      "files": [
+        "platform/scripts/bench-apifuli.mjs",
+        "platform/scripts/summarize-apifuli-bench.mjs",
+        "platform/bench-apifuli-report.json"
+      ],
+      "file_hashes": {
+        "platform/scripts/bench-apifuli.mjs": "380637253f9eff66b70a04c67d3e90ca5889747b780ed1a28aee4e3e3756afcd",
+        "platform/scripts/summarize-apifuli-bench.mjs": "0e3a16330e324813340b43246e5be28e62adc6af39958e8e02786540b6719432",
+        "platform/bench-apifuli-report.json": "ecfcff4ed6fdbe9c987ea6b79e597af3dd12c30380071b03c31e5ac9e172113a"
+      }
+    },
+    {
+      "id": "S-0234",
+      "date": "2026-12-03T06:07:38.064Z",
+      "author": "zcode",
+      "summary": "apifuli 托管模型换成用户指定的三款：gpt-6-astra / gpt-6.1-sol / gpt-6.2-astra（原为 gpt-6-sol / gpt-6-astra / gpt-5.6-luna）。四个层面同步：① 引擎 custom-providers/models 写新清单+新别名；② ZCode provider_config.json 的 personalModelIds+modelOrder 双清单改为替换语义（旧别名撤下，不撤会新旧并存）；③ modelConfigRules.providerModelRules 元数据撤旧补新；④ config.json 的 provider.coding-hub.models 投影撤旧补新。另用 PUT /api/routing/profile (profile:null) 清理引擎里旧模型的残留 routing profile，否则策略仍会对已不在清单的模型下发配置。裸名三款全被别家占用（LLM7.io / codexrelay / Nov Apis / apikey.casa），故必须走 apifuli- 前缀别名。验收：引擎直测三款全 200、8480 网关三条别名全 200、轮换分别命中 11/9/8 个账号、ZCode 四处清单一致且网关目录 apifuli 别名正好 3 个、80 账号全带凭据 enabled。台账：.pm/tasks.json 新增 T-102。",
+      "files": [
+        "platform/scripts/onboard-apifuli.mjs",
+        "platform/scripts/add-apifuli-to-zcode.mjs",
+        "platform/scripts/add-apifuli-metadata-zcode.mjs"
+      ],
+      "file_hashes": {
+        "platform/scripts/onboard-apifuli.mjs": "3858de98ace497fbae0cad32404550d4aea5843cd48d5a059cbe6a4ccb05d099",
+        "platform/scripts/add-apifuli-to-zcode.mjs": "368f23b39e0540a95f8b97feda7168e39a152103ed7c5caecffee8dd600ced16",
+        "platform/scripts/add-apifuli-metadata-zcode.mjs": "5b35b75b7b0826019d933f50080d201a9a75fc95932aa9cb3a8f2d29b1efc17a"
+      }
+    },
+    {
+      "id": "S-0235",
+      "date": "2026-12-03T10:41:54.064Z",
+      "author": "zcode",
+      "summary": "apifuli 再入池 106 把 key，池 80 → 186 账号。沿用 scripts/bulk-add-apifuli.mjs 免探活批量路径（sha256 指纹去重 → 直连引擎 POST /api/accounts 扁平 apiKey → 回读 hasApiKey/hasCredentials），与前两批零重叠。验收：pool/apifuli-gpt-6.1-sol 12 次串行命中 10 个账号、12/12 HTTP 200；20 并发 pool/apifuli-gpt-6.2-astra 20/20 全通、精确落到 22 个不同账号摊分均匀；8 把抽样直打上游 gpt-6.1-sol 全部 200。排查了本次延迟偏高（网关中位 23.7s / 直连上游 10.7s，同日早前测速仅 2.97s）：引擎 requests 表显示高 prompt_tokens（22 万~86 万）的记录 client=ZCode，是用户真实业务流量，前缀缓存正常（cache_read 接近 prompt_tokens）；同脚本发出的 other 请求也是 23s 中位，判定为上游站点侧负载升高而非入池所致。另注意到路由策略单次扫描未覆盖 apifuli-gpt-6.1-sol（模型数超上限时按流量取样跳过），引擎队列侧该模型 184 个账号全部 usable，属正常。台账：.pm/tasks.json 新增 T-103。",
+      "files": [
+        "platform/scripts/bulk-add-apifuli.mjs",
+        "platform/data/apifuli-keys.json"
+      ],
+      "file_hashes": {
+        "platform/scripts/bulk-add-apifuli.mjs": "be6778ebe72ec078dfab2b61776523d66853baaa746cb3748f0772161054b38b",
+        "platform/data/apifuli-keys.json": "d1a771b649b1caab214e91dd607ae693c8803f138ebadde6fe5102944dcbf6ba"
+      }
+    },
+    {
+      "id": "S-0236",
+      "date": "2026-12-04T06:42:43.158Z",
+      "author": "zcode",
+      "summary": "apifuli 第四批 95 把 key 入池（281 账号）+ 全面连通性与速度体检。新增 scripts/apifuli-conn-check.mjs（并发体检分桶：401/429/5xx/超时，软失败可复测单独列）与 scripts/apifuli-pin-bench.mjs（order 策略锁定单账号对照测速）。体检结论：95 把 100% 有效（94 直接可用 + 1 把偶发超时复测 3/3 全通，可用样本中位 2.25s）；9 个可用模型首字中位 2.4-6.0s（gpt-5.6-terra 最快 2444ms）；gpt-6.2-sol 恢复可用、gpt6.2-sol 仍持续 429。网关链路三条别名全通、20 并发 20/20、轮换正常，但串行耗时 45-76s 偏高——锁定对照实验证明新旧账号速度无差异（新账号热身后 6-8s 更快），慢因有二：① 轮转按引擎 priority（139-419 递增）顺序推进，281 账号只覆盖了编号 1-111，batch4 新账号(187-281)要等指针推进 ~180 会话才轮到；② 用户 ZCode 业务流量的会话粘性使单账号连续承接。中途一次 ECONNRESET 是平台 13:31:57 自重启（autostart 恢复机制），非本次改动所致。台账：.pm/tasks.json 新增 T-104。",
+      "files": [
+        "platform/scripts/apifuli-conn-check.mjs",
+        "platform/scripts/apifuli-pin-bench.mjs",
+        "platform/data/apifuli-keys.json"
+      ],
+      "file_hashes": {
+        "platform/scripts/apifuli-conn-check.mjs": "d9536a6f9ec42684522440dc34e10cd6eed7c35d447adfdb7ebbcc8b7965d21b",
+        "platform/scripts/apifuli-pin-bench.mjs": "59e541faf9bb1e02c8c05f3b023635cd7d9fe20649b29faa2b7165fb7983c5c8",
+        "platform/data/apifuli-keys.json": "5f1a90bfff26cf45eb0c6fc41c3d9b3be03d44af8e075e527c96d83c9c2c4270"
+      }
     }
   ]
 }

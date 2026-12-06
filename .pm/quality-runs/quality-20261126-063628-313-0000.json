@@ -1,0 +1,180 @@
+{
+  "schema_version": 2,
+  "run_at": "2026-11-26T06:36:28.313Z",
+  "ok": true,
+  "reported_ok": true,
+  "execute": true,
+  "evidence_level": "tests_observed",
+  "environment": {
+    "platform": "win32",
+    "arch": "x64",
+    "node": "v24.14.0"
+  },
+  "source": {
+    "before": {
+      "algorithm": "sha256-tree-v1",
+      "sha256": "e080f7fbd31b267947f701e092b72aec5ce958f3388c4d407c7fce2f7fc5eea6",
+      "files": 199,
+      "bytes": 1993346
+    },
+    "after": {
+      "algorithm": "sha256-tree-v1",
+      "sha256": "e080f7fbd31b267947f701e092b72aec5ce958f3388c4d407c7fce2f7fc5eea6",
+      "files": 199,
+      "bytes": 1993346
+    },
+    "stable": true
+  },
+  "results": [
+    {
+      "unit_root": "F:\\token管理工厂\\platform",
+      "kind": "test",
+      "command": "C:\\Program Files\\nodejs\\node.exe",
+      "args": [
+        "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js",
+        "run",
+        "test"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "signal": null,
+      "duration_ms": 684,
+      "output_truncated": false,
+      "output_summary": {
+        "stdout_bytes": 785,
+        "stderr_bytes": 0,
+        "output_sha256": "5d1385d41162bd875d223e5b1786582a5332fe506db707535d06da53b63537ac",
+        "tests": 6,
+        "passed": 6,
+        "failed": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0,
+        "coverage": null,
+        "counter_source": "node_test_summary",
+        "evidence_level": "tests_observed"
+      },
+      "error": ""
+    },
+    {
+      "unit_root": "F:\\token管理工厂\\platform\\apps\\server",
+      "kind": "test",
+      "command": "C:\\Program Files\\nodejs\\node.exe",
+      "args": [
+        "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js",
+        "run",
+        "test"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "signal": null,
+      "duration_ms": 1980,
+      "output_truncated": false,
+      "output_summary": {
+        "stdout_bytes": 31149,
+        "stderr_bytes": 0,
+        "output_sha256": "fe7a8203f0f00d4d36c4e89cb8e8ebb9d084a97e43feb23b7fbc2af6ce47bae6",
+        "tests": 349,
+        "passed": 349,
+        "failed": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0,
+        "coverage": null,
+        "counter_source": "node_test_summary",
+        "evidence_level": "tests_observed"
+      },
+      "error": ""
+    },
+    {
+      "unit_root": "F:\\token管理工厂\\platform\\packages\\core",
+      "kind": "test",
+      "command": "C:\\Program Files\\nodejs\\node.exe",
+      "args": [
+        "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js",
+        "run",
+        "test"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "signal": null,
+      "duration_ms": 537,
+      "output_truncated": false,
+      "output_summary": {
+        "stdout_bytes": 711,
+        "stderr_bytes": 0,
+        "output_sha256": "b3736e72e364a14c553543d7631474cb49c7ccbac6e119717d38e6dfcbaee40a",
+        "tests": 6,
+        "passed": 6,
+        "failed": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0,
+        "coverage": null,
+        "counter_source": "node_test_summary",
+        "evidence_level": "tests_observed"
+      },
+      "error": ""
+    },
+    {
+      "unit_root": "F:\\token管理工厂\\platform\\packages\\engines",
+      "kind": "test",
+      "command": "C:\\Program Files\\nodejs\\node.exe",
+      "args": [
+        "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js",
+        "run",
+        "test"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "signal": null,
+      "duration_ms": 422,
+      "output_truncated": false,
+      "output_summary": {
+        "stdout_bytes": 3849,
+        "stderr_bytes": 0,
+        "output_sha256": "cb741d8b5595cde810c8ea091d875611c31760a9dbf8599498556b28516d9d2f",
+        "tests": 37,
+        "passed": 37,
+        "failed": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0,
+        "coverage": null,
+        "counter_source": "node_test_summary",
+        "evidence_level": "tests_observed"
+      },
+      "error": ""
+    },
+    {
+      "unit_root": "F:\\token管理工厂\\platform\\packages\\ui",
+      "kind": "test",
+      "command": "C:\\Program Files\\nodejs\\node.exe",
+      "args": [
+        "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js",
+        "run",
+        "test"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "signal": null,
+      "duration_ms": 344,
+      "output_truncated": false,
+      "output_summary": {
+        "stdout_bytes": 2386,
+        "stderr_bytes": 0,
+        "output_sha256": "14983d06f85fc4629cafd88100082395711a7b6fde8fbcdf696a763e497ab7a0",
+        "tests": 26,
+        "passed": 26,
+        "failed": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0,
+        "coverage": null,
+        "counter_source": "node_test_summary",
+        "evidence_level": "tests_observed"
+      },
+      "error": ""
+    }
+  ]
+}

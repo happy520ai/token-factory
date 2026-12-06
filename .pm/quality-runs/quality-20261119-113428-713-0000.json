@@ -1,0 +1,150 @@
+{
+  "schema_version": 2,
+  "run_at": "2026-11-19T11:34:28.713Z",
+  "ok": true,
+  "reported_ok": true,
+  "execute": true,
+  "evidence_level": "tests_observed",
+  "environment": {
+    "platform": "win32",
+    "arch": "x64",
+    "node": "v24.14.0"
+  },
+  "source": {
+    "before": {
+      "algorithm": "sha256-tree-v1",
+      "sha256": "aec3e95fe45d15ffdbd13204316a840f9a037013d6c114328385731ab25834eb",
+      "files": 91,
+      "bytes": 871760
+    },
+    "after": {
+      "algorithm": "sha256-tree-v1",
+      "sha256": "aec3e95fe45d15ffdbd13204316a840f9a037013d6c114328385731ab25834eb",
+      "files": 91,
+      "bytes": 871760
+    },
+    "stable": true
+  },
+  "results": [
+    {
+      "unit_root": "F:\\token管理工厂\\platform",
+      "kind": "test",
+      "command": "C:\\Program Files\\nodejs\\node.exe",
+      "args": [
+        "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js",
+        "run",
+        "test"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "signal": null,
+      "duration_ms": 664,
+      "output_truncated": false,
+      "output_summary": {
+        "stdout_bytes": 785,
+        "stderr_bytes": 0,
+        "output_sha256": "d79e6f15754e173f16c116a0653c240aa850f52ba9ca51967ba95bc76de1f274",
+        "tests": 6,
+        "passed": 6,
+        "failed": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0,
+        "coverage": null,
+        "counter_source": "node_test_summary",
+        "evidence_level": "tests_observed"
+      },
+      "error": ""
+    },
+    {
+      "unit_root": "F:\\token管理工厂\\platform\\apps\\server",
+      "kind": "test",
+      "command": "C:\\Program Files\\nodejs\\node.exe",
+      "args": [
+        "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js",
+        "run",
+        "test"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "signal": null,
+      "duration_ms": 603,
+      "output_truncated": false,
+      "output_summary": {
+        "stdout_bytes": 2017,
+        "stderr_bytes": 0,
+        "output_sha256": "1bcfe36ce0bf8075b756f05d262d09e59254cadb5910055bd3d5e6f19b7fcbf4",
+        "tests": 22,
+        "passed": 22,
+        "failed": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0,
+        "coverage": null,
+        "counter_source": "node_test_summary",
+        "evidence_level": "tests_observed"
+      },
+      "error": ""
+    },
+    {
+      "unit_root": "F:\\token管理工厂\\platform\\packages\\core",
+      "kind": "test",
+      "command": "C:\\Program Files\\nodejs\\node.exe",
+      "args": [
+        "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js",
+        "run",
+        "test"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "signal": null,
+      "duration_ms": 585,
+      "output_truncated": false,
+      "output_summary": {
+        "stdout_bytes": 711,
+        "stderr_bytes": 0,
+        "output_sha256": "c9457e238da24ed175bd99929ed5698da23c36595d6c8f0c1a5dde8ccee1fb6c",
+        "tests": 6,
+        "passed": 6,
+        "failed": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0,
+        "coverage": null,
+        "counter_source": "node_test_summary",
+        "evidence_level": "tests_observed"
+      },
+      "error": ""
+    },
+    {
+      "unit_root": "F:\\token管理工厂\\platform\\packages\\engines",
+      "kind": "test",
+      "command": "C:\\Program Files\\nodejs\\node.exe",
+      "args": [
+        "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js",
+        "run",
+        "test"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "signal": null,
+      "duration_ms": 447,
+      "output_truncated": false,
+      "output_summary": {
+        "stdout_bytes": 827,
+        "stderr_bytes": 0,
+        "output_sha256": "875f911d3843f8a2ab3057a61f4ba9879dffbd6b7044d5d804c2e3df47778a31",
+        "tests": 8,
+        "passed": 8,
+        "failed": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0,
+        "coverage": null,
+        "counter_source": "node_test_summary",
+        "evidence_level": "tests_observed"
+      },
+      "error": ""
+    }
+  ]
+}

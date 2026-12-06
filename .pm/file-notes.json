@@ -25,10 +25,10 @@
       "updated": "2026-11-14T04:04:16.931Z"
     },
     "platform/apps/server/src/gateway.ts": {
-      "purpose": "统一模型网关 /gw/v1/*：OpenAI/Anthropic 兼容转发与原始请求体读取",
+      "purpose": "Coding Hub 网关：/gw/* 转发到 magpie/agent2api，含路由级联、会话粘性、调试抓取，以及上游请求体上限护栏（UPSTREAM_BODY_CAPS/upstreamBodyCap）",
       "source": "",
       "license": "",
-      "updated": "2026-11-14T04:04:16.945Z"
+      "updated": "2026-11-19T08:05:33.112Z"
     },
     "platform/apps/server/src/auth.ts": {
       "purpose": "鉴权：管理员 Bearer Token 与 Cookie 会话的签发/校验",
@@ -125,6 +125,66 @@
       "source": "",
       "license": "",
       "updated": "2026-11-17T03:01:31.237Z"
+    },
+    "工作流对接清单.md": {
+      "purpose": "工作流对接清单：网关各媒体能力的实测结论（LLM/生图/改图/视频可用，TTS/ASR/数字人不可用）、端点与 model 字段、参数边界、curl 示例、替代方案",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-19T08:44:18.682Z"
+    },
+    "platform/apps/server/src/voice.ts": {
+      "purpose": "直连语音提供商核心：Rime 协议注册表、密钥池（轮换/故障转移）、TTS 合成、STT（ffmpeg 转 PCM16 + WebSocket rime.v1.json）、密钥自测、公开音色目录缓存",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-19T10:15:41.189Z"
+    },
+    "platform/apps/server/src/voice-gateway.ts": {
+      "purpose": "/gw/v1/audio/speech 与 /gw/v1/audio/transcriptions 入口：判定 model 是否语音模型（否则返回 false 交回引擎转发）、OpenAI 音频协议→Rime 翻译、自写 multipart 解析（避开 @fastify/multipart 拒盘通配 body）、用量记 engine=direct",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-19T10:15:47.144Z"
+    },
+    "platform/packages/ui/src/VoiceProvidersPanel.tsx": {
+      "purpose": "控制台「配置」页的语音提供商面板：列出提供商/密钥（掩码）、录入多把 key、启停、测试单把 key、删除，展示模型与公开音色目录规模",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-19T10:15:51.934Z"
+    },
+    "platform/apps/server/src/voice-stt.ts": {
+      "purpose": "直连语音的 STT 半边：ffmpeg 转 16 kHz 单声道 PCM16、WebSocket（rime.v1.json）流式识别、按 key 故障转移；供 /gw/v1/audio/transcriptions 使用",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-19T10:19:18.783Z"
+    },
+    "platform/apps/server/src/reliable-gateway.ts": {
+      "purpose": "loopback 恢复网关 HTTP 入口：鉴权、chat↔Responses 协议选择、SSE 保活、透传非目标模型、启动/健康",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-20T08:26:37.352Z"
+    },
+    "platform/apps/server/src/arena-browser-relay.ts": {
+      "purpose": "Arena 正常登录浏览器中继的纯内存单任务 broker：身份隔离、限时凭证、确认后完成、取消与过期清理。",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-26T11:30:35.823Z"
+    },
+    "platform/apps/server/src/arena-browser-gateway.ts": {
+      "purpose": "Arena 本机浏览器 worker 控制路由与正常网页帧接入：loopback/Origin/Host 校验、限权鉴权、A/B 双完成校验和脱敏错误。",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-26T11:30:43.282Z"
+    },
+    "platform/apps/server/test/arena-browser-relay.test.ts": {
+      "purpose": "Arena 内存 broker 的无外呼测试：凭证隔离、单次领取确认、失败白名单、超时取消、帧上限与秘密不序列化。",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-26T11:31:55.737Z"
+    },
+    "platform/apps/server/test/arena-browser-gateway.test.ts": {
+      "purpose": "Arena 浏览器网关本机 HTTP 集成回归：控制鉴权、单次任务、A/B 与聊天格式、完整流校验、等待及客户端取消499。全部使用模拟网页帧并断言零上游请求。",
+      "source": "",
+      "license": "",
+      "updated": "2026-11-26T11:32:07.564Z"
     }
   }
 }

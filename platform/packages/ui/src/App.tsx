@@ -1,16 +1,34 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Agent2ApiPlugins from "./Agent2ApiPlugins.js";
+import ArenaPanel from "./ArenaPanel.js";
+import AStudioOnboardPage, { ASTUDIO_ONBOARD_PATH } from "./AStudioOnboardPage.js";
 import Benefits from "./Benefits.js";
+import CCodePanel from "./CCodePanel.js";
 import GrowthPanel from "./GrowthPanel.js";
+import ImageGenPanel from "./ImageGenPanel.js";
 import OnboardingPanel from "./OnboardingPanel.js";
+import WebLoginPanel from "./WebLoginPanel.js";
+import SmsLoginPanel from "./SmsLoginPanel.js";
 import CheckinSchedulePanel from "./CheckinSchedulePanel.js";
 import CheckinRecordsPanel from "./CheckinRecordsPanel.js";
 import GatewayDebugPanel from "./GatewayDebugPanel.js";
 import ModelMappingsPanel from "./ModelMappingsPanel.js";
 import MagpieConfig from "./MagpieConfig.js";
 import RoutingPolicyPanel from "./RoutingPolicyPanel.js";
-import RecommendationsPanel from "./RecommendationsPanel.js";
+import Overview from "./Overview.js";
+import Icon from "./Icon.js";
+import MeshPanel from "./MeshPanel.js";
+import WorkBoardPanel from "./WorkBoardPanel.js";
+import AccountModelsPanel from "./AccountModelsPanel.js";
+import { subscribeVisibleRefresh } from "./visible-refresh.js";
 import CustomProvidersPanel from "./CustomProvidersPanel.js";
+import SnowAccountsPanel from "./SnowAccountsPanel.js";
+import VoiceProvidersPanel from "./VoiceProvidersPanel.js";
+import BiviaPanel from "./BiviaPanel.js";
+import QuworkManagedPanel from "./QuworkManagedPanel.js";
+import ToolCatalogPanel from "./ToolCatalogPanel.js";
+import LeakCheckPanel from "./LeakCheckPanel.js";
+import FreeLeakCheckPanel from "./FreeLeakCheckPanel.js";
 import {
   api,
   type AccountRecord,
@@ -20,31 +38,64 @@ import {
   type EngineStatus,
   type CatalogModel,
   type ModelMapping,
+  type ModelUsageSnapshot,
   type QuotaRecord,
   type RouteRecord,
   type StatusResponse,
   type UsageChangeItem,
-  type UsageDay,
 } from "./api.js";
 
-type Page = "overview" | "engines" | "accounts" | "benefits" | "gateway" | "config" | "usage" | "settings";
+type Page = "overview" | "engines" | "accounts" | "workboard" | "mesh" | "benefits" | "image" | "arena" | "tools" | "ccode" | "leakcheck" | "gateway" | "config" | "usage" | "settings";
 
 const PAGES: Array<{ id: Page; label: string; hint: string }> = [
   { id: "overview", label: "总览", hint: "两个引擎与统一网关的实时状态" },
   { id: "engines", label: "引擎", hint: "启动、停止、日志与原生面板" },
   { id: "accounts", label: "账号", hint: "账号池操作、额度与供应商" },
+  { id: "workboard", label: "工作看板", hint: "账号供给、请求速度与手动接入网关" },
+  { id: "mesh", label: "调度网", hint: "模型×账号矩阵、健康台账与半自动调度" },
   { id: "benefits", label: "福利", hint: "免费额度监控与接入缺口" },
-  { id: "config", label: "配置", hint: "Agent2API 插件与 Magpie 配置" },
+  { id: "image", label: "生图", hint: "池内可生图模型：一键出图并落盘" },
+  { id: "arena", label: "Arena", hint: "独立双路评估面板：手动授权副作用" },
+  { id: "tools", label: "AI 工具目录", hint: "按用途发现免费层级与本地 AI 工具" },
+  { id: "ccode", label: "CCode 终端", hint: "官方 CLI 托管终端：受控 PTY、会话管理与托管账号连接" },
+  { id: "leakcheck", label: "泄漏自查", hint: "默认仅查本地库；免费在线查询需单独授权，查询不留历史，未命中不代表安全" },
+  { id: "config", label: "配置", hint: "语音密钥池、Agent2API 插件与 Magpie 配置" },
   { id: "gateway", label: "网关", hint: "客户端 Token、模型路由与模型目录" },
   { id: "usage", label: "用量", hint: "两侧用量归一化后的日报" },
   { id: "settings", label: "设置", hint: "调试日志、模型别名与运行路径" },
 ];
 
+const NAV_GROUPS: Array<{ label: string; pages: Page[] }> = [
+  { label: "监控", pages: ["overview", "usage", "workboard"] },
+  { label: "网关", pages: ["gateway", "mesh"] },
+  { label: "资源", pages: ["accounts", "engines", "benefits"] },
+  { label: "工具", pages: ["tools", "ccode", "leakcheck", "image", "arena"] },
+  { label: "系统", pages: ["config", "settings"] },
+];
+
 export default function App() {
+  const isAStudioOnboard = window.location.pathname.replace(/\/$/, "") === ASTUDIO_ONBOARD_PATH;
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
-  const [page, setPage] = useState<Page>("overview");
+  const [page, setPage] = useState<Page>(() => {
+    const id = window.location.hash.slice(1).split("?")[0];
+    return PAGES.find((item) => item.id === id)?.id ?? "overview";
+  });
   const [status, setStatus] = useState<StatusResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
+
+  useEffect(() => {
+    const handleShortcut = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setCommandOpen(true);
+      }
+      if (event.key === "Escape") setCommandOpen(false);
+    };
+    window.addEventListener("keydown", handleShortcut);
+    return () => window.removeEventListener("keydown", handleShortcut);
+  }, []);
 
   const refresh = useCallback(async () => {
     const next = await api.status();
@@ -57,45 +108,78 @@ export default function App() {
       .session()
       .then((session) => {
         setAuthenticated(session.authenticated);
-        if (session.authenticated) void refresh().catch((e: Error) => setError(e.message));
+        if (session.authenticated && !isAStudioOnboard) void refresh().catch((e: Error) => setError(e.message));
       })
       .catch(() => setAuthenticated(false));
-  }, [refresh]);
+  }, [isAStudioOnboard, refresh]);
 
   useEffect(() => {
-    if (!authenticated) return;
+    if (!authenticated || isAStudioOnboard) return;
     const timer = setInterval(() => void refresh().catch((e: Error) => setError(e.message)), 5000);
     return () => clearInterval(timer);
-  }, [authenticated, refresh]);
+  }, [authenticated, isAStudioOnboard, refresh]);
+
+  useEffect(() => {
+    const syncPage = () => {
+      const id = window.location.hash.slice(1).split("?")[0];
+      setPage(PAGES.find((item) => item.id === id)?.id ?? "overview");
+    };
+    window.addEventListener("hashchange", syncPage);
+    return () => window.removeEventListener("hashchange", syncPage);
+  }, []);
+
+  const navigateTo = (next: Page) => {
+    setPage(next);
+    setCommandOpen(false);
+    window.location.hash = next;
+    document.getElementById("main-content")?.scrollTo({ top: 0, behavior: "smooth" });
+  };
 
   if (authenticated === null) return <div className="center muted">正在连接控制面…</div>;
   if (!authenticated) return <Login onLoggedIn={() => setAuthenticated(true)} />;
+  if (isAStudioOnboard) return <AStudioOnboardPage />;
 
   return (
-    <div className="shell">
+    <div className={`shell${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
       <aside className="sidebar">
-        <div className="brand">
-          <span className="brand-mark">CH</span>
-          <div>
-            <strong>Coding Hub</strong>
-            <small>统一管理控制台</small>
-          </div>
+        <div className="sidebar-brand-row">
+          <a className="brand" href="#overview" onClick={(event) => { event.preventDefault(); navigateTo("overview"); }} aria-label="Coding Hub 总览">
+            <span className="brand-mark" aria-hidden="true"><svg viewBox="0 0 28 28" fill="none"><path d="M15.8 3.8 7 15h5l-.8 9.2L21 12h-5l-.2-8.2Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"/><circle cx="14" cy="14" r="12" stroke="currentColor" strokeOpacity=".38"/></svg></span>
+            <span className="brand-copy"><strong>Coding Hub</strong><small>CONTROL PLANE</small></span>
+            <span className="brand-chevron" aria-hidden="true">⌄</span>
+          </a>
+          <button className="sidebar-toggle" type="button" onClick={() => setSidebarCollapsed((value) => !value)} aria-label={sidebarCollapsed ? "展开侧栏" : "收起侧栏"} title={sidebarCollapsed ? "展开侧栏" : "收起侧栏"}>
+            <span aria-hidden="true">{sidebarCollapsed ? "›" : "‹"}</span>
+          </button>
         </div>
-        <nav>
-          {PAGES.map((item) => (
-            <button
-              key={item.id}
-              className={page === item.id ? "nav active" : "nav"}
-              onClick={() => setPage(item.id)}
-            >
-              <span>{item.label}</span>
-              <small>{item.hint}</small>
-            </button>
+        <div className="workspace-label">工作区 <span>LOCAL</span></div>
+        <nav className="nav-groups" aria-label="主导航">
+          {NAV_GROUPS.map((group) => (
+            <div className="nav-group" key={group.label}>
+              <div className="nav-group-label">{group.label}</div>
+              {group.pages.map((pageId) => {
+                const item = PAGES.find((candidate) => candidate.id === pageId);
+                if (!item) return null;
+                return (
+                  <button
+                    key={item.id}
+                    className={page === item.id ? "nav active" : "nav"}
+                    aria-current={page === item.id ? "page" : undefined}
+                    onClick={() => navigateTo(item.id)}
+                    title={item.hint}
+                  >
+                    <span className="nav-icon"><Icon name={item.id} /></span>
+                    <span className="nav-label">{item.label}</span>
+                    {page === item.id ? <span className="nav-current" aria-hidden="true" /> : null}
+                  </button>
+                );
+              })}
+            </div>
           ))}
         </nav>
         <div className="sidebar-footer">
           <span className={`dot ${status?.engines.every((e) => e.status === "running") ? "ok" : "warn"}`} />
-          <span>{status ? `${status.engines.filter((e) => e.status === "running").length}/${status.engines.length} 引擎在线` : "连接中"}</span>
+          <span className="sidebar-footer-label">{status ? `${status.engines.filter((e) => e.status === "running").length}/${status.engines.length} 引擎在线` : "连接中"}</span>
           <button
             className="link"
             onClick={() => {
@@ -107,40 +191,124 @@ export default function App() {
         </div>
       </aside>
 
-      <main className="main">
+      <main className="main" id="main-content">
         <header className="topbar">
-          <div>
+          <div className="page-title">
+            <div className="breadcrumb"><span>控制台</span><span aria-hidden="true">/</span><span>{PAGES.find((item) => item.id === page)?.label}</span></div>
             <h1>{PAGES.find((item) => item.id === page)?.label}</h1>
-            <p className="muted">{PAGES.find((item) => item.id === page)?.hint}</p>
+            <p className="topbar-hint">{PAGES.find((item) => item.id === page)?.hint}</p>
           </div>
           <div className="top-actions">
-            {error ? <span className="error-text">{error}</span> : null}
-            <button className="secondary" onClick={() => void refresh()}>
-              刷新
+            <button className="command-trigger secondary" onClick={() => setCommandOpen(true)} aria-label="打开快速跳转">
+              <span className="command-icon">⌕</span><span>快速跳转</span><kbd>Ctrl K</kbd>
+            </button>
+            <span className="sync-label"><span className={`sync-indicator${error ? " is-error" : status ? " is-online" : ""}`} aria-hidden="true" />{error ? "同步失败" : status ? "实时同步" : "连接中"}</span>
+            <button className="secondary refresh-button" onClick={() => void refresh().catch((e: Error) => setError(e.message))} aria-label="刷新状态">
+              <Icon name="refresh" /><span>刷新</span>
             </button>
           </div>
         </header>
+        {error ? <div className="notice error-text" role="alert">状态同步失败，当前保留上次数据：{error}</div> : null}
+
+        {page === "arena" ? <ArenaPanel /> : null}
+        {page === "tools" ? <ToolCatalogPanel /> : null}
+        {page === "ccode" ? <CCodePanel /> : null}
+        {page === "leakcheck" ? <LeakCheckPage /> : null}
 
         {status ? (
           <>
-            {page === "overview" ? <Overview status={status} /> : null}
+            {page === "overview" ? <Overview status={status} onNavigate={navigateTo} /> : null}
             {page === "engines" ? <Engines status={status} onChanged={refresh} /> : null}
             {page === "accounts" ? <Accounts /> : null}
+            {page === "workboard" ? <WorkBoardPanel /> : null}
+            {page === "mesh" ? <MeshPanel /> : null}
             {page === "benefits" ? <Benefits /> : null}
+            {page === "image" ? <ImageGenPanel /> : null}
             {page === "config" ? <ConfigPage /> : null}
             {page === "gateway" ? <Gateway status={status} onChanged={refresh} /> : null}
             {page === "usage" ? <Usage /> : null}
             {page === "settings" ? <SettingsPage status={status} /> : null}
           </>
-        ) : (
+        ) : page !== "tools" && page !== "arena" && page !== "leakcheck" && page !== "ccode" ? (
           <div className="muted">加载中…</div>
-        )}
+        ) : null}
       </main>
+      {commandOpen ? <CommandPalette page={page} onNavigate={navigateTo} onClose={() => setCommandOpen(false)} /> : null}
     </div>
   );
 }
 
+function CommandPalette({ page, onNavigate, onClose }: { page: Page; onNavigate: (page: Page) => void; onClose: () => void }) {
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const items = PAGES.filter((item) => `${item.label} ${item.hint} ${item.id}`.toLowerCase().includes(query.trim().toLowerCase()));
+
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+  useEffect(() => {
+    setSelected((index) => Math.min(index, Math.max(items.length - 1, 0)));
+  }, [items.length]);
+
+  const choose = (next: Page | undefined) => {
+    if (!next) return;
+    onNavigate(next);
+  };
+
+  return (
+    <div className="command-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <div className="command-palette" role="dialog" aria-modal="true" aria-label="快速跳转">
+        <div className="command-search-row">
+          <span className="command-search-icon" aria-hidden="true">⌕</span>
+          <input ref={inputRef} value={query} onChange={(event) => { setQuery(event.target.value); setSelected(0); }} onKeyDown={(event) => {
+            if (event.key === "ArrowDown") { event.preventDefault(); setSelected((index) => Math.min(index + 1, Math.max(items.length - 1, 0))); }
+            if (event.key === "ArrowUp") { event.preventDefault(); setSelected((index) => Math.max(index - 1, 0)); }
+            if (event.key === "Enter") { event.preventDefault(); choose(items[selected]?.id); }
+            if (event.key === "Escape") onClose();
+          }} placeholder="跳转到页面、工具或资源…" aria-label="搜索页面" />
+          <kbd>ESC</kbd>
+        </div>
+        <div className="command-section-label">导航</div>
+        <div className="command-results" role="listbox" aria-label="页面结果">
+          {items.length ? items.map((item, index) => (
+            <button key={item.id} className={`command-result${selected === index ? " is-selected" : ""}`} role="option" aria-selected={selected === index} onMouseEnter={() => setSelected(index)} onClick={() => choose(item.id)}>
+              <span className="command-result-icon"><Icon name={item.id} /></span>
+              <span className="command-result-copy"><strong>{item.label}</strong><small>{item.hint}</small></span>
+              {page === item.id ? <span className="command-current">当前</span> : null}
+              <span className="command-arrow" aria-hidden="true">↵</span>
+            </button>
+          )) : <div className="command-empty">没有找到匹配页面</div>}
+        </div>
+        <div className="command-footer"><span><kbd>↑</kbd><kbd>↓</kbd>选择</span><span><kbd>Enter</kbd>打开</span><span><kbd>Esc</kbd>关闭</span></div>
+      </div>
+    </div>
+  );
+}
+
+function LeakCheckPage() {
+  const [mode, setMode] = useState<"local" | "online">("local");
+
+  return (
+    <>
+      <div className="panel">
+        <div className="row" role="group" aria-label="查询模式">
+          <button type="button" className={mode === "local" ? "" : "secondary"} aria-pressed={mode === "local"} onClick={() => setMode("local")}>
+            本地库查询
+          </button>
+          <button type="button" className={mode === "online" ? "" : "secondary"} aria-pressed={mode === "online"} onClick={() => setMode("online")}>
+            免费在线查询
+          </button>
+        </div>
+        <p className="muted small">两种模式相互独立。切换会清除当前输入、授权与结果；在线模式不会自动发起查询。</p>
+      </div>
+      {mode === "local" ? <LeakCheckPanel /> : <FreeLeakCheckPanel />}
+    </>
+  );
+}
+
 function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
+  const desktopShared = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("desktop") === "1";
   const [token, setToken] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -160,132 +328,33 @@ function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
   };
 
   return (
-    <div className="center">
+    <div className="login-shell">
+      <section className="login-intro" aria-label="Coding Hub 介绍">
+        <div className="login-orbit orbit-one" />
+        <div className="login-orbit orbit-two" />
+        <div className="login-intro-content">
+          <div className="login-kicker">LOCAL AI CONTROL PLANE</div>
+          <h1>把复杂的模型资源，<em>变成清晰的工作流。</em></h1>
+          <p>统一管理引擎、账号、路由与工具。所有数据留在本机，打开即掌控。</p>
+          {desktopShared ? <p className="desktop-shared-hint">桌面版已连接到 Web 版数据。请使用 Web 版管理员 Token 登录；桌面版不会另建账号或数据副本。</p> : null}
+          <div className="login-trust-row"><span><i className="status-pip is-good" />本机运行</span><span><i className="status-pip is-blue" />多引擎接入</span><span><i className="status-pip is-violet" />统一网关</span></div>
+        </div>
+        <div className="login-signal" aria-hidden="true"><span>ENGINE STATUS</span><strong>READY TO WORK</strong><i><b /><b /><b /><b /><b /><b /><b /><b /></i></div>
+      </section>
       <form className="login-card" onSubmit={submit}>
-        <div className="brand">
-          <span className="brand-mark">CH</span>
-          <div>
-            <strong>Coding Hub</strong>
-            <small>Magpie × Agent2API 统一控制台</small>
-          </div>
+        <div className="login-card-head">
+          <span className="brand-mark" aria-hidden="true">CH</span>
+          <div><strong>欢迎回来</strong><small>进入你的本地控制台</small></div>
         </div>
         <label>
           管理员 Token
-          <input
-            type="password"
-            value={token}
-            onChange={(event) => setToken(event.target.value)}
-            placeholder="cp_admin_…"
-            autoFocus
-          />
+          <input type="password" value={token} onChange={(event) => setToken(event.target.value)} placeholder="cp_admin_…" autoFocus />
         </label>
-        <p className="muted small">
-          首次启动后，Token 保存在 <code>data/admin-token.txt</code>（也可用环境变量 <code>PLATFORM_ADMIN_TOKEN</code> 指定）。
-        </p>
-        {error ? <p className="error-text">{error}</p> : null}
-        <button type="submit" disabled={busy || !token.trim()}>
-          {busy ? "登录中…" : "进入控制台"}
-        </button>
+        <div className="login-help"><span className="help-icon">i</span><p>{desktopShared ? <>桌面版正在复用 Web 版数据，请使用 Web 版的管理员 Token；不要使用桌面 AppData 目录里的旧 Token。</> : <>首次启动后，Token 保存在 <code>data/admin-token.txt</code>。也可通过环境变量 <code>PLATFORM_ADMIN_TOKEN</code> 指定。</>}</p></div>
+        {error ? <p className="error-text login-error" role="alert">{error}</p> : null}
+        <button type="submit" disabled={busy || !token.trim()}>{busy ? "登录中…" : "进入控制台"}<span aria-hidden="true">→</span></button>
+        <div className="login-card-foot"><span>端到端本地会话</span><span className="secure-label"><i className="status-pip is-good" />SECURE</span></div>
       </form>
-    </div>
-  );
-}
-
-function Overview({ status }: { status: StatusResponse }) {
-  const m = status.summaries.magpie;
-  const a = status.summaries.agent2api;
-  return (
-    <section className="stack">
-      <div className="cards">
-        {status.engines.map((engine) => (
-          <EngineCard key={engine.id} engine={engine} />
-        ))}
-        <div className="card">
-          <div className="card-title">统一网关（24h）</div>
-          <div className="metric">{status.gateway.requests}</div>
-          <div className="muted small">
-            错误 {status.gateway.errors} · 平均 {Math.round(status.gateway.avgMs)} ms
-          </div>
-          <div className="muted small">
-            客户端 Token {status.tokens} · 路由规则 {status.routes} · 默认引擎 {status.defaultEngine}
-          </div>
-        </div>
-        <div className="card">
-          <div className="card-title">账号台账</div>
-          <div className="metric">{status.accounts.magpie + status.accounts.agent2api}</div>
-          <div className="muted small">
-            Agent2API 账号池 {status.accounts.agent2api} · Magpie 供应商 {status.accounts.magpie}
-          </div>
-        </div>
-      </div>
-
-      <RecommendationsPanel />
-
-      <div className="cards two">
-        <UsageSummary title="Magpie 用量" data={m} />
-        <UsageSummary title="Agent2API 用量" data={a} />
-      </div>
-
-      <div className="panel">
-        <h3>端口与数据</h3>
-        <dl className="kv">
-          <dt>控制面</dt>
-          <dd>
-            {status.config.host}:{status.config.port}
-          </dd>
-          <dt>Magpie</dt>
-          <dd>
-            gateway :{status.config.ports.magpieGateway} · web :{status.config.ports.magpieWeb}
-          </dd>
-          <dt>Agent2API</dt>
-          <dd>:{status.config.ports.agent2api}</dd>
-          <dt>数据目录</dt>
-          <dd>{status.config.dataDir}</dd>
-          <dt>引擎目录</dt>
-          <dd>{status.config.enginesDir}</dd>
-        </dl>
-      </div>
-    </section>
-  );
-}
-
-function UsageSummary({ title, data }: { title: string; data: StatusResponse["summaries"]["magpie"] }) {
-  return (
-    <div className="panel">
-      <h3>{title}</h3>
-      <div className="cards compact">
-        <div>
-          <div className="muted small">请求</div>
-          <div className="metric small">{data?.requests ?? "—"}</div>
-        </div>
-        <div>
-          <div className="muted small">Token</div>
-          <div className="metric small">{data?.tokens ?? "—"}</div>
-        </div>
-        <div>
-          <div className="muted small">成功率</div>
-          <div className="metric small">
-            {data && data.requests > 0 ? `${Math.round((data.successes / data.requests) * 100)}%` : "—"}
-          </div>
-        </div>
-      </div>
-      <p className="muted small">更新于 {data ? new Date(data.updatedAt).toLocaleTimeString() : "尚未同步"}</p>
-    </div>
-  );
-}
-
-function EngineCard({ engine }: { engine: EngineStatus }) {
-  return (
-    <div className="card">
-      <div className="card-title">
-        {engine.title}
-        <StatusBadge status={engine.status} />
-      </div>
-      <div className="metric small">{engine.status}</div>
-      <div className="muted small">{engine.detail || "—"}</div>
-      <div className="muted small">
-        PID {engine.pid ?? "—"} · 重启 {engine.restarts}
-      </div>
     </div>
   );
 }
@@ -399,6 +468,7 @@ function Engines({ status, onChanged }: { status: StatusResponse; onChanged: () 
 
 function Accounts() {
   const [accounts, setAccounts] = useState<AccountRecord[]>([]);
+  const [modelAccount, setModelAccount] = useState<{ engine: string; id: string } | null>(null);
   const [quotas, setQuotas] = useState<QuotaRecord[]>([]);
   const [quotaAt, setQuotaAt] = useState<number | null>(null);
   const [checkin, setCheckin] = useState<CheckinCenter | null>(null);
@@ -415,6 +485,8 @@ function Accounts() {
   const [oauthStatus, setOauthStatus] = useState<string | null>(null);
   const [growthTarget, setGrowthTarget] = useState<{ id: string; name: string } | null>(null);
   const [onboardingTarget, setOnboardingTarget] = useState<{ id: string; name: string } | null>(null);
+  const [webLogin, setWebLogin] = useState<{ providerId: string; label: string } | null>(null);
+  const [smsLogin, setSmsLogin] = useState(false);
   const oauthTimer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const stopOAuthPolling = useCallback(() => {
@@ -531,7 +603,7 @@ function Accounts() {
     await act(
       "create",
       () => api.createAgent2ApiAccount({ provider, name: name.trim() || undefined, fields: parsed }),
-      "账号已提交给 Agent2API；如该 Provider 需要 OAuth/扫码，请在引擎页打开原生面板完成后续步骤。",
+      "账号已提交给 Agent2API；如需登录授权，可使用本页“网页授权注册”。",
     );
     setName("");
     setFields("{}");
@@ -548,18 +620,23 @@ function Accounts() {
     stopOAuthPolling();
     setBusy("oauth");
     try {
-      const started = await api.onboardOAuth(provider);
-      const url = started.authUrl || started.url;
-      if (!url) {
-        setError(`该 Provider 未返回授权链接：${JSON.stringify(started).slice(0, 160)}`);
+      const started = await api.onboardStart(provider);
+      setOauthUrl(null);
+      if (started.mode === "browser") { setWebLogin({ providerId: provider, label: started.label }); return; }
+      if (started.mode === "sms") { setSmsLogin(true); return; }
+      if (started.mode === "token") { setNotice(`${started.label} 使用令牌接入，请填写上方插件凭据字段；不需要打开授权窗口。`); return; }
+      const url = started.authUrl;
+      if (!url || !started.state) {
+        setError("该 Provider 未返回完整授权信息，请稍后重试");
         return;
       }
+      const state = started.state;
       setOauthUrl(url);
       setOauthStatus(started.instructions || "已发起授权，请在浏览器里完成登录…");
       const deadline = Date.now() + 10 * 60 * 1000;
       oauthTimer.current = setInterval(async () => {
         try {
-          const status = await api.onboardOAuthStatus(started.state);
+          const status = await api.onboardStatus(state);
           if (status.pending) {
             if (Date.now() > deadline) {
               stopOAuthPolling();
@@ -568,8 +645,8 @@ function Accounts() {
             return;
           }
           stopOAuthPolling();
-          if (status.session?.accountUid) {
-            setOauthStatus(`注册成功：${status.session.accountUid}`);
+          if (status.accountId) {
+            setOauthStatus(`注册成功：${status.accountId}`);
             setOauthUrl(null);
             await load();
           } else {
@@ -639,6 +716,7 @@ function Accounts() {
   const filteredQuotas = filter === "all" ? quotas : quotas.filter((item) => item.engine === filter);
   return (
     <section className="stack">
+      <AccountModelsPanel focusAccount={modelAccount} />
       <div className="row">
         {["all", "agent2api", "magpie"].map((value) => (
           <button key={value} className={filter === value ? "" : "secondary"} onClick={() => setFilter(value)}>
@@ -672,13 +750,24 @@ function Accounts() {
         <button
           className="secondary"
           disabled={busy !== null}
+          onClick={() => void act("quwork-import", () => api.onboardQuworkImport(), quworkImportMessage)}
+        >
+          导入当前 QuWork 账号
+        </button>
+        <button
+          className="secondary"
+          disabled={busy !== null}
           onClick={() => void runAllGrowth()}
         >
           {busy === "growth-all" ? "做任务中…" : "全部任务（WorkBuddy）"}
         </button>
-        <span className="muted small">签到/刷新余额会触发真实上游请求；OAuth/扫码步骤仍跳原生面板。</span>
+        <span className="muted small">签到/刷新余额会触发真实上游请求；授权按 Provider 使用网页隔离窗口、设备授权链接或短信验证。</span>
+        <span className="muted small">
+          QuWork：可导入客户端当前账号；需要访问令牌自动续期时，请在下方「账号托管」中手动验证登录。模型令牌失效仍需重新验证。
+        </span>
       </div>
 
+      <QuworkManagedPanel onChanged={load} />
       {error ? <p className="error-text">{error}</p> : null}
       {notice ? <p className="notice">{notice}</p> : null}
 
@@ -713,7 +802,7 @@ function Accounts() {
             <div>
               <h3>新增 Agent2API 账号</h3>
               <p className="muted small">
-                选择 Provider 后填写该插件需要的凭据字段。不同 Provider 字段不同；不确定时留空 <code>{"{}"}</code> 并到原生面板添加。
+                支持登录的 Provider 可直接使用下方“网页授权注册”；只有手动接入时才需要填写该插件的凭据字段。
               </p>
             </div>
             <button type="button" className="link" onClick={() => setShowCreate(false)}>
@@ -768,7 +857,7 @@ function Accounts() {
               {busy === "oauth" ? "发起中…" : "网页授权注册（免填字段）"}
             </button>
             <span className="muted small">
-              适用于支持 OAuth/设备授权流的 Provider（Trae、Qoder、千问办公、WorkBuddy 等）：点一下 → 浏览器登录 → 自动落库。
+              按 Provider 实际能力选择：豆包工作使用网页隔离窗口，Loomy 使用短信；其余使用设备授权链接或令牌。
             </span>
           </div>
           {oauthUrl ? (
@@ -784,6 +873,9 @@ function Accounts() {
           ) : null}
         </form>
       ) : null}
+
+      {webLogin ? <WebLoginPanel providerId={webLogin.providerId} label={webLogin.label} onClose={() => setWebLogin(null)} onComplete={load} /> : null}
+      {smsLogin ? <SmsLoginPanel onClose={() => setSmsLogin(false)} onComplete={load} /> : null}
 
       {growthTarget ? (
         <GrowthPanel
@@ -878,7 +970,13 @@ function Accounts() {
                 <tr key={key}>
                   <td>{item.engine}</td>
                   <td>{item.provider}</td>
-                  <td>{item.name}</td>
+                  <td>
+                    <div>{item.name}</div>
+                    <button className="link small" onClick={() => {
+                      setModelAccount({ engine: item.engine, id: item.engineId });
+                      document.getElementById("account-models-panel")?.scrollIntoView({ block: "start" });
+                    }}>管理对应模型</button>
+                  </td>
                   <td>
                     <span className={`badge ${item.enabled ? "running" : "stopped"}`}>{item.enabled ? "enabled" : "disabled"}</span>
                   </td>
@@ -1081,6 +1179,19 @@ function refreshMessage(result: unknown, who?: string): string {
   return `刷新${label}余额完成。`;
 }
 
+function quworkImportMessage(result: unknown): string {
+  const data = result as {
+    created?: boolean;
+    accountCreated?: boolean;
+    tokenSynced?: boolean;
+    alias?: string;
+  };
+  const alias = data.alias ? `（${data.alias}）` : "";
+  if (data.created || data.accountCreated) return `已新增 QuWork 账号${alias}并同步令牌。`;
+  if (data.tokenSynced) return `QuWork 账号已存在，令牌已同步更新${alias}。`;
+  return `QuWork 账号已同步${alias}。`;
+}
+
 /** 归一化模型的对外名，去掉引擎前缀与符号，便于和绑定别名对齐。 */
 function catalogKey(id: string): string {
   const bare = id.includes("/") ? (id.split("/").pop() ?? id) : id;
@@ -1114,6 +1225,8 @@ function Gateway({ status, onChanged }: { status: StatusResponse; onChanged: () 
 
   useEffect(() => {
     void load();
+    // 回到页面或每 60 秒补读一次：托管目录开关、别处的发布/撤下要能在这里看到。
+    return subscribeVisibleRefresh(() => load(), { intervalMs: 60_000 });
   }, [load]);
 
   const createToken = async (event: React.FormEvent) => {
@@ -1319,77 +1432,345 @@ function Gateway({ status, onChanged }: { status: StatusResponse; onChanged: () 
             const fixed = fixedReasoning.get(catalogKey(model.id));
             const fixedText = fixed ? [...fixed].join(" / ") : null;
             const levels = model.reasoningLevels?.length ? model.reasoningLevels.join(" / ") : null;
+            // Only label non-chat classes: a "CHAT" badge on 1000 rows is noise.
+            const mediaKind = model.kind && model.kind !== "chat" ? model.kind : null;
+            const outputs = mediaKind && model.outputModalities?.length ? model.outputModalities.join(" / ") : null;
             return (
               <div className="model" key={model.id}>
                 <span className="mono">{model.id}</span>
                 {model.name ? <small className="muted">{model.name}</small> : null}
+                {mediaKind ? <span className="badge media">{mediaKind}</span> : null}
+                {model.supportsImageGeneration && !model.supportsImageEditing ? (
+                  <span className="badge">生图</span>
+                ) : null}
+                {model.supportsImageEditing ? <span className="badge">改图</span> : null}
+                {outputs ? <small className="muted">输出 {outputs}</small> : null}
                 {fixedText ? <span className="badge running">固定 {fixedText}</span> : null}
                 {!fixedText && levels ? <span className="badge">可选 {levels}</span> : null}
               </div>
             );
           })}
         </div>
-        {filteredModels.length === 0 ? <p className="muted">模型目录为空：引擎运行后会从两侧合并。</p> : null}
+        {filteredModels.length === 0 ? (
+          <p className="muted">
+            {models.length === 0
+              ? "模型目录为空：账号页开启了「托管目录」时，这里只列出账号页已发布的模型，还没发布任何模型就是空的；没开启时引擎运行后会从两侧合并。"
+              : "没有匹配筛选条件的模型。"}
+          </p>
+        ) : null}
       </div>
       {error ? <p className="error-text">{error}</p> : null}
     </section>
   );
 }
 
+/**
+ * 「用量」页：窗口选择 + 汇总 + 每模型排行 + 按天对照。
+ *
+ * 两个引擎的窗口能力不一样（Magpie 只认今日 / 7 天 / 30 天 / 全部），所以
+ * 后端会把实际用的窗口写回 `windowDays`，这里原样展示，不假装是任意天数。
+ */
 function Usage() {
-  const [daily, setDaily] = useState<UsageDay[]>([]);
+  const [days, setDays] = useState(7);
+  const [snapshot, setSnapshot] = useState<ModelUsageSnapshot | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "totalTokens", desc: true });
+  const [query, setQuery] = useState("");
+  const [hideIdle, setHideIdle] = useState(true);
+
+  const load = useCallback(
+    async (force = false) => {
+      setBusy(true);
+      try {
+        setSnapshot(await api.usageModels(days, force));
+        setError(null);
+      } catch (e) {
+        setError((e as Error).message);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [days],
+  );
+
   useEffect(() => {
-    void api.usage().then((data) => setDaily(data.daily));
-  }, []);
-  const grouped = useMemo(() => {
-    const map = new Map<string, { date: string; magpie: UsageDay | null; agent2api: UsageDay | null }>();
-    for (const row of daily) {
-      const entry = map.get(row.date) ?? { date: row.date, magpie: null, agent2api: null };
-      if (row.engine === "magpie") entry.magpie = row;
-      if (row.engine === "agent2api") entry.agent2api = row;
-      map.set(row.date, entry);
-    }
-    return [...map.values()].sort((a, b) => b.date.localeCompare(a.date));
-  }, [daily]);
+    void load();
+  }, [load]);
+
+  const rows = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const filtered = (snapshot?.rows ?? []).filter((row) => {
+      if (hideIdle && row.totalTokens === 0) return false;
+      if (!needle) return true;
+      return row.name.toLowerCase().includes(needle) || row.model.toLowerCase().includes(needle);
+    });
+    const direction = sort.desc ? -1 : 1;
+    return [...filtered].sort((left, right) => {
+      const l = left[sort.key];
+      const r = right[sort.key];
+      if (typeof l === "number" && typeof r === "number") return (l - r) * direction;
+      return String(l ?? "").localeCompare(String(r ?? "")) * direction;
+    });
+  }, [snapshot, query, sort, hideIdle]);
+
+  const idleCount = useMemo(
+    () => (snapshot?.rows ?? []).filter((row) => row.totalTokens === 0).length,
+    [snapshot],
+  );
+
+  const toggleSort = (key: SortKey): void => {
+    setSort((current) => (current.key === key ? { key, desc: !current.desc } : { key, desc: true }));
+  };
+
+  const totals = snapshot?.totals;
 
   return (
-    <div className="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>日期</th>
-            <th>Magpie 请求</th>
-            <th>Magpie Token</th>
-            <th>Agent2API 请求</th>
-            <th>Agent2API Token</th>
-          </tr>
-        </thead>
-        <tbody>
-          {grouped.map((row) => (
-            <tr key={row.date}>
-              <td>{row.date}</td>
-              <td>{row.magpie?.requests ?? "—"}</td>
-              <td>{row.magpie?.tokens ?? "—"}</td>
-              <td>{row.agent2api?.requests ?? "—"}</td>
-              <td>{row.agent2api?.tokens ?? "—"}</td>
-            </tr>
-          ))}
-          {grouped.length === 0 ? (
+    <section className="stack">
+      <div className="panel">
+        <div className="panel-head">
+          <div>
+            <h3>模型消耗</h3>
+            <p className="muted small">
+              {snapshot
+                ? `窗口 ${snapshot.windowDays} 天 · 生成于 ${new Date(snapshot.generatedAt).toLocaleTimeString()} · ${snapshot.totals.models} 个模型`
+                : "读取中…"}
+            </p>
+          </div>
+          <div className="row">
+            <select value={days} onChange={(event) => setDays(Number(event.target.value))}>
+              {USAGE_WINDOWS.map((window) => (
+                <option key={window.days} value={window.days}>
+                  {window.label}
+                </option>
+              ))}
+            </select>
+            <button className="secondary small" disabled={busy} onClick={() => void load(true)}>
+              {busy ? "刷新中…" : "刷新"}
+            </button>
+          </div>
+        </div>
+
+        {error ? <p className="error-text">{error}</p> : null}
+        {snapshot?.notes.length ? (
+          <div className="notice small">
+            {snapshot.notes.map((note) => (
+              <div key={note}>⚠ {note}</div>
+            ))}
+          </div>
+        ) : null}
+
+        {totals ? (
+          <div className="cards compact" style={{ marginTop: 12 }}>
+            <div>
+              <div className="muted small">总 Token</div>
+              <div className="metric small">{formatTokens(totals.totalTokens)}</div>
+            </div>
+            <div>
+              <div className="muted small">调用</div>
+              <div className="metric small">{totals.calls.toLocaleString()}</div>
+            </div>
+            <div>
+              <div className="muted small">失败</div>
+              <div className="metric small">{totals.errors.toLocaleString()}</div>
+            </div>
+            <div>
+              <div className="muted small">输入 / 输出</div>
+              <div className="metric small">
+                {formatTokens(totals.inputTokens + totals.cacheReadTokens)} / {formatTokens(totals.outputTokens)}
+              </div>
+            </div>
+            <div>
+              <div className="muted small">缓存命中率</div>
+              <div className="metric small">
+                {formatPercent(
+                  totals.inputTokens + totals.cacheReadTokens > 0
+                    ? totals.cacheReadTokens / (totals.inputTokens + totals.cacheReadTokens)
+                    : 0,
+                )}
+              </div>
+            </div>
+            <div>
+              <div className="muted small">费用（USD）</div>
+              <div className="metric small">${totals.cost.toFixed(4)}</div>
+            </div>
+          </div>
+        ) : null}
+
+        <form className="row" style={{ marginTop: 12 }}>
+          <input
+            placeholder="按模型名筛选"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            style={{ minWidth: 240 }}
+          />
+          <label className="checkline">
+            <input
+              type="checkbox"
+              checked={hideIdle}
+              onChange={(event) => setHideIdle(event.target.checked)}
+            />
+            隐藏零 token（{idleCount}）
+          </label>
+          <span className="muted small">{rows.length} 行</span>
+        </form>
+      </div>
+
+      <div className="table-wrap">
+        <table>
+          <thead>
             <tr>
-              <td colSpan={5} className="muted">
-                暂无日报数据。
-              </td>
+              <th>模型</th>
+              <th>引擎</th>
+              <SortHeader label="调用" active={sort} sortKey="calls" onSort={toggleSort} />
+              <SortHeader label="失败" active={sort} sortKey="errors" onSort={toggleSort} />
+              <SortHeader label="输入" active={sort} sortKey="inputTokens" onSort={toggleSort} />
+              <SortHeader label="缓存读" active={sort} sortKey="cacheReadTokens" onSort={toggleSort} />
+              <SortHeader label="输出" active={sort} sortKey="outputTokens" onSort={toggleSort} />
+              <SortHeader label="合计" active={sort} sortKey="totalTokens" onSort={toggleSort} />
+              <SortHeader label="占比" active={sort} sortKey="share" onSort={toggleSort} />
+              <SortHeader label="缓存率" active={sort} sortKey="cacheRate" onSort={toggleSort} />
+              <th>费用</th>
             </tr>
-          ) : null}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.model}>
+                <td>
+                  <div className="mono">{row.name}</div>
+                  {row.provider ? <div className="muted small">{row.provider}</div> : null}
+                </td>
+                <td>
+                  <div className="row" style={{ gap: 4 }}>
+                    {row.engines.map((engine) => (
+                      <span key={engine} className={`badge ${engine === "magpie" ? "media" : "running"}`}>
+                        {engine}
+                      </span>
+                    ))}
+                  </div>
+                </td>
+                <td className="right">{row.calls.toLocaleString()}</td>
+                <td className="right">{row.errors > 0 ? row.errors.toLocaleString() : "—"}</td>
+                <td className="right">{formatTokens(row.inputTokens)}</td>
+                <td className="right">{row.cacheReadTokens > 0 ? formatTokens(row.cacheReadTokens) : "—"}</td>
+                <td className="right">{formatTokens(row.outputTokens)}</td>
+                <td className="right">{formatTokens(row.totalTokens)}</td>
+                <td className="right">{formatPercent(row.share)}</td>
+                <td className="right">{row.cacheReadTokens + row.inputTokens > 0 ? formatPercent(row.cacheRate) : "—"}</td>
+                <td className="right">
+                  {row.cost == null ? "—" : `$${row.cost.toFixed(4)}`}
+                  {row.unpricedCalls > 0 ? <span className="muted small"> ({row.unpricedCalls} 未定价)</span> : null}
+                </td>
+              </tr>
+            ))}
+            {rows.length === 0 ? (
+              <tr>
+                <td colSpan={11} className="muted">
+                  {busy ? "读取中…" : "该窗口内没有调用记录。"}
+                </td>
+              </tr>
+            ) : null}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="panel">
+        <h3>按天对照</h3>
+        <p className="muted small">
+          引擎级日汇总（Magpie 不按模型拆分每日数据）。Agent2API 的日总量来自引擎报表，缓存读来自同一批请求记录。
+        </p>
+      </div>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>日期</th>
+              <th>Magpie 请求</th>
+              <th>Magpie Token</th>
+              <th>Agent2API 请求</th>
+              <th>Agent2API Token</th>
+              <th>Agent2API 缓存读</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(snapshot?.daily ?? []).map((row) => (
+              <tr key={row.date}>
+                <td>{row.date}</td>
+                <td className="right">{row.magpie?.requests ?? "—"}</td>
+                <td className="right">{row.magpie ? formatTokens(row.magpie.tokens) : "—"}</td>
+                <td className="right">{row.agent2api?.requests ?? "—"}</td>
+                <td className="right">{row.agent2api ? formatTokens(row.agent2api.tokens) : "—"}</td>
+                <td className="right">
+                  {row.agent2api?.cacheHitTokens ? formatTokens(row.agent2api.cacheHitTokens) : "—"}
+                </td>
+              </tr>
+            ))}
+            {(snapshot?.daily.length ?? 0) === 0 ? (
+              <tr>
+                <td colSpan={6} className="muted">
+                  暂无日报数据。
+                </td>
+              </tr>
+            ) : null}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
+}
+
+const USAGE_WINDOWS: Array<{ days: number; label: string }> = [
+  { days: 1, label: "今日" },
+  { days: 7, label: "最近 7 天" },
+  { days: 30, label: "最近 30 天" },
+  { days: 365, label: "全部" },
+];
+
+type SortKey = "calls" | "errors" | "inputTokens" | "cacheReadTokens" | "outputTokens" | "totalTokens" | "share" | "cacheRate";
+
+function SortHeader({
+  label,
+  sortKey,
+  active,
+  onSort,
+}: {
+  label: string;
+  sortKey: SortKey;
+  active: { key: SortKey; desc: boolean };
+  onSort: (key: SortKey) => void;
+}) {
+  const isActive = active.key === sortKey;
+  return (
+    <th>
+      <button className="link" style={{ color: "inherit" }} onClick={() => onSort(sortKey)}>
+        {label}
+        {isActive ? (active.desc ? " ↓" : " ↑") : ""}
+      </button>
+    </th>
+  );
+}
+
+/** Token counts span 6 orders of magnitude here, so keep them compact. */
+function formatTokens(value: number): string {
+  if (!Number.isFinite(value) || value === 0) return "0";
+  if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(2)}B`;
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`;
+  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`;
+  return String(value);
+}
+
+function formatPercent(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0%";
+  if (value < 0.001) return "<0.1%";
+  return `${(value * 100).toFixed(1)}%`;
 }
 
 function ConfigPage() {
   return (
     <section className="stack">
+      <BiviaPanel />
+      <VoiceProvidersPanel />
+      <SnowAccountsPanel />
       <CustomProvidersPanel />
       <Agent2ApiPlugins />
       <MagpieConfig />

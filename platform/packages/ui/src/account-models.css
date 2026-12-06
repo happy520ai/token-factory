@@ -1,0 +1,509 @@
+/* 账号模型管理面板：复用 console.css 品牌 tokens，深色默认。 */
+.account-models {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.am-toolbar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 20px;
+  flex-wrap: wrap;
+}
+
+.am-toolbar-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.am-toolbar-text .am-hint {
+  margin: 0;
+}
+
+.am-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+}
+
+/* 全局样式给所有 input 设了较大的 min-width/margin；本面板的复选框按 16px 方框排。 */
+.account-models input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  margin: 0;
+  padding: 0;
+  flex: 0 0 16px;
+}
+
+.am-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.am-notes {
+  margin: 0;
+  padding: 8px 12px 8px 30px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.am-refresh,
+.am-primary,
+.am-link,
+.am-copy,
+.am-pager button,
+.am-account {
+  min-height: 32px;
+  min-width: 32px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.am-refresh:hover:not(:disabled),
+.am-primary:hover:not(:disabled),
+.am-link:hover:not(:disabled),
+.am-copy:hover:not(:disabled),
+.am-pager button:hover:not(:disabled),
+.am-account:hover {
+  border-color: var(--accent);
+}
+
+.am-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #10131a;
+  font-weight: 600;
+}
+
+.am-refresh:disabled,
+.am-primary:disabled,
+.am-link:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.am-managed {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+  min-height: 32px;
+}
+
+.am-managed input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.am-error {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--bad);
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--bad);
+  font-size: 13px;
+}
+
+.am-body {
+  display: grid;
+  grid-template-columns: minmax(200px, 260px) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+@media (max-width: 860px) {
+  .am-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.am-accounts,
+.am-models {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.am-accounts {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 70vh;
+}
+
+.am-search {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.am-search:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.am-account-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.am-account {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.am-account.is-selected {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.am-account.is-disabled .am-account-name {
+  color: var(--muted);
+}
+
+.am-account-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.am-account-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.am-models {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.am-model-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.am-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.am-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.am-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.am-table th,
+.am-table td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+.am-table thead th {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 600;
+  background: var(--panel-2);
+  position: sticky;
+  top: 0;
+}
+
+.am-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.am-table tbody tr.is-published {
+  background: var(--panel-2);
+}
+
+.am-check-col {
+  width: 40px;
+  white-space: nowrap;
+}
+
+.am-check-col input {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.account-models input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.am-model-cell {
+  white-space: normal;
+  min-width: 170px;
+  max-width: 380px;
+}
+
+.am-model-id {
+  display: block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  word-break: break-all;
+}
+
+.am-model-sub {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+
+.am-model-name {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* 「目录未证实」不是错误：多数模型在调度网没有证据，用提示色、短文案，完整原因放 title。 */
+.am-unavailable {
+  display: inline-block;
+  font-size: 12px;
+  color: var(--warn);
+  border-bottom: 1px dotted var(--warn);
+  cursor: help;
+}
+
+/* 本账号自己实测成功过：用成功色，和「需实测」区分开。 */
+.am-unavailable.am-verified {
+  color: var(--ok);
+  border-bottom-color: var(--ok);
+}
+
+.am-status {
+  min-width: 150px;
+  white-space: normal;
+}
+
+.am-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.am-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  border: 1px solid var(--border);
+}
+
+.am-badge-ok {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+
+.am-badge-bad {
+  color: var(--bad);
+  border-color: var(--bad);
+}
+
+.am-badge-pending {
+  color: var(--muted);
+}
+
+.am-badge-published {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+
+.am-badge-unpublished {
+  color: var(--muted);
+}
+
+.am-meta {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.am-error-text {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--bad);
+  word-break: break-all;
+}
+
+.am-gateway {
+  white-space: normal;
+  max-width: 240px;
+  word-break: break-all;
+}
+
+.am-gateway .am-copy {
+  padding: 4px 8px;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  text-align: left;
+}
+
+.am-model-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.am-model-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.am-model-tools .am-search {
+  flex: 1 1 150px;
+  width: auto;
+  max-width: 260px;
+}
+
+.am-model-tools .am-link {
+  padding: 4px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.am-muted {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.am-actions .am-link {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.am-item-errors {
+  margin: 0;
+  padding: 8px 12px;
+  list-style: none;
+  border: 1px solid var(--bad);
+  border-radius: 6px;
+  background: var(--panel-2);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--bad);
+}
+
+.am-item-errors .am-model-id {
+  color: var(--bad);
+}
+
+.am-save-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.am-plan {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.am-pager {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.am-page-info {
+  white-space: nowrap;
+}
+
+.am-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.am-empty {
+  padding: 14px 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.am-notice {
+  margin: 0;
+  min-height: 18px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.am-notice:not(:empty) {
+  color: var(--text);
+}

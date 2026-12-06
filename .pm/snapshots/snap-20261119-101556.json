@@ -1,0 +1,151 @@
+{
+  "taken_at": "2026-11-19T10:15:56.922Z",
+  "file": ".pm/snapshots/snap-20261119-101556.json",
+  "total_files": 89,
+  "total_loc": 18955,
+  "test_files": 6,
+  "skip_markers": 0,
+  "deps": [],
+  "by_ext": [
+    {
+      "ext": "ts",
+      "files": 35,
+      "loc": 9793
+    },
+    {
+      "ext": "tsx",
+      "files": 16,
+      "loc": 5109
+    },
+    {
+      "ext": "mjs",
+      "files": 8,
+      "loc": 1640
+    },
+    {
+      "ext": "md",
+      "files": 7,
+      "loc": 1616
+    },
+    {
+      "ext": "json",
+      "files": 11,
+      "loc": 206
+    },
+    {
+      "ext": "css",
+      "files": 1,
+      "loc": 159
+    },
+    {
+      "ext": "js",
+      "files": 1,
+      "loc": 136
+    },
+    {
+      "ext": "(无扩展名)",
+      "files": 4,
+      "loc": 101
+    },
+    {
+      "ext": "py",
+      "files": 1,
+      "loc": 88
+    },
+    {
+      "ext": "ps1",
+      "files": 1,
+      "loc": 45
+    },
+    {
+      "ext": "cmd",
+      "files": 1,
+      "loc": 25
+    },
+    {
+      "ext": "yml",
+      "files": 1,
+      "loc": 23
+    },
+    {
+      "ext": "html",
+      "files": 1,
+      "loc": 14
+    }
+  ],
+  "top_dirs": [
+    {
+      "dir": "platform/packages",
+      "files": 38,
+      "loc": 9637
+    },
+    {
+      "dir": "platform/apps",
+      "files": 25,
+      "loc": 5726
+    },
+    {
+      "dir": "platform/scripts",
+      "files": 10,
+      "loc": 1710
+    },
+    {
+      "dir": ".",
+      "files": 7,
+      "loc": 1284
+    },
+    {
+      "dir": "platform",
+      "files": 8,
+      "loc": 510
+    },
+    {
+      "dir": "_download_tools",
+      "files": 1,
+      "loc": 88
+    }
+  ],
+  "largest_files": [
+    {
+      "path": "platform/packages/ui/src/App.tsx",
+      "loc": 1447
+    },
+    {
+      "path": "platform/apps/server/src/routes.ts",
+      "loc": 1329
+    },
+    {
+      "path": "platform/packages/core/src/store.ts",
+      "loc": 1164
+    },
+    {
+      "path": "platform/scripts/onboard.mjs",
+      "loc": 995
+    },
+    {
+      "path": "platform/packages/engines/src/agent2api.ts",
+      "loc": 893
+    },
+    {
+      "path": "platform/packages/ui/src/api.ts",
+      "loc": 880
+    },
+    {
+      "path": "platform/apps/server/src/voice.ts",
+      "loc": 552
+    },
+    {
+      "path": "platform/packages/ui/src/MagpieConfig.tsx",
+      "loc": 534
+    },
+    {
+      "path": "platform/apps/server/src/gateway.ts",
+      "loc": 533
+    },
+    {
+      "path": "platform/apps/server/src/service.ts",
+      "loc": 527
+    }
+  ],
+  "index_coverage_pct": 28
+}

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-export const METRIC_TWEEN_MS = 720;
+export const METRIC_TWEEN_MS = 120;
 
 export function easeMetricProgress(elapsedMs: number, reducedMotion = false): number {
   if (reducedMotion) return 1;
@@ -53,7 +53,7 @@ export function useTweenNumber(target: number | null | undefined, reducedMotion:
   return display;
 }
 
-export function useTicker(active: boolean, intervalMs = 1000): number {
+export function useTicker(active: boolean, intervalMs = 50): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!active) return;

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+  <title>Coding Hub · 正在启动</title>
+  <style>
+    :root { color-scheme: dark; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; background: #101827; color: #eef2f8; }
+    body { min-height: 100vh; margin: 0; display: grid; place-items: center; }
+    main { width: min(540px, 80vw); }
+    .brand { color: #a9b9d2; letter-spacing: .16em; font-size: 13px; }
+    h1 { margin: 22px 0 16px; font-size: 32px; font-weight: 600; }
+    p { color: #b9c5d8; line-height: 1.85; }
+    .status { display: flex; align-items: center; gap: 12px; margin: 28px 0; }
+    .spinner { width: 18px; height: 18px; border: 2px solid #46546d; border-top-color: #d3e2ff; border-radius: 50%; animation: spin 1s linear infinite; }
+    .note { border-top: 1px solid #344057; padding-top: 20px; font-size: 13px; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+  </style>
+</head>
+<body>
+  <main aria-live="polite">
+    <div class="brand">CODING HUB / DESKTOP</div>
+    <h1>正在准备你的工作空间</h1>
+    <p>正在启动本机控制面与引擎。首次启动可能需要一些时间，服务就绪后将自动进入控制台。</p>
+    <div class="status" role="status"><span class="spinner" aria-hidden="true"></span>正在等待本机服务就绪…</div>
+    <p class="note">关闭窗口会停止本次启动的服务。启动失败时会显示错误提示，不会连接其他已运行的服务。</p>
+  </main>
+</body>
+</html>

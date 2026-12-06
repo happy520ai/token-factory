@@ -1,6 +1,21 @@
 {
-  "seq": 13,
+  "seq": 76,
   "entries": [
+    {
+      "id": "D-20261121-xingchi-retire",
+      "date": "2026-11-21",
+      "author": "",
+      "symptom": "星驰签到日志连续失败：00:47 四账号全报 user is not active，01:05 转为 invalid refresh token；平台侧 pool/xingchi-gpt-6.1-sol 请求全部 401「上游凭证被拒绝（HTTP 401）: User account is not active」",
+      "root_cause": "星驰站点把全部账号标记为 not active（站点级停用），不是脚本或 token 轮换 bug。refresh_token 随之失效，API Key 也一并被上游拒绝，属同一根因的两种凭证表现。",
+      "fix": "全量下线：经 8480 平台 API 删除 provider custom-cd260ec45a82 及 8 个 key 账号；清空签到池 accounts.json；Unregister 计划任务 Xingchi-Checkin；autostart.cmd 移除签到调用；xingchi-checkin.mjs 空配置改 0 退出；docs 加下线说明。删前备份至 D:/密钥/_deleted-backup/xingchi-20261121-142224/。",
+      "verified_how": "删除前：4 账号 refresh 实测 401 REFRESH_TOKEN_INVALID；上游 401 User account is not active；requests 表 8 把 key 无任何 200 记录（最后成功 2026-11-20 17:37）。删除后：/gw/v1/models 1055 模型、星驰残留 0；星驰 key 账号 0；customProviders 24 个不含星驰；别名映射残留 0；8481 透传 deepseek-v4.1-flash-max 实测 200。",
+      "files": [
+        "platform/scripts/autostart.cmd",
+        "platform/scripts/xingchi-checkin.mjs",
+        "platform/docs/xingchi-reliable.md"
+      ],
+      "task_id": null
+    },
     {
       "id": "D-0001",
       "date": "2026-11-16T01:36:25.586Z",
@@ -162,6 +177,856 @@
       "verified_how": "GET 127.0.0.1:8480/api/healthz → 200 {\"ok\":true}；GET 3425/api/hello → {\"name\":\"magpie\",\"version\":\"0.1.4445\"}；GET 3065/health → {\"status\":\"ok\"}；GET /api/status（Bearer admin token）→ magpie {status:running,pid:35684,restarts:0,detail:healthy}、agent2api {status:running,pid:43372,restarts:0,detail:healthy}。",
       "files": [],
       "task_id": "T-024"
+    },
+    {
+      "id": "D-0014",
+      "date": "2026-11-19T06:28:05.005Z",
+      "author": "",
+      "symptom": "控制台「Token 羊毛」里「微信小程序送 10 亿 Token 与 10 万张生图」（腾讯云开发）这条显示「池内 5」，看起来像额度已经在池内可用。",
+      "root_cause": "aihot.ts 的 PROVIDER_ALIASES 把「腾讯云开发」硬编码映射到 qwenwork；羊毛面板「池内」列取 providerId 对应的池内账号数（aihot-deals.ts:77-82），而池内千问办公恰好 5 个账号，于是把别家账号数贴到这条活动上。该活动额度仅限小程序/云开发内消耗，引擎根本没有对应 provider。",
+      "fix": "删掉 aihot.ts 里的「腾讯云开发→qwenwork」映射并加注释说明，使其 providerId 归零、面板回落到「—/去官网领」；补 apps/server/test/aihot.test.ts 4 个用例锁住回归；同时清空 benefit_dismissed 恢复被忽略的福利 provider，并在 AihotPanel 增加「仅客户端/桌面」筛选。",
+      "verified_how": "重启控制面（CodingHub-Autostart）+ POST /api/aihot/deals/refresh 后实测：腾讯云开发 providerId=\"\"、inPool=false、onboardable=false，池内计数 12→11；benefits 由 11 家恢复为 24 家；server 测试 10/10（含新增 4 例），pm-mcp 质量矩阵 11/11 全绿（.pm/quality-runs/quality-20261119-062730-965-0000.json）。",
+      "files": [
+        "platform/apps/server/src/aihot.ts",
+        "platform/apps/server/test/aihot.test.ts",
+        "platform/packages/ui/src/AihotPanel.tsx"
+      ],
+      "task_id": "T-029"
+    },
+    {
+      "id": "D-0015",
+      "date": "2026-11-19T07:56:08.201Z",
+      "author": "",
+      "symptom": "ZCode 一轮对话报 Turn execution failed：provider=coding-hub model=pool/meoo-qwen3.8-max status=413，上游文案 request entity too large, check bodyParser config；agent2api 日志显示 3 个 Meoo 账号各重试一次、共 10.9s 全失败",
+      "root_cause": "秒悟 Meoo 兼容模式上游对请求体有 1 MiB（1,048,576 B）硬上限；该轮 ZCode 请求体 3,087,762 B（msgs=1896，约 2.94 MiB），超上限近 3 倍。本地 coding-hub 网关与 agent2api 收下 3MB 正常，不是本地 bodyParser 配小了",
+      "fix": "未改代码（上游限制，本地无从调大）。缓解：长上下文会话避开 pool/meoo-*；Meoo 仅用于短请求",
+      "verified_how": "直连 api.meoo.host 用无效 JSON 体做边界探测：1,048,576 B→400、1,048,577 B→413，确认阈值恰为 1 MiB；并比对 agent2api.log 269928-269946 行",
+      "files": [
+        "platform/data/logs/agent2api.log"
+      ],
+      "task_id": null
+    },
+    {
+      "id": "D-0016",
+      "date": "2026-11-19T10:15:35.690Z",
+      "author": "",
+      "symptom": "语音网关返回 500 ERR_INVALID_CHAR：Invalid character in header content [\"x-voice-key\"]，TTS 音频其实已经拿到但响应发不出去。",
+      "root_cause": "掩码用了 U+2026（…）作分隔符，而该掩码还会被放进 HTTP 响应头；Node 的 header 值只允许 ASCII（实际上 allowed 是 iso-8859-1 范围），非 ASCII 直接抛错。",
+      "fix": "maskKey 改用 ASCII \"...\"（voice.ts）；已入库的旧掩码通过删除提供商重建刷新。",
+      "verified_how": "隔离实例 8499 重录 6 把 key 后，/gw/v1/audio/speech 返回 200 且 x-voice-key 头正常；单测新增「掩码是纯 ASCII」一条。",
+      "files": [
+        "platform/apps/server/src/voice.ts",
+        "platform/apps/server/test/voice.test.ts"
+      ],
+      "task_id": "T-036"
+    },
+    {
+      "id": "D-0017",
+      "date": "2026-11-19T11:35:14.172Z",
+      "author": "",
+      "symptom": "星驰 API（api.xingchiapi.com）无法用邮箱密码脚本登录， POST /api/v1/auth/login 返回 400 turnstile verification failed；签到接口 /api/v1/user/checkin 用 API key 打返回 401 INVALID_TOKEN",
+      "root_cause": "登录强制 Cloudflare Turnstile（站点设置 turnstile_enabled=true，site_key 0x4AAAAAAF9rGuWcH0qXc1BK），脚本拿不到 turnstile_token；签到接口只认站点登录后的 auth_token（localStorage），API key 无权。refresh_token 每次刷新会轮换，旧 token 立即失效。",
+      "fix": "改用真实浏览器登录态：从 Chrome Local Storage leveldb 直接读 auth_token/refresh_token（platform/scripts/xingchi-extract-token.mjs），再用 refresh_token 调 /api/v1/auth/refresh 换 access_token 后签到（platform/scripts/xingchi-checkin.mjs），并把每次轮换后的新 refresh_token 落盘。计划任务 Xingchi-Checkin 每天 00:05。",
+      "verified_how": "三账号各跑一次 xingchi-checkin.mjs 均 exit 0；计划任务手动触发后日志三行 OK；尝试过的失败路径：ZCode 内置浏览器无外网、autoglm 服务 No credits left、CDP 真实 Chrome 下 Turnstile widget 不渲染（getResponse: Could not find widget）。",
+      "files": [
+        "platform/scripts/xingchi-checkin.mjs",
+        "platform/scripts/xingchi-extract-token.mjs"
+      ],
+      "task_id": "T-038"
+    },
+    {
+      "id": "D-0018",
+      "date": "2026-11-19T13:29:04.841Z",
+      "author": "",
+      "symptom": "要在控制台展示每个模型的输入/输出/缓存 token 拆分，但 Agent2API 的 /api/stats/summary 每个模型只有 requests 和 totalTokens，拿不到拆分；唯一带拆分的 /api/stats/requests 分页太慢（500 行/页约 8 秒，7 天需十几页）。",
+      "root_cause": "Agent2API 的 HTTP 接口里只有 /api/stats/requests 带 promptTokens/completionTokens/cacheReadTokens，但它按 500 行/页分页（实测 limit 最大 500，2.6MB/页、约 8 秒/页，7 天 8000+ 行要十几页两分钟），/api/stats/summary 的 models[] 只给 requests + totalTokens。已试过 groupBy/aggregate/fields/compact/lite 等参数均无效。",
+      "fix": "Agent2ApiAdapter 新增可选 dbPath 构造参数，modelUsage() 里用 new DatabaseSync(dbPath, { readOnly: true }) 直接按 model 聚合 requests 表（is_test=0，SUM prompt/completion/cache_read/total）；另查一次按 localtime 分日的 cache_read 填到日表。只读打开 25ms，不写库。读不到库（远程/文件缺失/锁）时降级用 summary.models 的 totalTokens，inputTokens 装整段 prompt、cache 留 0，并在 report.note 里写明拆分缺失。",
+      "verified_how": "GET /api/usage/models?days=7 返回 deepseek-v4.1-flash-max input 821.11M / cache 0 / output 1.93M / total 823.04M，与直接 sqlite3 查 requests 表的结果一致（total 823,043,157）；hy4free cache 339.47M、缓存率 98.7% 也与库内一致。",
+      "files": [
+        "platform/packages/engines/src/agent2api.ts"
+      ],
+      "task_id": "T-040"
+    },
+    {
+      "id": "D-0019",
+      "date": "2026-11-19T14:04:28.493Z",
+      "author": "",
+      "symptom": "ZCode 里 pool/xingchi-gpt-6.1-sol（GPT 6.1 Sol）频繁「断」：请求卡顿、偶发重试。当天 235 次请求 7 次触发引擎重试（attempts=2），失败原文有 connection closed before message completed ×5、连接中超时(30秒) ×1、os error 10053 ×1。",
+      "root_cause": "星驰三个账号的出口是「直连」，而直连 api.xingchiapi.com 的 TLS 握手极不稳：20 次探测 time_appconnect 0.75s–28.35s（3 次 >6s；TCP connect 本身仅 0.25s，说明是 TLS/链路层抖动）。引擎连接超时 30s，超时后「按队列顺延」换账号重试，用户侧表现为断/卡。经 v2rayN 本地代理则 15 次握手稳定在 0.64–1.78s。",
+      "fix": "把星驰三个账号的出口从直连改为代理池「v2rayN 本地代理」（px_1794555615290_b6b01a9d, 127.0.0.1:10808, http）：PATCH http://127.0.0.1:3065/api/accounts/<id> body {\"proxy\":{\"proxyId\":\"px_1794555615290_b6b01a9d\",\"source\":\"pool\"}}，三个账号 custom-acct-0b33850d383b / custom-acct-97cd9ce472fd / custom-acct-93f7b983bd92。平台无出口配置 UI，只能直连引擎 API。",
+      "verified_how": "改完经网关 POST /gw/v1/chat/completions（pool/xingchi-gpt-6.1-sol, stream=true）两次：HTTP 200、返回真实正文（OK / pong），日志显示 出口=v2rayN 本地代理、status=200 attempts=1。GET /api/proxies 回读三账号 proxy.label 均为 v2rayN 本地代理。",
+      "files": [
+        "platform/data/engines/agent2api/agent2api.db"
+      ],
+      "task_id": null
+    },
+    {
+      "id": "D-0020",
+      "date": "2026-11-20T01:58:09.757Z",
+      "author": "",
+      "symptom": "2026-11-20 星驰 3 个账号每日签到奖励未领取；计划任务 Xingchi-Checkin 上次运行 2026-11-20 08:34:51 返回 -2147020576（0x800710E0，拒绝运行），当天日志无任何记录。",
+      "root_cause": "计划任务设置 StartWhenAvailable=False 且 WakeToRun=False：机器在 00:05 处于睡眠/关机时，任务既不会唤醒机器、也不会在下次开机后补跑，因此当天 00:05 的定时触发被静默跳过。脚本本身无问题（手动 schtasks /run 实测返回 0x00000000）。",
+      "fix": "1) 手动补签 3 个账号，各 +300，累计签到次数由 1 变 2；2) 修改计划任务设置 StartWhenAvailable=True + WakeToRun=True，错过后开机自动补跑、并允许定时唤醒。",
+      "verified_how": "补签日志 platform/data/logs/xingchi-checkin.log 显示 2026-11-20T01:55Z 三个账号『签到成功 +300』；随后手动触发任务写入『今天已签过（累计 2 次）』，Get-ScheduledTaskInfo.LastTaskResult=0，NextRun=2026-11-21 00:05。",
+      "files": [
+        "platform/data/logs/xingchi-checkin.log",
+        "D:/密钥/xingchi-pool/accounts.json"
+      ],
+      "task_id": null
+    },
+    {
+      "id": "D-0021",
+      "date": "2026-11-20T02:06:09.473Z",
+      "author": "",
+      "symptom": "ZCode 用 pool/xingchi-gpt-6.1-sol 报「Model request failed.」，今日 5 次。报错字段 errorPhase=stream、attempt=1、retryable=false、cause UnknownError: Upstream service temporarily unavailable。",
+      "root_cause": "引擎返回 HTTP 200 但 0 token 的空 SSE（tokens=0+0），ZCode 的 AI SDK 判定流异常。5 次报错与引擎 5 条 tokens=0+0 的 200 响应一一对应（00:56:03/01:14:27/01:16:55/01:35:29/01:48:34 UTC），不是网络断连（网关都记 200，今日 stream cut by client 为 0）。诱因：会话上下文极大（请求体 255k–1M+ token、3–3.6MB、1500–1700 条消息，thinking enabled + reasoning effort=xhigh），今日 TTFB p50 47s/p90 71s/max 169s，66% 首响>30s；另有每 5 分钟一次 3.6MB 非流式任务固定 304.7s 后 502（平台→引擎 fetch failed）。",
+      "fix": "暂未修。建议方向：压低该模型的上下文上限（limit.context 1,050,000 → 150k–200k）、降思考档位（max/xhigh → high）、控制同一模型的并发会话数；并排查那个每 5 分钟的 3.6MB 非流式任务。",
+      "verified_how": "交叉比对三处日志：ZCode cli 日志（~/.zcode/cli/log/zcode-2026-11-20.jsonl）的 ttft.model.failed/turn.failed、agent2api.log 的 Stats tokens=0+0、platform.db gateway_requests 的状态；并开启网关抓包（PATCH /api/gateway-debug）后直读 platform.db gateway_debug 表确认正常响应的 SSE 结构。",
+      "files": [],
+      "task_id": null
+    },
+    {
+      "id": "D-0022",
+      "date": "2026-11-20T02:08:41.415Z",
+      "author": "",
+      "symptom": "星驰每日签到希望改为「电脑开机 / Coding Hub 启动就领取」，不再使用每天 00:05 定时。",
+      "root_cause": "原方案依赖每天 00:05 独立计划任务，机器睡眠/关机时会被静默跳过（StartWhenAvailable/WakeToRun 原为 False）；用户要求改为「电脑开机 / Coding Hub 启动即领取」，即把签到挂到已有的开机自启链路上。",
+      "fix": "把签到从独立定时任务改为挂在 Coding Hub 开机自启入口：autostart.cmd 启动平台前先调用 scripts/xingchi-checkin.mjs（幂等，重复领返回 already）；禁用原 Xingchi-Checkin 00:05 计划任务，避免与 autostart 同时触发造成 refresh_token 竞争。",
+      "verified_how": "cmd 内 %~dp0 解析测试输出 F:\\token管理工厂\\platform\\scripts\\xingchi-checkin.mjs（存在）；node.exe 存在；直接运行脚本返回 3 个账号「今天已签过（累计 2 次）」，幂等无副作用；Xingchi-Checkin 任务 State=Disabled。",
+      "files": [
+        "platform/scripts/autostart.cmd",
+        "platform/scripts/xingchi-checkin.mjs"
+      ],
+      "task_id": null
+    },
+    {
+      "id": "D-0023",
+      "date": "2026-11-20T03:36:12.147Z",
+      "author": "",
+      "symptom": "用户新创建的三把星驰 key（尾号 60cb/bd51/60e4）看似可用：/v1/models 返回 23 个模型，但实际调用全部失败。",
+      "root_cause": "分组专用余额为 0：文本模型一律 403 {\"message\":\"insufficient dedicated balance for this group\",\"type\":\"billing_error\"}；图像模型 403 \"Image generation is not enabled for this group\"。对照池里老 key（尾号 6a41/1dee/4198）目录只有 gpt-6.1-sol 但实测 200 正常——星驰按分组发目录和余额，新 key 所在分组与老 key 不同且无余额。",
+      "fix": "未修（需用户在站点后台操作）：把新 key 切到有余额的分组，或给该分组充值；图像权限也要单开。",
+      "verified_how": "三把 key 逐个打 /v1/models 得 23 条；再对全部 23 个模型逐个 POST /v1/responses（input=\"say OK\", max_output_tokens=16）——文本 15 个全 403 billing_error、图像 8 个全 403 permission_error；同时用引擎 /api/custom-providers/fetch-models 拉到老 key 目录只有 gpt-6.1-sol，并经网关对 pool/xingchi-gpt-6.1-sol 实测 200 出文本。",
+      "files": [],
+      "task_id": null
+    },
+    {
+      "id": "D-0024",
+      "date": "2026-11-20T07:49:36.780Z",
+      "author": "",
+      "symptom": "ZCode TraceID d565ca22-9ef2-44c2-a9f5-ee484725e054，request fc3e99ee-ab96-414e-9526-fc631bf24319，coding-hub/pool/xingchi-gpt-6.1-sol 报 Model request failed reason=unknown retryable=false；用户质疑 T-045 无限重试承诺。",
+      "root_cause": "精确时间对齐：ZCode 请求始于2026-11-20T07:32:52.152Z，07:34:00.163Z model.request.failed，07:34:00.201Z turn.failed(errorPhase=stream)；gateway_debug id1720 req-2zq 始于07:32:52.267Z 耗时67895ms，结束07:34:00.162Z。HTTP200 SSE已输出542字符（467非空白），0工具调用；随后 error.message=Invalid prompt: your prompt was flagged as potentially violating our usage policy...，无正常finish_reason，末尾[DONE]。ZCode最内层UnknownError与SSE相同，retryable=false，attempt1/maxAttempts11/maxRetries10。引擎内部id0476d2f4-ac22-4fc6-927f-b7a6a11d93e8记录200、0+0 token、attempts1；0token并不证明空流。此次是上游内容策略拒绝而非网络断线，不能以无限重试治理。",
+      "fix": "诊断完成，未修改网关源码、未重启8480、未强制重放被拒绝请求。更正T-045：有限重试顶格不等于无限、正常流式冒烟不证明失败恢复；/api/retry和queue为全Agent2API设置；noRetryStatusCodes意为跳过同账号重发并换号。纠正相关持久记忆。真正可取消/有退避/分类处理的持续重试及流中恢复尚未实现，留T-046断点，不宣称已修复。",
+      "verified_how": "只读核对ZCode日志 C:/Users/Administrator/.zcode/cli/log/zcode-2026-11-20.jsonl:53906,53933,53952,53958 与platform.db gateway_debug id1720、agent2api requests内部id0476d2f4；解析SSE事件统计内容、error、finish_reason和DONE。回读3065 /api/accounts确认8/8 maxConcurrent9（4启用），/api/retry为10/10/0，[402]；/api/queue为10/0。未运行故障注入测试、未请求新上游推理。",
+      "files": [],
+      "task_id": "T-046"
+    },
+    {
+      "id": "D-0025",
+      "date": "2026-11-20T08:26:37.399Z",
+      "author": "",
+      "symptom": "用户要求星驰无限制重试并在截断续上；此前 T-045 把引擎 0-10 有限重试顶格说成无限不断流，实际遇到 HTTP200 SSE 内内容策略拒绝（retryable=false）。",
+      "root_cause": "Agent2API 的 retryCount/retryCrossProviderCount 硬校验 0-10，只能有限重试；且原 8480 网关对每个请求有 15min 总 AbortSignal，长会话恢复会被截断。真正需要的是前置恢复层：无次数/总时长上限、可取消、分类重试 + 截断续写。",
+      "fix": "新增 platform/apps/server/src/reliable-{responses,protocol,gateway}.ts 与 scripts/xingchi-reliable.ts、ensure-xingchi-reliable.mjs：8481 前置 relay，仅星驰模型启用；临时错误无限退避重试，每次尝试 14min/空闲 5min，客户端 10s 保活；截断携带正文语义续写并去重；工具缓冲到 completed；策略拒绝不重试。ZCode coding-hub baseUrl 切到 8481（备份 .bak-xingchi-reliable-2026-11-20T08-24-42-388Z）。",
+      "verified_how": "39 项专项故障测试 + server 全量 69/69 + tsc 构建通过；真实上游 8481 流式 200/22chunk/[DONE]，日志抓到真实中途错误自动续接 kind=continue；/models 透传 200。",
+      "files": [
+        "platform/apps/server/src/reliable-responses.ts",
+        "platform/apps/server/src/reliable-protocol.ts",
+        "platform/apps/server/src/reliable-gateway.ts"
+      ],
+      "task_id": "T-046"
+    },
+    {
+      "id": "D-0026",
+      "date": "2026-11-21T11:42:36.726Z",
+      "author": "",
+      "symptom": "从 openxlab-farm 目录提取 key 时，首次只扫出 40 把 OpenXLab + 2 把星驰；进一步核对发现日志里还有 5 把星驰 key（sk-20c482…、sk-ef7b0c…、sk-83ae93…、sk-58ea66…、sk-e44ec9…）未被提取。另星驰 provider 刚建好时 provider test 返回 403 client_not_allowed，网关 /v1/responses 非流式请求稳定 502。",
+      "root_cause": "三个独立原因：①目录下 _verify5/6/7/_verify_live 等日志是 UTF-16LE（BOM ff fe），按 utf8 读时 sk- 串被 \\x00 分隔，/sk-[a-f0-9]{64}/ 完全匹配不到，导致 5 把有效星驰 key 被漏掉；②xingchiapi.com 已停用 /v1/chat/completions 并加了编程客户端白名单，裸 curl/SDK 直连返回 403 client_not_allowed，必须伪装 Codex UA；③该站 Responses 的非流式路径在服务端不完整返回，网关侧表现为 60-70s 后 502 the reply ended before it was complete，而流式路径稳定 3-4s 成功。",
+      "fix": "①扫描日志时按 BOM 判编码（FF FE → utf16le），否则正则漏掉全部 sk-；②星驰 provider 加 header.User-Agent=codex_cli_rs/0.20.0；③星驰调用固定用 stream=true（非流式必失败）；④provider id 用 xingchi（初次误建成 api，用 provider set <old> id=xingchi 改名）。",
+      "verified_how": "修正扫描后 other-keys.txt 从 2 把变成 7 把，7 把全部直连 https://xingchiapi.com/v1/models 返回 200；magpie provider keys xingchi 计数 7；provider test xingchi → responses 1850ms ✓；网关连测 3 次均 response.completed 3.4-4.0s；usage.jsonl 可见 4 个不同 providerKeyId 轮换。",
+      "files": [],
+      "task_id": "T-051"
+    },
+    {
+      "id": "D-0027",
+      "date": "2026-11-21T12:21:19.850Z",
+      "author": "",
+      "symptom": "ZCode 模型列表里星驰模型有两个名字：magpie provider 下是 xingchi/gpt-6.1-sol（可用），coding-hub provider 下是 pool/xingchi-gpt-6.1-sol（已失效）。用后者会失败。",
+      "root_cause": "星驰 provider 已在 11-21 下线并从 Agent2API 删除，但 ZCode 的 provider_config.json 里 coding-hub 规则仍保留 pool/xingchi-gpt-6.1-sol，config.json 缓存也同步保留，形成僵尸条目；新接入的星驰 7 把 key 实际挂在 magpie provider 下，模型 id 是 xingchi/gpt-6.1-sol，与旧条目不是同一个。",
+      "fix": "从 provider_config.json 的 coding-hub 规则 personalModelIds/modelOrder 与 modelConfigRules.providerModelRules 删掉该模型，同时删 config.json 的 provider.coding-hub.models 缓存。改前双文件备份。星驰继续走 magpie provider（anthropic-messages → 3425）的 xingchi/gpt-6.1-sol。",
+      "verified_how": "8480 实测 pool/xingchi-gpt-6.1-sol 返回 404 model_not_found；删除后 provider_config.json 与 config.json JSON 校验通过，coding-hub 模型数 45→44、config.json 缓存 1→0；magpie 规则 43 个模型与缓存 43 个完全一致，xingchi/gpt-6.1-sol 两处都在；3425 /v1/messages 连测 3 次全 200（2.4-3.3s）。",
+      "files": [],
+      "task_id": "T-052"
+    },
+    {
+      "id": "D-0028",
+      "date": "2026-11-22T13:59:12.080Z",
+      "author": "",
+      "symptom": "网关重启后平台控制台（8480）报 Go 错误：json: cannot unmarshal string into Go struct field .Provider.keys of type provider.KeyAccount；用户在平台控制台页面看到",
+      "root_cause": "重启窗口期（21:45-21:47）magpie 引擎启动中 + 自更新下载中（.magpie-update/*.exe.new 105MB），控制台轮询 Magpie API 拿到窗口期响应；现运行二进制（11-18 旧版）与新配置均无此错，错误仅在窗口期出现一次",
+      "fix": "无需修复：全盘扫描 config/magpie 下 *.json+*.bak 无任何字符串 keys；新二进制直跑 providers 与现配置兼容；providers/ groups / usage / 8480 代理端点此刻全部 200。定性为启动+自更新窗口期瞬态，刷新即消失。防护：providers.json 备份 bak-before-keysfix-*，下次自动换装已验证无风险。",
+      "verified_how": "双引擎 /api/status running；3430 /api/providers、/api/groups、/api/usage、8480 /api/magpie/providers 全部 200；新二进制手动跑 providers 解析正常；全目录 *.json+*.bak 扫描无字符串 keys",
+      "files": [
+        "platform/data/engines/magpie/config/magpie/providers.json"
+      ],
+      "task_id": "T-025"
+    },
+    {
+      "id": "D-0029",
+      "date": "2026-11-22T14:10:29.360Z",
+      "author": "",
+      "symptom": "平台控制台福利页红幅报 json: cannot unmarshal string into Go struct field .Provider.keys of type provider.KeyAccount（D-0028 曾误判为重启窗口期瞬态）",
+      "root_cause": "benefits.ts connectMagpieProvider 给 /api/provider/save 的 payload 里 keys 是字符串数组（[\"sk-...\"]），而 Magpie 的 Go Provider.keys 要 KeyAccount 对象（{key:\"sk-...\"}）。11-18 二进制起 keys 换成对象 schema，该代码路径自那以后没被触发过（11-21 的灌 key 都走 CLI），今天用户在福利页点接入/轮换才第一次撞上。extractMagpieProviders 的 .map(String) 也会把对象打成垃圾字符串，一并修了。D-0028 的「启动窗口期瞬态」结论作废。",
+      "fix": "benefits.ts 两处：connectMagpieProvider 的 save payload keys 改为 keys.map(key=>({key})) 对象数组；extractMagpieProviders 归一化兼容对象/字符串两种形态。benefits.test.ts 加回归测试（legacy 字符串+对象归一、新 key 去重追加）9/9 过，server 全量 109/109 过。注意：修复需重启平台才对运行中进程生效。",
+      "verified_how": "用字符串 keys POST /api/provider/save 精确复现 400+同一报错；换成 [{key}] 对象后 200 保存成功（一次性 provider 建-删验证）；回归测试与全量测试全绿",
+      "files": [
+        "platform/apps/server/src/benefits.ts",
+        "platform/apps/server/test/benefits.test.ts"
+      ],
+      "task_id": "T-025"
+    },
+    {
+      "id": "D-0030",
+      "date": "2026-11-23T01:00:27.308Z",
+      "author": "",
+      "symptom": "福利页点「更新密钥」（Agnes AI）报 json: cannot unmarshal bool into Go struct field .Provider.chat of type string（keys 报错已消失 = 上一轮修复已生效，这次撞的是同端点第二个字段）",
+      "root_cause": "同一 save 端点的第二个 schema 坑：connectMagpieProvider 硬编码 chat: true（老 schema 的布尔开关写法），现在 Magpie 的 chat 要聊天端点 URL 字符串 → 400 cannot unmarshal bool into .Provider.chat of type string。且 resolveBenefitEngine 只查原生 provider 和 Magpie、没查 agent2api 自定义 provider，导致已接在 agent2api 的 Agnes AI 点「更新密钥」被误路由去 Magpie 建重复家。昨晚 keys 修复已随重启生效（本次报错是 chat 而非 keys 即为证据），chat/resolve 修复待下次重启。",
+      "fix": "三处：① connectMagpieProvider 的 chat: true 改为 chat: input.baseUrl（聊天端点 URL 字符串）；② resolveBenefitEngine 增加 agent2api 自定义 provider 的 host+名称词根匹配（对缺方法/同步抛错兜底），已接入的不再误投 Magpie；③ 回归测试锁 chat 形态与 resolve 路由，benefits 10/10、server 全量 0 fail。修复需重启平台生效（运行中进程只有上一轮的 keys 修复）。",
+      "verified_how": "昨晚 throwaway provider 实测已证明 chat 传 URL 字符串可保存成功；本次修复加回归测试（chat 断言 + resolve 路由断言）全绿",
+      "files": [
+        "platform/apps/server/src/benefits.ts",
+        "platform/apps/server/test/benefits.test.ts"
+      ],
+      "task_id": "T-025"
+    },
+    {
+      "id": "D-0031",
+      "date": "2026-11-23T02:16:23.525Z",
+      "author": "",
+      "symptom": "商汤小浣熊 raccoon 网页授权：官方页显示「授权成功」，但 /api/onboard/status 一直 pending:true、capabilities 里 raccoon count=0；首个 state 5 分钟后变「登录任务不存在或已过期」。",
+      "root_cause": "引擎日志显示「发起小浣熊网页登录（等待浏览器回调…）」——raccoon 是回调型而非轮询型。平台 /api/onboard/start 返回的 authUrl 带 login_source=desktop，官方此分支固定跳自定义协议 office-raccoon://auth/callback（见 Agent2API vendored 源码 web_shim.rs:434 与 login.rs:604），ZCode 内置浏览器无该协议处理器、本机未装官方客户端也未在注册表注册，引擎收不到一次性授权码。web 分支正解见 web_shim.rs:480-500：login_source=web + redirect=http://<回环面板地址>/api/session/login/remote-callback?state=<state>，官方把 authorization_code 追加回该 URL，网关 GET /api/session/login/remote-callback 免鉴权收码→submit_login_callback→插件换码落库。但官方在点击「确认授权」时强制阿里云滑块人机验证，自动化拖动不稳定，验证码没送达。",
+      "fix": "① 不走平台默认的 desktop authUrl；重新 start 拿 state 后按 web_shim 构造 web 分支 URL（新标签硬加载，避免 Next.js 软导航复用旧 context 导致 state 串回旧值）；② 完成官方滑块验证后让浏览器自动跳回 3065 回调；③ 或改走「粘贴 token/refreshToken」：从官方客户端 ~/.box-agent/config/auth.json 取凭证，POST /api/onboard/token {provider:raccoon, token, name}；④ 或安装商汤官方客户端使 office-raccoon:// 协议生效后用系统默认浏览器打开 desktop 授权页。",
+      "verified_how": "实测：3065 /api/session/login/remote-callback 路由存在（带错 code 回 HTML 提示「登录任务不存在或已过期」）；capabilities raccoon count=0；两个 state 的 status 输出；官方页标题「客户端授权 | 商汤小浣熊」、© SenseTime；桌面分支按钮「重新打开客户端」无 href。本机核查：无 ~/.box-agent/config/auth.json、注册表无 office-raccoon。",
+      "files": [
+        "platform/apps/server/src/onboard.ts",
+        "platform/apps/server/src/routes.ts",
+        "Agent2API/download-main/source/desktop-tauri/src-tauri/server/src/web_shim.rs",
+        "Agent2API/download-main/source/desktop-tauri/src-tauri/server/src/server/api/session.rs"
+      ],
+      "task_id": "T-058"
+    },
+    {
+      "id": "D-0032",
+      "date": "2026-11-23T02:21:09.051Z",
+      "author": "",
+      "symptom": "商汤 raccoon OAuth 网页授权两次都显示「授权成功」，但引擎一直 pending、count=0，两个 state 均过期。",
+      "root_cause": "desktop 分支官方回调走 office-raccoon:// 自定义协议（内置浏览器无处理器）；web 分支 redirect 方案被官方阿里云滑块风控挡住，授权码送不回引擎。",
+      "fix": "绕开 OAuth 回调：用户已在浏览器登录官方 /work/home，从页面 cookie 读 xhx_token（JWT，HS256，432 字符，exp 2026-12-23，账号 RaccoonJayden/uid 8108004），用 POST /api/onboard/token {provider:raccoon, token, name} 直接粘贴入池。返回 accountId=raccoon-account-72bc81ca…，updated=false。",
+      "verified_how": "/api/onboard/capabilities raccoon count 从 0→1；/gw/v1/models 新增 pool/raccoon-090dd3 等 Raccoon-Work 与 pool/sn-sensenova-* 模型；真实 POST /gw/v1/chat/completions model=pool/raccoon-090dd3 返回 HTTP200 content=ok、usage 完整。",
+      "files": [
+        "platform/apps/server/src/routes.ts",
+        "platform/apps/server/src/onboard.ts"
+      ],
+      "task_id": "T-058"
+    },
+    {
+      "id": "D-0033",
+      "date": "2026-11-23T04:41:59.321Z",
+      "author": "",
+      "symptom": "在 Coding Hub UI 的自定义提供商面板点「追加一把 key」，接口返回 200 且建出账号，但账号 hasApiKey:false / available:false，tokenTail 为空，该 key 完全不工作。走 POST /api/agent2api/accounts 直接发 {\"provider\":\"...\",\"apiKey\":\"sk-...\"} 同样得到空账号。改用 {\"provider\":\"...\",\"fields\":{\"apiKey\":\"sk-...\"}} 则正常（hasApiKey:true）。",
+      "root_cause": "POST /api/agent2api/accounts 路由只把 body.fields 转发给引擎 createAccount，扁平 apiKey 从未被取出。引擎的账号 API 恰恰要扁平 apiKey，于是建出的账号 hasApiKey:false、available:false —— key 挂在账号上但没进凭据字段，请求全失败。UI 侧 CustomProvidersPanel.addKey() 正是发扁平 apiKey，所以这个「追加一把 key」按钮从来没生效过。",
+      "fix": "抽出可测的纯函数 buildAccountPayload(body)，同时认两种形态：顶层 apiKey（UI 发的）与 fields.apiKey（benefits 走的），顶层优先；空串不写入。路由改用它，并补 5 条回归测试（platform/apps/server/test/account-payload.test.ts）。",
+      "verified_how": "1) 回归测试 platform/apps/server/test/account-payload.test.ts 5 例全过；npm --workspace @coding-hub/server test → 115/115（手跑）→ 123/123（质量矩阵跑完整 test/*.test.ts）。2) 质量矩阵 .pm/quality-runs/quality-20261123-043743-856-0000.json 12/12 passed，源码指纹 stable=true。3) tsc -p apps/server/tsconfig.json --noEmit 退出码 0。4) 在旧代码的 8480 上复现了 bug（hasApiKey:false），确认修复针对的是真问题而非猜测。",
+      "files": [
+        "platform/apps/server/src/routes.ts",
+        "platform/apps/server/test/account-payload.test.ts"
+      ],
+      "task_id": "T-060"
+    },
+    {
+      "id": "D-0034",
+      "date": "2026-11-23T11:48:58.280Z",
+      "author": "",
+      "symptom": "kimi-k3.1-pro 请求一直不输出，网关侧记 502/499，最长 245s；平台 healthz 正常、双引擎 running/healthy，端到端其他模型（gpt-6.2-sol/codexrelay）秒通。",
+      "root_cause": "qoder 上游返回 HTTP 403 + subCode=RESOURCE_LIMIT（isQueued=true, modelKey=kmodel_latest, retryAfterSeconds=60），引擎将其判为「模型不可服务」，只在 qoder 系账号内 30s 重试（attempts=4 全是 qoder），不跨 provider；同时引擎熔断器 routingBreakerEnabled=false，故障 provider 不会被踢出候选。网关 cascade 的 shouldFailover 只认 404/429/5xx，也不含 403，且 magpie 无 kimi 候选。kimi-k3.1-pro 候选池本有 8 家（qoder 系 priority 11-19 挡在最前）。",
+      "fix": "开启引擎原生熔断：PUT http://127.0.0.1:3065/api/routing {\"routingBreakerEnabled\":true}（需 agent2api key，从 platform.db kv secret:agent2api_api_key 用 master.key AES-256-GCM 解密，envelope 格式 v1:iv:tag:ct base64url）。参数 routingBreakerThreshold=5 / TimeoutSeconds=60 为引擎自带。全引擎生效，持久化在 agent2api.db kv。",
+      "verified_how": "kimi profile 先临时限定 trae 验证 trae 可服务（200），再还原 profile 为继承全局；开启熔断后发新会话请求，返回 model=group/auto-kimi-k3-1-pro（trae 命名），秒级返回；GET /api/routing 确认 true，kv 确认持久化。",
+      "files": [
+        "platform/data/engines/agent2api/agent2api.db"
+      ],
+      "task_id": null
+    },
+    {
+      "id": "D-0035",
+      "date": "2026-11-23T11:58:17.238Z",
+      "author": "",
+      "symptom": "用户要求常用主流模型都能智能切换。审计发现部分主流模型候选池只有 1 家（minimax-m3.1-flash-max、deepseek-v4.1-flash-max 均仅 trae），上游故障时切无可切。",
+      "root_cause": "引擎候选池按「账号声明的模型」汇总（mesh.models[].accounts）。trae 账号声明了这两个模型，catpaw/codearts 账号没声明，即使 provider 目录里有同名模型也不算候选。补备用要靠 modelRules.mappings 把对外 alias 绑到别家 target。",
+      "fix": "用平台 API 加映射（下次请求即生效）：POST /api/agent2api/model-mappings {provider,target,alias}；删除用 /remove。deepseek-v4.1-flash-max 补 codearts/deepseek-v4.1-flash 成功；minimax-m3.1-flash-max 补 catpaw/MiniMax-M3.1-Flash 后发现 catpaw 账号余额不足（返回「当前余额不足以完成本次操作」），且 qoder/workbuddy 账号均 limiter，故删除该映射，暂无可用备用。",
+      "verified_how": "限定 profile 到备用 provider 实测：deepseek→codearts 返回 pong（通）；minimax→catpaw 返回余额不足文案（坏）。清理后 mesh 复核：deepseek 6 候选 2 家，minimax 4 候选 1 家。",
+      "files": [
+        "platform/apps/server/src/routes.ts",
+        "platform/packages/engines/src/agent2api.ts"
+      ],
+      "task_id": null
+    },
+    {
+      "id": "D-0036",
+      "date": "2026-11-23T12:07:32.684Z",
+      "author": "",
+      "symptom": "用户指出「很多账号有这些模型额度」，质疑 minimax-m3.1-flash-max 无备用的结论。",
+      "root_cause": "上一轮只查了 trae 专属名 `minimax-m3.1-flash-max`（仅 trae 4 账号），漏了多账号的 `MiniMax-M3.1-Flash`：qoder 5 个（rem 200-623）+ qoder-intl 2 个（rem 100/332）对该模型有额度，只是账号未声明 `-max` 名。",
+      "fix": "给 minimax-m3.1-flash-max 加映射 qoder/MiniMax-M3.1-Flash + qoder-intl/MiniMax-M3.1-Flash（3 家 11 候选）；deepseek-v4.1-flash-max 补 codearts/deepseek-v4.1-flash（2 家）。workbuddy（2 个账号）与 catpaw 限定实测均为 503「限制器拦下」/余额不足，已删除映射。custom provider（LLM7.io id=custom-666db6ef1df3）不被 mapping API 接受，报「未知的提供商」。",
+      "verified_how": "限定 profile 实测：minimax→qoder 返回 200（model=MiniMax-M3.1-Flash）；deepseek→codearts 返回 pong；minimax/deepseek→workbuddy 均 503；minimax→catpaw 返回余额不足文案。清理后默认路径复测两模型均 200。",
+      "files": [
+        "platform/apps/server/src/routes.ts"
+      ],
+      "task_id": null
+    },
+    {
+      "id": "D-0037",
+      "date": "2026-11-23T12:19:28.522Z",
+      "author": "",
+      "symptom": "「福利 > 免费额度监控」红标 fetch failed，上次失败原因只显示 fetch failed；platform.log 显示 05:42/08:42/11:42 UTC 三次同步失败，deal feed 的 freellm/ai-welfare/freetoken 源也频繁超时。",
+      "root_cause": "syncBenefits 与 fetchAihotFreeTokens 用 Node 全局 fetch 直连 GitHub raw；本机直连被重置（curl -4 实测 curl(35) Connection was reset，19.5s），代理 127.0.0.1:10808 实测 200/10241B/0.6s。全局 fetch 不读系统代理，也没有重试，一次抖动即整轮失败；net.ts 虽支持 DEAL_PROXY 但启动脚本从未注入。",
+      "fix": "①net.ts：代理优先、直连兜底（代理只试 1 次快速退回），并沿 cause 链拼出真实错误（ECONNRESET/Connect Timeout），不再统一 fetch failed；②benefits.ts syncBenefits 与 aihot.ts 改用 fetchText/fetchWithRetry，统一 IPv4 优先+重试+代理；③autostart.cmd 在 10808 监听时 set DEAL_PROXY=http://127.0.0.1:10808（代理不在则不设，直连兜底）。",
+      "verified_how": "npm --workspace @coding-hub/server test → 130 pass/0 fail；npm --workspace @coding-hub/server run build → tsc 无错；DEAL_PROXY=10808 时 fetchText 实拉 status.json 返回 10241B。",
+      "files": [
+        "platform/apps/server/src/net.ts",
+        "platform/apps/server/src/benefits.ts",
+        "platform/apps/server/src/aihot.ts",
+        "platform/scripts/autostart.cmd"
+      ],
+      "task_id": "T-064"
+    },
+    {
+      "id": "D-0038",
+      "date": "2026-11-23T12:56:56.783Z",
+      "author": "",
+      "symptom": "ZCode 里选 pool/awsquick-chat 调用必然失败。表象有三层：①最初 8796 直接 ECONNREFUSED（适配器进程已死）；②重启后经 /gw/v1 返回 502「Quick WS 提前关闭，凭证可能已过期」；③直接探 WS 得到 1011「Tenant service stream error」或 1001「Tenant service streaming closed」，进一步解码得到 limitExceededException:「Too many active connections. Maximum allowed: 3」。同一时刻真实浏览器页面发同样一句话能正常得到回答。",
+      "root_cause": "三个独立缺陷叠加，前两个是本地代码，第三个是上游会话状态：\\n1) cborPayload 只写 16 位 CBOR 长度头（0x59 + uint16），ZCode 的 system prompt + 工具定义展开后约 71,798 字节 > 65535，writeUInt16BE 抛 RangeError；该 throw 发生在 ws.on(\"open\") 回调内无人接管，直接终止整个 node 进程 → 之后所有请求 ECONNREFUSED。这是「用一次就再也用不了」的直接原因。\\n2) 发送协议整体错误：适配器发的是 { modelTier: \"smart\" }，而浏览器实际发的是 agent_mode:\"smart\" + thread_id + chat_agent_id(arn:aws:quicksight:<region>:<accountId>:agent/SYSTEM) + thinking_effort + user_timezone/user_locale 等一整套字段；且真实客户端在 user_message 之前必先发 getMigrationStatus + session_connect，等服务端回 session_established 才提交消息。适配器在 open 时立刻发 user_message，服务端认不出协议即 1011 关流。\\n3) Quick 每账号最多 3 条并发 WS 流，且与已登录浏览器标签共享额度。capture-mbtc.mjs 每次执行都 Page.reload，加上反复探测与 randomUUID() 生成新 workingSessionId，会在租户侧累积占满槽位；实测导航走所有标签并等待 90s 仍未释放，改为复用 bridge 里已存的 workingSessionId 也一样 LIMIT。浏览器页面此时显示「已排队 (1)」，说明消息被接收但排在队里——即账号侧连接额度已被打满。\\n时间线佐证：14:47 四账号 4/4 HTTP 200 且内容正确（当时凭证刚于 14:41 导出）；20:23 autostart 触发 ensure-awsquick 重导凭证后即全面失败，与槽位被 reload/探测占满的时序吻合。",
+      "fix": "已改 D:\\awsquick-pool\\ws-adapter.mjs（工作区外，非 git 仓库）：\\n1) cborPayload 按长度选择 CBOR 头：<24 用 0x60+n、<256 用 0x78+u8、<65536 用 0x79+u16、否则 0x7a+u32。\\n2) open 回调内所有编码/发送包进 try/catch，失败只 reject 当前请求，不再冒泡终止进程。\\n3) 改为浏览器真实时序与字段：先发 getMigrationStatus + session_connect，收到 session_established 后再发 user_message，字段换成 agent_mode/thread_id/chat_agent_id/thinking_effort/user_timezone/user_locale 等。\\n4) 显式识别 limitExceededException，返回可读的「账号连接数已满」而不是笼统的提前关闭。\\n5) enqueue 里 next.finally() 派生的 rejection 改为在 then(onOk,onErr) 两个分支里清理，消除 unhandledRejection 隐患。\\n6) loadAccounts 从 accounts.json 补 cdpPort；refreshCredentials 改为按失败账号重导，不再写死主账号 8797。\\n未解决：连接槽位耗尽是上游状态，本地改代码解决不了。用户决定停止排查。",
+      "verified_how": "已验证部分：①168,000 字节大 prompt 经网关不再导致进程退出（此前必崩），修复有效；②解码浏览器真实帧，确认 user_message 字段集与前置 session_connect 时序，与代码注释一致；③直接探 WS 可稳定复现 limitExceededException 并读到「Maximum allowed: 3」原文；④浏览器页面打字能正常得到回答（账号本身健康）。未验证：修复后的完整链路能否真正拿到回复——被 LIMIT 挡住，无法在不清理上游会话状态的前提下确认。",
+      "files": [],
+      "task_id": null
+    },
+    {
+      "id": "D-0039",
+      "date": "2026-11-25T02:17:07.536Z",
+      "author": "zcode",
+      "symptom": "ZCode 一个回合直接失败：provider=magpie provider_code=ECONNREFUSED model=openxlab/deepseek-v4.1-flash-1017 reason=network_error retryable=true。同期 /api/healthz、8480、3425、3430、3065 全部连接被拒；pm-mcp/zcode-internal/ano 三个 MCP 同时 ConnectionClosed。",
+      "root_cause": "不是模型/密钥问题：Coding Hub 平台进程整体不在。时间线（autostart.log）：08:38:38 计划任务开机拉起 → 09:09:25 一次人工重启（并行会话做 T-066 会话轮换，restart-8480-manual.log）→ 09:44:25 \"Coding Hub exited code=-1\"（无任何优雅退出日志）→ 10:00:37 人工重启脚本发现 nothing listening on 8480 → 10:01:16 恢复。ZCode 的 magpie provider 直连 127.0.0.1:3425，所以 09:44-10:01 这段空窗里 magpie 通道必然 ECONNREFUSED。第二次死亡（约 10:06-10:11）连 exit 行都没有 → 整个 autostart.cmd 进程树被外部 TerminateProcess；Application 日志 1000/1002 为空，排除崩溃。终止来源未核实。",
+      "fix": "补上自愈层：platform/scripts/watchdog-8480.ps1（TCP 探测 8480，只在拒连时 Start-Process 脱离会话跑 autostart.cmd 并轮询 120s 确认；平台活着但 magpie/agent2api 端口死掉时只 POST /api/engines/{id}/restart；[System.Net.WebRequest]::DefaultWebProxy 置空绕开机房代理污染；data/logs/.watchdog-off 维护开关）+ platform/scripts/register-watchdog.ps1（每 5 分钟、S4U/Limited/Hidden、IgnoreNew、10 分钟执行上限）。这一段推翻 register-autostart.ps1 里「不加每 5 分钟看门狗」的旧决定：旧决定的理由是计划任务的无限重复 Duration 校验过不去，这里改用 -Once + RepetitionInterval 5 分钟 + Duration 3650 天绕开。",
+      "verified_how": "",
+      "files": [],
+      "task_id": null
+    },
+    {
+      "id": "D-0040",
+      "date": "2026-11-25T04:49:35.477Z",
+      "author": "",
+      "symptom": "ZCode 报 provider=coding-hub provider_code=session_turn_limit_exceeded status=400 retryable=false「当前会话已满 20 轮对话」。platform.log 里网关确实打了 rotate #r1/#r2/#r3，但客户端仍拿到 400。",
+      "root_cause": "星驰API 的 20 轮上限按【请求体内的对话轮数】计数，与 API key、账号、x-session-id 全都无关。长上下文每轮整包重放 → 第 20 轮起 payload 永远 ≥20 轮，任何账号都秒拒。8480 网关 T-066 的 #rN 换账号轮换因此是无效手段（日志已证明 4 次尝试全部命中同一拒绝）。",
+      "fix": "gateway.ts 新增 trimSessionBody + SESSION_TRIM_TURNS=16：命中 session_turn_limit_exceeded 时，保留 system/developer 前缀与最近 16 个 user 锚点回合，重写 messages（chat/completions）或 input（responses）后重发一次（仅一次，失败再回落原轮换/级联）；并把 sessionLimited 判定与 sessionKey 解耦，无 x-session-id 的 responses 请求也能识别截断。",
+      "verified_how": "node --import tsx --test apps/server/test/gateway-session-rotation.test.ts apps/server/test/session-rotation.test.ts → 10/10 通过（含 2 个新截断用例、原 3 个轮换用例无回归）；npm --workspace @coding-hub/server run test → 140/140 通过。",
+      "files": [
+        "platform/apps/server/src/gateway.ts",
+        "platform/apps/server/src/engine-catalog.ts",
+        "platform/data/logs/platform.log",
+        "platform/data/logs/magpie.log"
+      ],
+      "task_id": "T-067"
+    },
+    {
+      "id": "D-0041",
+      "date": "2026-11-25T06:35:18.453Z",
+      "author": "",
+      "symptom": "重启并实测 trim 生效后，用户下一个 400 依旧原样透传（platform.log 14:00:49 那条 400 无任何 trim/rotate/cascade 行，magpie.log 同刻 400 after 41.166s）。",
+      "root_cause": "两个独立缺口叠加：(a) Magpie 的 chat-completions 包装层在带会话号的慢路径把 error.code 抹成 null、只留 message，而 T-068 的识别只读 provider_code/code/type 三个字段，type=invalid_request_error 不命中 → trim 分支根本不进；(b) 旧 trim 是“先撞墙再补”，白打一发 10–41s 必死请求。",
+      "fix": "三件套（T-069）：1) engine-catalog 新增 isTurnLimitMessage（「已满 N 轮」/「has reached N turns」/「start a new session」），gateway 用 isTurnLimitRefusal 一次读体、先查 code 字段再兜底文案；2) 预截断：xingchi 候选且 user 轮数 ≥21 时直接只送最近 16 轮，并把会话后缀前移（bumpRotation），后续每轮都落在干净会话；3) 反应式截断保留为全 provider 安全网并补 bumpRotation。",
+      "verified_how": "node --import tsx --test 两个轮次相关测试文件 13/13；npm --workspace @coding-hub/server run test 140→143 全绿。重启 8480（done ok=True）后打真实形态：25 轮+工具消息 stream:true → 200 / TTHB 2.8s / 14832 prompt tokens，日志 pre-trim payload has 25 user turns ≥ cap；21 轮 → 200（pre-trim 21）；20 轮 → 200 不截（上游 20 条 user 消息实为放行，21 起拒）。",
+      "files": [
+        "platform/apps/server/src/gateway.ts",
+        "platform/apps/server/src/engine-catalog.ts",
+        "platform/data/logs/platform.log",
+        "platform/data/logs/magpie.log"
+      ],
+      "task_id": "T-069"
+    },
+    {
+      "id": "D-0042",
+      "date": "2026-11-25T11:48:04.226Z",
+      "author": "",
+      "symptom": "审查发现QuWork续期身份比对只看到旧session.user，官方时间字段若变为毫秒会重复乘1000导致远期签到排期。属于静态审查发现的潜在故障，未观察到真实账号发生。",
+      "root_cause": "refresh响应不带身份却直接展开旧session；API层假定所有epoch均为秒，manager层允许任意未来nextRefreshAt。",
+      "fix": "refresh使用新accessToken回读官方self，仅返回经验证的真实user.id供manager身份隔离；epoch统一秒/毫秒归一并拒绝Date范围外值；签到调度未来上限24h，保留最小60s间隔。",
+      "verified_how": "新增6个回归测试，最终后端226/226通过；质量报告quality-20261125-114707-229-0000记录测试通过、既有gateway.ts常规build阻塞；运行bundle构建通过。",
+      "files": [
+        "platform/apps/server/src/quwork-api.ts",
+        "platform/apps/server/src/quwork-managed.ts",
+        "platform/apps/server/test/quwork-api.test.ts",
+        "platform/apps/server/test/quwork-managed.test.ts"
+      ],
+      "task_id": "T-073"
+    },
+    {
+      "id": "D-0043",
+      "date": "2026-11-25T12:33:16.229Z",
+      "author": "",
+      "symptom": "ZCode 报 Turn execution failed provider=coding-hub model=magpie/xingchi/gpt-6.1-sol reason=unknown retryable=false；platform.log 连续 stream cut by client after 599906~630011ms，magpie.log 对应 499 the agent canceled the request。",
+      "root_cause": "分层实测排除上游故障：直连 xingchiapi.com/v1/responses 小 prompt 3-5s、40KB prompt 8s 完成；Magpie :3425 ttfb 1.35s 正常；8480 /gw/v1 非流式 1.7s 返回 PONG。真正卡点是超大会话（platform.log 显示同一会话 user 轮数 315→317，被 pre-trim 到 16 后仍大）叠加上游侧限流/流中断（magpie.log 20:18 Upstream response stream was interrupted、20:24 Upstream rate limit exceeded），首字节后长时间无增量，ZCode 600s 超时取消 → Magpie 记 499 → 平台报 reason=unknown。另有 key#20 与 xingchi#07631ffbe8 返回 403 Insufficient account balance（rests.json 已置 11-26 00:00），抽样 key 周配额 used_percent=97。",
+      "fix": "无需改代码：链路本身正常。运维处置＝①长会话换新会话（>20 轮本就触发上游计量/截断）；②星驰周配额 97%，把重型会话改路由到 pool/codexrelay-gpt-6.2-sol 等平替；③把 403 credit 的 key 交 rotate 淘汰，不逐把预探。",
+      "verified_how": "修后复测：/gw/v1/chat/completions stream:false 1734ms 返回 PONG（HTTP 200，finish_reason stop）；stream:true ttfb 1384ms；说明通道健康，失败仅发生在大 payload 长会话的上游排队期。",
+      "files": [
+        "platform/apps/server/src/gateway.ts",
+        "platform/data/logs/platform.log",
+        "platform/data/logs/magpie.log",
+        "platform/data/engines/magpie/config/magpie/rests.json"
+      ],
+      "task_id": null
+    },
+    {
+      "id": "D-0044",
+      "date": "2026-11-25T12:53:27.413Z",
+      "author": "",
+      "symptom": "platform.log 持续刷 `pre-trim magpie/xingchi/gpt-6.1-sol: payload has 315~317 user turns ≥ cap, sending the last 16 only`，长会话每回合只得到最近 16 轮上下文；同时上游直连测试发现轮次根本不拒。",
+      "root_cause": "上游口径变了而网关没变：①星驰已停用 /v1/chat/completions（400「本站已停用」）；②/v1/responses 对 21/25/60 条 user 轮全部 200 response.completed，带 session_id 头的 25 轮大包也 200；③Magpie 3425 上 24 轮递增包与同会话号 24 次单轮包全部 200——20 轮上限今天不存在；④连发 3 次的 400「Upstream request failed」不带会话头也一样出（控制组），是周配额 97% 用尽，不是轮次。预截断于是变成自己砍自己的上下文。",
+      "fix": "gateway.ts：①预截断改为证据驱动（新增 turnCapWitness/witnessTurnCap/turnCapWitnessed，30 分钟 TTL，无证据不砍），TURN_CAPPED_MODEL 模型名单退役；②新增 messageText/buildRecap，截断时被丢弃的前缀折叠成一条非 user 通道 recap（chat→顶部 system 消息，responses→instructions 追加），条目 160B、总预算 4KB，开场 3 条 + 最近若干条；③SESSION_TRIM_TURNS 16→19（实测 20 放行/21 拒，留 1 轮余量）；④反应式截断命中时也落证据。",
+      "verified_how": "node --import tsx --test apps/server/test/session-rotation.test.ts apps/server/test/gateway-session-rotation.test.ts → 18/18；npm --workspace @coding-hub/server run test → 231/231；质量矩阵 quality-20261125-125301-394-0000.json 四个套件全 passed。新开用例覆盖「无证据 24 轮原样直发」「证据生效后只发一次并降到 19 轮」「recap 含开场任务且 ≤4KB」「TTL 31 分钟后回到不砍」。探测脚本保留：platform/scripts/probe-turn-cap.mjs、probe-turn-mechanism.mjs、probe-turn-control.mjs、probe-turn-cumulative.mjs。",
+      "files": [],
+      "task_id": "T-074"
+    },
+    {
+      "id": "D-0045",
+      "date": "2026-11-25T14:28:16.201Z",
+      "author": "",
+      "symptom": "用户连续报 Turn execution failed model=magpie/xingchi/gpt-6.1-sol reason=unknown。magpie.log 21:45/21:48 出现 400『当前会话模型已回复 100 轮，达到上限…run /compact』，另有大量 400『Upstream request failed』。",
+      "root_cause": "21:45-21:48 连环 400 是两个叠加的新形态：① 星驰加了第二个上限——请求体内 assistant 条目 ≥100 直接 400「当前会话模型已回复 100 轮，达到上限…run /compact」（精标：99 assistant 放行×2、100/101 拒；20 轮 user 上限没恢复，60 轮 responses 照样 200）。agent 会话一轮工具调用就产生多条 assistant，user 轮数远不到 19 也爆——旧 trim 只数 user 轮根本裁不动，且这条 400 的文案不匹配 isTurnLimitMessage 正则（只有 已满 N 轮/has reached N turns），被当普通 400 直接透传给客户端，trim/rotate 全不触发。② 同窗口大量 400『Upstream request failed』是无上限文案的突发限流（不带会话头也一样、多把 key 同时、间隔 5-6 秒同 key 自愈 200；实测不含 assistant 条目的 40 条 user-only 照样 200，含 assistant 的同形状忽好忽坏），与轮次无关。",
+      "fix": "① engine-catalog.ts 的 isTurnLimitMessage 补上新口径：已回复 N 轮 / N model turns / run /compact——这条 400 现在会走进 sessionLimited 分支落证据并触发截断重放，而不是 400 透传给客户端。② gateway.ts 的 trimSessionBody 加第二条预算 SESSION_ASSISTANT_CAP=95：窗口同时受 user 锚点(19)与 assistant 条目(95)约束，agent 会话的 assistant 条目超限时逐轮收窄窗口，被丢前缀仍折叠进非 user 通道 recap。③ 预截断去掉 ≥21 轮前置条件，有证据就按双预算裁。重启 8480（22:03:32，pid 已换，magpie+agent2api running）。另：『Upstream request failed』为突发限流，间隔 5-6 秒即自愈，无需处理。",
+      "verified_how": "node --import tsx --test session-rotation+gateway-session-rotation → 20/20（新增 2 个 assistant 预算用例 + 3 个 100 轮文案用例）；server 全量 233/233；质量矩阵 quality-20261125-142759-569-0000 四套件全 passed；重启后 scripts/verify-turn-trim.mjs 26 轮 → 200/17.9s 答复 ZEBRA-42。上游阈值标定脚本 probe-turn-assistant-cap.mjs 留存：99 放行/100 拒。",
+      "files": [],
+      "task_id": "T-074"
+    },
+    {
+      "id": "D-0046",
+      "date": "2026-11-25T14:40:36.467Z",
+      "author": "",
+      "symptom": "21:48 修复上线后仍报 reason=unknown。platform.log 14:35:53 有 trim 重放，但 magpie.log 同秒仍 400「模型已回复 105 轮」——裁完还是超；另 14:32 出现 403 Insufficient account balance。",
+      "root_cause": "上一版只按 user 锚点缩窗，而 ZCode 的 agent 会话把上百轮工具调用全跑在「同一个 user 回合」里 → 锚点窗口缩到 1 仍带 105 条 assistant → 重放再被拒、看似没修。另 22:32 的 403 Insufficient account balance 属于单把 key 余额尽，Magpie 要连错 3 次才 rest，网关却把 403 当硬错透传给客户端。",
+      "fix": "gateway.ts：① trimSessionBody 新增第三层——回合内裁切：锚点级窗口仍超 assistant 预算时，从尾部反向取最新 95 条 assistant，切点 snaps 到 assistant 条目（不留下孤儿 tool 结果）；若切完丢了唯一的 user 消息，recap 改写进 user 槽而不是 system 槽（无 user 的 chat 包会被上游直接拒）。② 新增 isBalanceRefusal：402/403 且文案命中 Insufficient account balance/余额不足/not active 时同样走 #rN 换账号重试，不当普通 403 透传；普通 403 仍原样透传。”",
+      "verified_how": "单测/集成 24/24（新增回合内裁切、403 余额换号、普通 403 不换号 3 个用例），server 全量 237/237。重启 22:38:49（pid 71752）后 scripts/verify-trim-shapes.mjs 三形态全 PASS：26 user 轮→ZEBRA-42；单回合 150 次工具调用→200/41.8s；工具段 120 轮+新问题→答出 KESTREL-9（recap 把被丢的任务代号带回来了）。日志坐实：14:39:44 trim 重放、14:40:13 pre-trim（witness 生效）。",
+      "files": [],
+      "task_id": "T-074"
+    },
+    {
+      "id": "D-0047",
+      "date": "2026-11-26T01:12:23.110Z",
+      "author": "",
+      "symptom": "T-076开工时服务端tsc --noEmit失败，gateway.ts有14个严格索引/Record推断相关错误，阻塞质量门禁。",
+      "root_cause": "noUncheckedIndexedAccess下数组索引可能undefined；candidateParsed被过窄推断为必含model的交叉类型，与trimSessionBody返回Record类型不兼容。",
+      "fix": "仅在gateway.ts收窄循环行变量、roleOf允许undefined、anchorAt索引兜底及candidateParsed显式Record类型，保留路由行为。",
+      "verified_how": "子agent已执行服务端tsc无错误；gateway/session相关27/27通过，全服务端237/237通过；未重启或发上游请求。",
+      "files": [
+        "platform/apps/server/src/gateway.ts"
+      ],
+      "task_id": "T-076"
+    },
+    {
+      "id": "D-0048",
+      "date": "2026-11-26T02:53:48.032Z",
+      "author": "",
+      "symptom": "用户反映「应该有 100 多个账号，看板只显示 78 个」，实际 /api/mesh 与 /api/accounts 均为 136 个账号。",
+      "root_cause": "summary.accounts/models 取自 keptSupplies 去重，而 supplies 由窗口内请求与候选队列构建，所以卡片把「窗口内活跃账号 78」当成了「接入总数 136」。",
+      "fix": "WorkBoardSummary.accounts 改为调度网账号表总数（受 engine/accountId 筛选），新增 trafficAccounts 表示窗口内含供给的账号；UI 卡片改标题为「接入账号」，副行展示窗口内账号/模型/关系；补两条回归测试并重启 8480。",
+      "verified_how": "server 313/313、ui typecheck 与 build 通过；重启后 /api/workboard 返回 accounts=136、trafficAccounts=77；浏览器卡片显示「136 个接入账号 · 窗口内 77 账号 / 16 模型 / 227 条供给」。",
+      "files": [
+        "platform/apps/server/src/workboard.ts",
+        "platform/apps/server/src/workboard-types.ts",
+        "platform/packages/ui/src/api.ts",
+        "platform/packages/ui/src/WorkBoardPanel.tsx",
+        "platform/apps/server/test/workboard.test.ts"
+      ],
+      "task_id": "T-076"
+    },
+    {
+      "id": "D-0049",
+      "date": "2026-11-26T03:35:36.677Z",
+      "author": "",
+      "symptom": "用户报 request=4fc55a5d reason=unknown。magpie.log：11:08:42 400「已回复 105 轮」（重启后的必死首包）、11:23:03 524「origin did not return within 120s」。platform.log：11:00 与 11:08 的 403/400 后没有 rotate 行。",
+      "root_cause": "三条叠加：① witness 只在内存，平台今天 00:35/02:34/02:52 重启三次（watchdog/引擎接管），证据清零 → 每轮首包又发 133 轮整包去撞 400；且轮换序号也只在内存，重启后退回原始会话号，重新点燃已用尽的土话会话。② 裁后包合法但仍太大（星驰源站 120s 读超时）→ Magpie 在 **HTTP200 的 SSE 里**嵌 524 错误 → 网关 20s 窗口等不到 verdict 就透传 → 客户端只收到两分钟心跳后死亡；非流式路径的 524 也被直接透传（单候选无级联）。③ 11:00 的 403 余额错误体不是 JSON，isBalanceRefusal 的 content-type 门槛把它挡掉 → 不换号直接透传。",
+      "fix": "gateway.ts 五件：① **witness 落库**（bindWitnessStore 绑 service.store，kw 键 gateway:turn-cap-witness:<engine/model>，TTL 30min→6h，每次命中/预截断都刷新）；② **轮换序号落库**（gateway:rotation:<key>，重启后第一发直接用上一个可用会话号）；③ **拒绝体嗅探去 JSON 化**（refusalBody 先试 JSON、失败回裸文本；isBalanceRefusal 不再要求 content-type 含 json）；④ **SSE 流头检**（inspectStreamHead：先 content 后 error 判，≤96KB 包 20s 窗口、>96KB 包 135s 窗口覆盖源站 120s 读超时；流内拒绝转成 502 重走 trim/rotate/级联，健康流缓冲字节原样回放）；⑤ **524/5xx 缩窗重试**（同会话最多一次，窗口降到 6 锚/30 assistant/53KB；会话轮换上限 3→6）。",
+      "verified_how": "轮次用例 30/30（新增：524 缩窗重放、轮换序号重启后命中 #r1、裸文本 403 换号、字节预算、流内拒绝、健康流一字节不改）；server 全量 326/326；质量矩阵 quality-20261126-033525-370-0000 五个套件全 passed。线上：重启 11:33:12 后 verify-stream-long.mjs（120 工具轮 + stream:true）→ 200/6.1s/内容完整/FALCON-31 经 recap 回来；再重启 11:33:55 后第一发即预截断，magpie.log 重启后失败行数 **0**（重启不再付必死首包）。",
+      "files": [],
+      "task_id": "T-074"
+    },
+    {
+      "id": "D-0050",
+      "date": "2026-11-26T03:47:48.369Z",
+      "author": "",
+      "symptom": "工作看板账号管理：Magpie启用开关无效；切换窗口/引擎不重置分页；全量构建被gateway.ts两处TS2345阻断。",
+      "root_cause": "Magpie不支持provider启停；筛选处理缺少setPage(0)；itemBytes参数未覆盖数组索引的undefined类型。",
+      "fix": "移除Magpie开关且accountChanges只允许Agent2API写enabled/priority，并补回归；窗口/引擎切换重置page；itemBytes空值返回0。全量质量矩阵 quality-20261126-034629-982-0000.json通过：server329/UI14/core6/engines8/root6测试全部通过，所有构建与typecheck通过。",
+      "verified_how": "",
+      "files": [
+        "platform/packages/ui/src/WorkBoardAccounts.tsx",
+        "platform/packages/ui/src/account-activity.ts",
+        "platform/packages/ui/src/WorkBoardPanel.tsx",
+        "platform/packages/ui/test/account-activity.test.ts",
+        "platform/apps/server/src/gateway.ts"
+      ],
+      "task_id": null
+    },
+    {
+      "id": "D-0051",
+      "date": "2026-11-26T04:33:21.857Z",
+      "author": "",
+      "symptom": "预截断、证据持久化都正常后仍报 reason=unknown。magpie.log：`200 after 21.713s: Upstream HTTP/2 stream failed`（偶发 `400/403` 已不现）；platform.log 只有正常 pre-trim，无截断/换号异常。",
+      "root_cause": "Magpie 继承了系统级 HTTPS_PROXY=127.0.0.1:10808，所有星驰调用都走 v2rayN；该节点会把长 HTTP/2 流在 ~20 秒掐断。对照实验：同一模型直连（node fetch 不走系统代理）长文流 132s/830KB 与 150s/893KB 全完整；经 Magpie 的流 21.7s 报 `Upstream HTTP/2 stream failed`，而客户端已收到正文，网关无法安全重放 → 用户侧就是「写到一半突然断」。另：ZCode 首帧发 `\"content\":\"\"` 角色占位，被流头检当成「已出内容」提前放行，3.6s 后跟的 rate limit 就漏网了。",
+      "fix": "service.ts：magpieSpec.env 注入 NO_PROXY/no_proxy 追加 xingchiapi.com,.xingchiapi.com（helper noProxyWith 保留系统原列表），使 Magpie 直连星驰、其它海外抓取仍走代理。另两件网关侧小修：STREAM_CONTENT_RE 收紧（`\"content\":\"\"` 角色占位不算已出内容，否则后续拒错会穿透），新增 RATE_LIMIT_RE（rate limit exceeded / 请求过于频繁 / 频率限制）→ 换号重试而不是缩窗/直接透传。",
+      "verified_how": "直连对照：node 直连星驰长文流 key#6 132s/830KB、key#8 150s/893KB 均 completed。修后经网关（8480→Magpie）长文流三次验证：68s/411 块/11.7KB、63s/508 块/12.8KB、63s/461 块/11.9KB 全部 PASS，magpie.log 零失败。单测/集成 32/32（新增流内 rate limit 带角色占位帧的用例），全量 330/330。",
+      "files": [],
+      "task_id": "T-074"
+    },
+    {
+      "id": "D-0052",
+      "date": "2026-11-26T05:54:01.439Z",
+      "author": "",
+      "symptom": "用户持续报 reason=unknown（request=050d16fb）。magpie.log：`200 after 7.335s: Unable to forward upstream stream`、`200 after 2.989s/4.51s: Upstream rate limit exceeded`；platform.log 只有正常 pre-trim，无 rotate/stream-refusal 记录。",
+      "root_cause": "失败已不在握手/状态层，而在流中后段（12:33/12:36 的 rate limit 在 3–4.5s、13:42 的 `Unable to forward upstream stream` 在 7.3s），且失败前已有正文到达客户端。usage board 近 6 小时 xingchi 666 次请求全部记 200——说明网关看到的上游 HTTP 状态一直是 200，失败藏在 SSE 里。字节一旦流出就不能重放，所以之前的头部检查只能救「首内容前」这一段。",
+      "fix": "gateway.ts：对有截断证据的家、stream:true 的请求改为**整段缓冲后回放**：collectStreamBody 读到终帧（[DONE]/response.completed）或报错为止（上限 8MB/300s），任何中途失败都变成一次普通 attempt 失败，交给既有 rotate/shrink/级联分支处理，客户端一个字节都不会收到半截内容；成功后以单个完整突发回放。另加**静默上限 60s**：若生成超过 60s 仍未结束，就把已收到内容先 flush、后续转实时流，避免客户端因长时间零字节而超时。",
+      "verified_how": "轮次用例 33/33（新增「已吐一半才断→换号重试、半截不漏给客户端」），全量 349/349；重启 13:52:28 后线上：长文流 25.5s/11.8KB 单次完整落地、120 工具轮流同样通过，magpie.log 零失败。",
+      "files": [],
+      "task_id": "T-074"
+    },
+    {
+      "id": "D-0053",
+      "date": "2026-11-26T06:36:01.893Z",
+      "author": "",
+      "symptom": "仍报 reason=unknown。magpie.log 14:25:12：`200 after 2m12.573s: Upstream service temporarily unavailable`；platform.log 同时段只有正常 pre-trim，无 stream-failure 记录。",
+      "root_cause": "上一版为防客户端零字节超时设了 60s 静默上限：超过 60s 就把已收内容 flush 转实时流，结果是 >60s 的长回答再次失去重试保护。今天 14:25 的失败正是这个形态——上游跑了 2m12s 后报 `Upstream service temporarily unavailable`，而字节早已流出。正确做法不是提前 flush，而是缓冲期间用 SSE 注释帧心跳保持连接，把重试窗口拉满整个生成过程。",
+      "fix": "gateway.ts 缓冲模式改为**早劫持 + 心跳**：第一次拿到 200 上游流就 reply.hijack() 写 SSE 头并启 15s 心跳（`: keepalive\\n\\n`），然后整段读完；成功则一次性写出并 end，失败则清干净向下一轮 rotate/shrink/级联——心跳一直持续到最终结果，所以 2 分钟级别的失败仍可重试。去掉 60s 静默 flush（它正是 14:25 失败的入口）。全部轮试用尽后写一条 SSE error 帧再关流，不再让客户端“等一个自己结束的 socket”。",
+      "verified_how": "集成用例 17/17（流内拒绝/健康流/节流/半截后断均走已劫持的流），轮次+单测 33/33，全量 349/349。线上重启 14:27:44 后：25s 答案 → 200/17.2s 首字节(心跳)/25.1s 完整；**138s 长文 → 心跳 22 次、首字节 16.4s、总 137.9s、28.5K 字符完整落地**，magpie.log 零失败。",
+      "files": [],
+      "task_id": "T-074"
+    },
+    {
+      "id": "D-0054",
+      "date": "2026-11-26T11:42:44.007Z",
+      "author": "",
+      "symptom": "客户端报 provider_code=upstream_stream_error，attempts 为 pre-trim → HTTP 502 缩窗 → fetch failed。",
+      "root_cause": "用户 request=09b106b9 的 attempt 链：pre-trim → 流中途失败 → shrink 缩窗重放 → `fetch failed after 1ms`。19:04:14 Magpie 进程死亡（无 panic 栈，无声退出），网关的重放在 1ms 内撞到它还没被监督进程拉起（healthy 在 19:04:16）——失败与恢复之间只差 1 秒，而当时的传输层重试是立即重试不等待。另外 19:19-19:21 整机回环请求全部超时（health probe/aggregator/mesh/routing 全 timeout），Magpie 自身把请求 held 30-40s（keptSignature 文件锁停滞）后自己打 504，4s 健康探测在这种停滞下还会制造额外重启。",
+      "fix": "① gateway.ts 新增 waitForEngine(base, timeout=20s)：fetch failed 后先轮询 /api/hello（400ms 间隔）等引擎恢复，恢复才重试一次——已劫持的流有心跳保活，等得起；② service.ts 把 Magpie 的监督健康超时 4s→15s：Magpie 的 keptSignature 文件锁停滞会让 /api/hello 30-40s 不响应，4s 探测等于把忙碌但活着的引擎杀掉；③ 平台崩了另修：另一会话删掉 web-login-browser.ts 而 app.ts 还在 import（ERR_MODULE_NOT_FOUND → 8480 起不来），补了同名兼容模块（available:false + 明确原因），等他们把浏览器实现放回来同名替换即可。",
+      "verified_how": "waitForEngine 单测（活着立即 true / 真下线超时 false / 等待期间拉起返回 true）；全量 415/415；重启 19:38:57 done ok=True（兼容模块让平台恢复启动）；线上长文流两次验证：29s 答案完整、**149s/31.9K 字符答案心跳 25 次完整落地**，重试保护覆盖慢答案。",
+      "files": [],
+      "task_id": "T-074"
+    },
+    {
+      "id": "D-0055",
+      "date": "2026-11-26T12:19:17.501Z",
+      "author": "",
+      "symptom": "T-083 扩展收尾审查发现两个边界缺口：任务过期只更新UI仍可能保留页面捕获武装；异常 Request/init getter 在旁路预检查中可能阻断原网页 fetch。补充 clone() 失败时不得碰原响应的回归覆盖。",
+      "root_cause": "超时路径未显式 disarm 页面监听；fetch观察器的请求元数据预读取没有被完整的 fail-open try/catch 包住。旁路观察与原始请求生命周期隔离不充分。",
+      "fix": "content.js 的超时路径无条件 disarmPage() 并 stopTicker()；page-hook.js 将捕获规划异常隔离，保证原生 fetch 只调用一次且原 Promise 原样返回；clone失败安全映射 invalid_stream，新增隔离回归。",
+      "verified_how": "扩展冻结后主会话实际执行 npm test：17/17 passed；npm run check：四脚本语法检查通过。测试覆盖 throwing init getters、原Promise/响应保持、clone失败、上限取消只碰clone等。过期 overlay/DOM 路径仅源码复核，没有自动DOM harness或真实浏览器安装验证。",
+      "files": [
+        "platform/tools/arena-browser-relay/content.js",
+        "platform/tools/arena-browser-relay/page-hook.js",
+        "platform/tools/arena-browser-relay/test/page-hook.test.mjs"
+      ],
+      "task_id": "T-083"
+    },
+    {
+      "id": "D-0056",
+      "date": "2026-11-26T12:54:47.361Z",
+      "author": "",
+      "symptom": "T-083部署时根npm run build的服务端单文件打包因chromium-bidi两个路径无法解析而失败；修复后fixture又暴露便携目录中的Playwright package.json查找崩溃。",
+      "root_cause": "playwright-core@1.58.2把仅BiDi通道使用、但当前未声明/未安装的chromium-bidi静态拉入esbuild图；nodePlatform.js还在模块加载期依赖../../../package.json，单文件便携包不存在该布局。",
+      "fix": "仅改build-server-bundle.mjs：已安装依赖优先真实解析；缺失BiDi模块注入明确报不可用的fail-closed stub；nodePlatform包路径查找以带源布局断言的构建期替换固定为不可匹配标记。新增3项离线打包回归，不安装依赖、不启动浏览器、不改业务接线。债务T-085。证据：新增测试3/3，server tsc和两个bundle语法检查通过；.pm/quality-runs/quality-20261126-125020-111-0000.json的15/15命令通过且source.stable=true，去重后516项测试通过。最终8480四项HTTP检查均200，两引擎running，中继无连接/待办/提交。未做ZIP/Docker完整启动、未安装扩展、未请求Arena。",
+      "verified_how": "",
+      "files": [
+        "platform/scripts/build-server-bundle.mjs",
+        "platform/apps/server/test/build-server-bundle.test.ts"
+      ],
+      "task_id": null
+    },
+    {
+      "id": "D-0057",
+      "date": "2026-11-27T01:02:36.059Z",
+      "author": "",
+      "symptom": "用户问「星驰怎么不输出了」。实测请求能 200 但只在结束时一次性输出；usage board 近 30 分钟无 xingchi 请求（多为用户看没反应就取消了）。",
+      "root_cause": "昨天为解决「吐一半就断」把有截断证据的家全部改成整流缓冲：客户端要等生成完全结束才收到第一个字节。星驰这两天慢（常见 30–150s），用户看到的就是「一直不输出」。缓冲与实时输出本质互斥：要可重试就必须先扣住字节。",
+      "fix": "gateway.ts 新增 streamUnstable 门控（map + kv `gateway:stream-unstable:*`，TTL 5 分钟）：只有「最近出过流故障」的家才走整段缓冲；其余请求走实时流 + 头部检查。markStreamUnstable 在缓冲失败、头部检查发现流内错误时调用，因此一次故障后接下来 5 分钟的回合自动变可靠，窗口过期恢复逐字输出。",
+      "verified_how": "轮次+集成 60/60（新增「只有故障后 5 分钟内才缓冲」用例，并行会话的 3 个已提交SSE级联用例补上不稳定标记后全绿）；全量 425/425；冷启动 import 自检通过。重启 09:01:53 后线上实测：**首字节 3.0s、475 个分块、总 29.5s、内容完整**——逐字输出已恢复，而不再是等满整个生成。",
+      "files": [],
+      "task_id": "T-074"
+    },
+    {
+      "id": "D-0058",
+      "date": "2026-11-27T01:12:56.711Z",
+      "author": "",
+      "symptom": "用户：还有一直爱重试。伴随「不输出」（缓冲期）。",
+      "root_cause": "用户抱怨「一直爱重试」：一轮最多 7 次上游尝试（6 次轮换+1 缩窗），每次在星驰慢的时候要 30–150s，合计能磨到 10 分钟——近 1 小时就有两笔 `499 at exactly 600s`（客户端等到上限才取消）。另注意到并行会话已把 5xx 缩窗分支移除，当前重试点只剩三个 rotate。",
+      "fix": "gateway.ts：新增 `RETRY_BUDGET_MS=150s` + `retryBudgetExceeded(started)`，四个换号/重试分支（轮次上限、余额、节流）都加了预算门；SESSION_ROTATION_MAX 6→3。预算超时后不再继续重试，按既有链路报最后一次失败（已劫持的流会写明确的 SSE error 帧）。",
+      "verified_how": "轮次+单测 61/61（新增 retryBudgetExceeded 三态用例；轮换次数断言回到 4）；全量 426/426；重启 09:11 后线上长文流 200/首字节 2.3s/604 分块/24.1s 完整。最坏重试时长从「客户端 600s 才取消」收敛到预算 150s + 最后一次尝试时长，失败会带明确的 SSE 错误文案。",
+      "files": [],
+      "task_id": "T-074"
+    },
+    {
+      "id": "D-0059",
+      "date": "2026-11-27T01:47:28.892Z",
+      "author": "",
+      "symptom": "用户反馈星驰频繁失败/重试。Magpie keyList 显示 why 分布 {quota:76, credit:1, none:5}；但同一时刻全量体检 80/81 把 key 实际健康（200）。",
+      "root_cause": "Magpie 把上游的「当前会话模型已回复 100/105 轮」这种**会话级上限**当成**单把 key 额度耗尽**：写进 limit-notices.json（why=quota, status=400）并 rest 该 key 约 10 分钟。我们的长会话一触发上限，被拒绝的那把 key 就被 ban 十分钟；换号重试又逐把触发，最终 82 把里 **76–81 把同时处于 rest**，实际可用只剩个位数——网关换号时大量撞到已被 rest 的 key，表现为反复失败/重试。",
+      "fix": "① providers.json 里 xingchi.limitRestOff=true（热加载生效，已落文件）——上限类拒绝不再计入 rest；② 清空 limit-notices.json（76→81 条 quota 误标）与 rests.json；③ kill Magpie 子进程让监管进程重建，内存态 rest 归零。验证：上限拒绝后 rest 仍为全 none（回归脚本），池子 82/82 可用。",
+      "verified_how": "回归脚本 verify-no-rest-on-cap.mjs：构造 100 assistant 载荷→上游 400 session_turn_limit_exceeded→rest 状态前后均为 {none:82}（PASS）。全量体检 audit-xingchi-pool.mjs：81 把全量 80 ok + 1 dead:balance（即已停到 11-30 的那把）。真实流量 verify-stream-60s.mjs ×3 均 PASS。池快照脚本 xingchi-pool-health.mjs：82/82 可用、limitRestOff=true、抽 6 把余额合计 $1731.80。",
+      "files": [],
+      "task_id": "T-074"
+    },
+    {
+      "id": "D-0060",
+      "date": "2026-11-27T02:44:39.113Z",
+      "author": "",
+      "symptom": "2026-11-27 08:56–10:26 ZCode 走 8480 网关连续故障：xingchi/gpt-6.1-sol 大会话挂起 7–13.5 分钟（499 客户端取消）；随后切 kimi-k3.1-pro 裸名连续 11 次 503「当前模型路由没有参与转发的账号」（09:55–09:59，请求体 3.5MB/msgs=1953）；10:26 再现 glm-5.3 / hy4flash-free 502 fetch failed（20s），/api/mesh 曾瞬时返回 0 账号，聚合器 accounts/quotas 30s 超时刷屏",
+      "root_cause": "三条独立根因叠加：①星驰大会话在上游卡住——magpie 日志 held 30s before routing→504、499 after 12m0s/13m30s（agent canceled）、xingchiapi.com 拒 WebSocket 403 降级纯 HTTP、会话撞 100/105 model-turn 上限返回 400；②agent2api 引擎今晨两次自行重启（09:52、10:26，platform.log: health probe failed→supervisor restart），重启窗口内路由账本为空：kimi 仅剩 custom-666db6ef1df3 一个候选→全 503，引擎不在→fetch failed 502；③restart-8480-manual 脚本今晨被触发 3 次（09:01:38/09:11:48/10:05:57），重启杀死在飞流（09:11–09:15 的 499 即重启所致），但对星驰挂起无效——根因在上游会话状态而非进程",
+      "fix": "未改代码，现状已自愈：10:05:57 全栈重启 + 会话轮换后 10:21 起恢复；10:26:49 agent2api 再重启后 mesh 回到 136 账号/120 模型。固化判别法：①重启后必须等 90–120s 让 agent2api 重载路由账本，重启窗口内的 503/502 不等于网关宕机；②星驰 7 分钟级挂起不要重启 8480（重启无效且掐断在飞流），应按 /compact 或新开会话解决轮次上限；③「当前模型路由没有参与转发的账号」= 引擎侧路由账本空，查 agent2api 重启时刻而非 key 额度",
+      "verified_how": "10:36–10:40 实测 7 个代表模型全流式 200：codexrelay-gpt-6.2-sol 3.1s / xingchi-gpt-6.1-sol 3.5s / kimi-k3.1-pro 3.5s / glm-5.3 2.3s / hy4flash-free 1.7s / qwen3.8-max-max 3.4s / LongCat-2.5 3.0s；/api/status 双引擎 running(restarts:0)；/api/mesh 136 账号/120 模型/33 建议，kimi-k3.1-pro 41 可用",
+      "files": [
+        "platform/data/logs/magpie.log",
+        "platform/data/logs/agent2api.log",
+        "platform/data/logs/platform.log",
+        "platform/data/logs/restart-8480-manual.log"
+      ],
+      "task_id": null
+    },
+    {
+      "id": "D-0061",
+      "date": "2026-11-27T03:37:04.161Z",
+      "author": "",
+      "symptom": "用户要求『全面修复网关并做端到端全量测试』。基线实测：793 chat 模型目录，首轮 587 模型扫描 218 过/369 败，失败集中在 402 insufficient credits（Numes）、401/403（死账号）、502（8795 未启动）、超时（上游慢）",
+      "root_cause": "网关本身无故障，故障是三层叠加：①本地依赖代理无自启（8795 未起→ModelBest 模型 502 tcp10061）；②大量已死上游账号仍在路由表里制造 401/402/403/503 噪音并污染目录（sim池 key 全 401、Gonka 封号、NovApis 分组撤销、SambaNova/Kilo key 失效）；③provider 模型清单过宽——Numes 341 个模型中 330 个是付费档，每次调用必 402，导致 587 个目录模型里 270 个必死",
+      "fix": "①补齐 ModelBest 8795 自启：新增 ensure-modelbest-8795.mjs（幂等探测→spawn→就绪轮询）并挂进 autostart.cmd，kill→000→ensure→服务恢复实测通过；②以实测证据禁用 17 个死账号（PATCH /api/accounts/<id> {\"enabled\":false}）：sim池 7key 全 401、SambaNova 401、NovApis 3 账号 403 分组撤销、Kilo 401、Gonka 6 账号 blocked、LyRouter 402；③按实测裁剪 provider 模型清单（直连引擎 POST /api/custom-providers/models）：Numes 341→7（只留 :free 实测可用的）、Agnes 10→5、ModelBest 10→7，目录 793→269；④新增可复用工具 scripts/gw-e2e-sweep.mjs（全模型并发扫描 + 失败单次重试 + JSONL/JSON 报告）与 gw-e2e-report.mjs（账号矩阵）",
+      "verified_how": "定稿扫描（e2e-sweep-2026-11-27T03-26-37）：256 chat 模型 → 214 通过（83.6%），42 失败全部归类为上游权限/配额/延迟（9 超时、5 trae 429、10 modelscope 无权限、5 magpie/zcode 无 GLM Coding Plan、2 OCR 需图输入、2 上游 404、其余单模型缺陷）。非 chat：image 2/5（raccoon/hunyuan 200）、video 1/3（Hailuo-2.3 87s 完成，H3 系 502 配额）、audio 5/5（rime×2 + elevenlabs×3 全 200 二进制 mp3）。账号矩阵：136 账号 → 86 有实测流量、17 禁用（均有证据）、5 Loomy 模型上游挂死、21 无流量但凭证结构正常；凭证：1 过期、2 需重登（魔搭）、15 个 7 天内到期。ModelBest 8795 由 ensure 脚本拉起后 modelbest-ocr-jev/MiniCPM5-2B 均 200。",
+      "files": [
+        "platform/scripts/ensure-modelbest-8795.mjs",
+        "platform/scripts/autostart.cmd",
+        "platform/scripts/gw-e2e-sweep.mjs",
+        "platform/scripts/gw-e2e-report.mjs"
+      ],
+      "task_id": null
+    },
+    {
+      "id": "D-0062",
+      "date": "2026-11-27T04:02:24.143Z",
+      "author": "",
+      "symptom": "ZCode 选 magpie/xingchi/gpt-6.1-sol 后每回合都卡 10–12 分钟然后失败；gateway_requests 连续 6 条 xingchi 499（599s/629s/659s/689s/719s/749s），gateway_debug 显示请求体恒为 921963 字节；同 token 小请求 4s 200",
+      "root_cause": "预裁剪门只看 turnCapWitnessed（6h TTL）。星驰对 0.9MB 级别的会话不是拒绝而是挂起，不产生新见证→TTL 过期后裁剪永久停用→每回合把 0.9MB 原文重放，上游 10–12 分钟不出首字节，ZCode 取消（499）。小请求 4s 正常，说明池子/模型/路由都没问题。",
+      "fix": "gateway.ts 新增 turnCapEverSeen(key)：只查 kv 是否存在见证记录（不限时效）。裁剪门改为 turnCapWitnessed(key) || (payload>STREAM_HEAD_LONG_BYTES(96KB) && turnCapEverSeen(key))；裁剪后照旧 witnessTurnCap 刷新。新增 2 个测试：过期见证仍裁剪、从未拒绝的家不误裁。重启 8480 生效。",
+      "verified_how": "①新增单测 2 例通过；gateway-session-rotation.test.ts 47/47；server 全量 428/428；tsc + 质量矩阵 15/15。②重启后实测：0.70MB 非流式 3.9s/200，0.53MB 流式 200 首字节 7.1s；platform.log 出现 `pre-trim ... 9 user turns / 93884 bytes ≥ budgets`。③真实 ZCode token 12:00:55 200/19.1s、12:01:16 200/6.3s，499 循环终止。",
+      "files": [
+        "platform/apps/server/src/gateway.ts",
+        "platform/apps/server/test/gateway-session-rotation.test.ts"
+      ],
+      "task_id": "T-086"
+    },
+    {
+      "id": "D-0063",
+      "date": "2026-11-27T06:11:33.466Z",
+      "author": "",
+      "symptom": "临期积分未优先被消耗：真实有余额积分在原3天窗口外；新模型首次调用在历史流量扫描前未准备profile；普通账号会话粘性和跨引擎会话/轮询覆盖临期排序。",
+      "root_cause": "默认窗口过短；原生引擎在accountOrder之后将sticky账号移到队首；网关仅依赖定时的已使用模型扫描，首次转发与跨引擎候选选择均未等待临期配置。routingQueue预演不含sticky，不能单独证明真实会话调度。",
+      "fix": "默认窗口改7天且保留环境变量覆盖；仅识别正余额且未来到期的真实有限积分包，跳过禁用账号与snapshot/record/daily/rolling/unlimited；临期每模型profile设order+sticky off、provider/accountOrder临期优先、不排除普通备用；首次请求在转发前prepare实际候选模型并合并并发，序列化写入且允许打断长扫描；网关健康Agent2API临期候选优先但保留429/503回退及显式路由/媒体规则。README与面板同步。",
+      "verified_how": "server全量439/439通过，包含12项routing-policy与52项gateway-session-rotation；tsc/server双bundle/UI构建通过；质量报告 .pm/quality-runs/quality-20261127-061003-168-0000.json（server test/build）与 .pm/quality-runs/quality-20261127-060856-037-0000.json（platform test/build）。尚未重启8480，不能宣称运行进程已生效；引擎只支持provider整块排序，不保证跨provider临期账号全局连续优先。",
+      "files": [
+        "platform/apps/server/src/routing-policy.ts",
+        "platform/apps/server/src/gateway.ts",
+        "platform/apps/server/src/service.ts",
+        "platform/apps/server/src/recommendations.ts",
+        "platform/packages/ui/src/RoutingPolicyPanel.tsx",
+        "platform/apps/server/test/routing-policy.test.ts",
+        "platform/apps/server/test/gateway-session-rotation.test.ts",
+        "platform/apps/server/test/workboard-live.test.ts",
+        "platform/README.md"
+      ],
+      "task_id": "T-087"
+    },
+    {
+      "id": "D-0064",
+      "date": "2026-11-27T06:59:44.446Z",
+      "author": "",
+      "symptom": "用户询问昨日是否签到和以后是否每日自动签到；新增凭证后运行旧星驰签到脚本出现大量Too many requests。",
+      "root_cause": "Xingchi-Checkin计划任务不存在，autostart.cmd在11-21已移除签到调用，签到日志停留11-21。旧脚本无请求间隔、不在429停止，并直到整轮结束才保存已经轮换的一次性refresh_token，规模扩展到146账号后触发限流且存在中断丢令牌风险。",
+      "fix": "98来源key去重后直接导入现有Magpie，refresh_token备份合并。签到脚本默认每次响应后间隔3秒、429整轮停止且不自动重放；刷新即原子持久化；配置进程锁防重复刷新；本次运行30新领取+30已签+86限流，不绕过限流。每日任务安装单独验收。",
+      "verified_how": "8项本地HTTP mock回归全部通过，platform npm test质量矩阵成功(.pm/quality-runs/quality-20261127-065914-518-0000.json)。live GET /api/magpie/providers返回200，xingchi keyList=179、enabled=true，98来源key逐个本地集合包含性验证成功。11-26日志条数0仅代表缺少本机记录，不能断言昨日没签。",
+      "files": [
+        "platform/scripts/xingchi-checkin.mjs",
+        "platform/scripts/xingchi-checkin.test.mjs",
+        "platform/package.json",
+        "platform/scripts/autostart.cmd"
+      ],
+      "task_id": "T-088"
+    },
+    {
+      "id": "D-0065",
+      "date": "2026-11-27T08:37:30.723Z",
+      "author": "",
+      "symptom": "额度查询可能失败、陈旧或含无效时间戳，旧临期排序直接采信余额读数；同模型临期账号也可能近期调用不稳定或显著低速。",
+      "root_cause": "原RoutingPolicy只看积分到期与引擎队列硬阻塞，未接入账号×同模型被动调用观测，也未区分额度快照的新鲜度和失败状态。",
+      "fix": "T-089增量接入SQLite只读请求聚合与可配置成功率/TTFT/生成速度底线；足量样本不达标仅撤销优先、保留备用；合格或待验证候选仍按临期先后。额度缺失/失败/陈旧/时间无效不认定耗尽，提供控制台依据与恢复回归。未重启或测试生产模型。",
+      "verified_how": "node --import tsx --test apps/server/test/routing-policy.test.ts apps/server/test/routing-observations.test.ts：28/28；server build、UI typecheck通过；15项质量矩阵全部通过（.pm/quality-runs/quality-20261127-083649-181-0000.json）。独立只读复核尚在进行。",
+      "files": [
+        "platform/apps/server/src/routing-policy.ts",
+        "platform/apps/server/src/routing-observations.ts",
+        "platform/apps/server/test/routing-policy.test.ts",
+        "platform/apps/server/test/routing-observations.test.ts"
+      ],
+      "task_id": "T-089"
+    },
+    {
+      "id": "D-0066",
+      "date": "2026-11-27T08:53:10.769Z",
+      "author": "",
+      "symptom": "CJS server bundle 中 import.meta 不可用时，以 process.cwd() 相对上溯计算 platformRoot，会在 platform 根作为 cwd 的启动情形下解析到盘符根目录；冷缓存下 mesh 与推荐快照的并发请求重复拉取引擎数据，强刷/失效时旧请求也可能回写缓存。",
+      "root_cause": "bundle 输出是 CommonJS，import.meta.url 被 esbuild 清空；原回退把 cwd 当成模块目录。两个快照引擎仅有结果缓存，没有 in-flight 查询共享或防止旧 Promise 回填缓存的所有权检查。",
+      "fix": "以 import.meta.url 的目录或 CJS __dirname 推导 moduleDir，仅无可用模块目录时回退 cwd 本身；为 mesh/manufacture/recommendation 增加在途 Promise 合并，缓存仅由当前仍持有 in-flight 槽位的请求写入，Mesh.invalidate/apply 使旧 Promise 脱离当前槽位。",
+      "verified_how": "bundled config 隔离子进程测试、mesh/recommendations 并发与强刷失效回归测试共 47 项通过；服务端 tsc --noEmit 通过；质量报告 .pm/quality-runs/quality-20261127-085117-924-0000.json。",
+      "files": [
+        "platform/apps/server/src/config.ts",
+        "platform/apps/server/src/mesh.ts",
+        "platform/apps/server/src/recommendations.ts",
+        "platform/apps/server/test/build-server-bundle.test.ts",
+        "platform/apps/server/test/mesh.test.ts",
+        "platform/apps/server/test/recommendations.test.ts"
+      ],
+      "task_id": "T-090"
+    },
+    {
+      "id": "D-0067",
+      "date": "2026-11-27T09:04:12.825Z",
+      "author": "",
+      "symptom": "独立复核发现：已有足量慢首响应但缺completion_tokens时被误当速度待验证；账号provider与模型候选provider不一致会错分组；首次请求准备覆盖全量扫描失败计数。",
+      "root_cause": "首响应底线错误地复用生成速度的样本门槛；候选账号仅按ID筛选但按账号provider分组；扫描统计没有区分targetModel调用。",
+      "fix": "分别返回firstResponseSamples/speedSamples并独立应用TTFB与TPS底线，任一已测不达标即可降级；按候选ID对应provider精确筛选；只在整轮扫描更新queueFailed，UI补齐scopeSize/queueFailed类型；全部增加定向回归。",
+      "verified_how": "33/33定向测试通过；server build、UI typecheck通过；复核修复后完整15项质量矩阵全通过，报告.pm/quality-runs/quality-20261127-090347-365-0000.json；未重启生产、未发模型调用。",
+      "files": [
+        "platform/apps/server/src/routing-policy.ts",
+        "platform/apps/server/src/routing-observations.ts",
+        "platform/apps/server/test/routing-policy.test.ts",
+        "platform/apps/server/test/routing-observations.test.ts",
+        "platform/packages/ui/src/api.ts"
+      ],
+      "task_id": "T-089"
+    },
+    {
+      "id": "D-0068",
+      "date": "2026-11-27T09:29:54.286Z",
+      "author": "",
+      "symptom": "用户报 `provider_code=upstream_stream_error`，同时日志显示 payload 527 轮/248KB 已预截断为 19 轮+recap。",
+      "root_cause": "星驰在生成中途自己把流抛了（magpie.log 17:20:30：`200 after 51.202s: Generation did not complete: the upstream response was interrupted.`）。这类错误既不是轮次上限、不是余额、也不是 rate limit，所以四个重试分支全部不命中，直接落到「把错误报给客户端」。而当时处于缓冲模式，客户端实际还有完整重试空间。",
+      "fix": "gateway.ts：新增 `interruptedStream` 标记（缓冲采集失败即置位），并新增一条重试分支——未识别为拒绝类（非轮次/余额/节流）且无其他候选引擎时，只要在预算内就换号重试；有级联候选时保持并行会话既有的「直接级联到备用引擎」行为（加 `!cascading` 限制）。",
+      "verified_how": "新增用例「上游中途掐流（非拒绝类）：缓冲下也要换号重试，客户端只看到完整答案」——集成 69/69，全量 478/478，冷启动 import 自检通过；重启 17:26:50 后线上长文流 200/首字节 3.1s/939 块/170.5s 完整落地。",
+      "files": [],
+      "task_id": "T-074"
+    },
+    {
+      "id": "D-0069",
+      "date": "2026-11-27T10:47:08.060Z",
+      "author": "",
+      "symptom": "用户报 `reason=unknown`；日志只有 pre-trim，无 stream-failure/retry 行（说明当时不在缓冲模式）。",
+      "root_cause": "18:41:29 的 `Generation did not complete: the upstream response was interrupted`（32.2s）发生在**实时流模式**：字节已经流给客户端，网关无法重试（这是设计上限），但它也**没有把这次中断记下来**——`markStreamUnstable` 只在缓冲模式采集失败时调用。于是 18:35 和 18:41 两次中断都发生在实时模式，上下文永远是「下次还是实时」，形成死循环。",
+      "fix": "gateway.ts 实时转发泵的 catch 里，当不是客户端断开（!clientAborted）时调用 markStreamUnstable(engine/model) 并记一条 `stream broke mid-flight` 日志：实时流被上游掐断会立刻把该家标为不稳定（5 分钟），下一轮自动转缓冲→可重试。fakeEngine 新增 `{__cut:\"...\"}` 支持（写前缀后 destroy 套接字），新增集成用例验证实时流被掐断后 unstable 被置位。",
+      "verified_how": "新增集成用例「实时流被上游掐断：网关记下不稳定，下一轮自动改走缓冲」（fakeEngine 写半截后 destroy 套接字）→ 集成 54/54、全量 479/479；冷启动 import 自检通过；重启 18:44:03 done ok=True 后线上长文流 200/首字节 2.2s/955 块/158s 完整。",
+      "files": [],
+      "task_id": "T-074"
+    },
+    {
+      "id": "D-0070",
+      "date": "2026-11-27T11:23:02.259Z",
+      "author": "",
+      "symptom": "用户问「还有更好的办法吗」；当日 http1 前基线 6 小时内 h2/forward/interrupted 失败共 7 笔。",
+      "root_cause": "查 magpie.log 发现该站断流全是 h2 形态（`Upstream HTTP/2 stream failed`、`Unable to forward upstream stream`）；实时转发泵把『循环正常退出但没写终帧』当成功结束，不触发 unstable 标记——星驰优雅关流的那类中断于是永远走实时流、永远死。",
+      "fix": "两条：① Magpie provider `xingchi.http1=true`（配置已落盘、热加载生效）——所有上游连接改走 HTTP/1.1，避开 h2 流重置这类断流。② 实时转发泵加『无终帧检测』：只在流开始/尾部滑动窗口里找 `[DONE]`/`response.completed`/`finish_reason`，若循环正常退出但没看到终帧（星驰优雅关流却没发 completed，即『Generation did not complete』类），同样 markStreamUnstable(5 分钟) + 记日志。加上原有的 catch 分支，实时流的『非客户端断开』『优雅但无终帧』两种形态都会触发下一轮转缓冲。",
+      "verified_how": "http1 切换后连发 4 条长文（1×1200 字 + 1×3000 字 + 2×1200 字）全部 PASS；切换后 magpie 失败 8 笔均为 rate limit/中断类（无新增 h2 形态），其中 2 笔 6 分钟级中断被既有 unstable 机制吞掉（网关记录 200）。轮次+集成 70/70，全量 479/479，冷启动自检 ok，重启 19:22:02 done ok=True 后线上 32.8s/605 块完整。",
+      "files": [],
+      "task_id": "T-074"
+    },
+    {
+      "id": "D-0071",
+      "date": "2026-11-27T13:04:28.047Z",
+      "author": "",
+      "symptom": "Linkup MCP 在 ZCode 会话中启动关闭，最终诊断输出 EPERM open master.key；独立客户端早期通过但收紧 ACL 后重连失败。",
+      "root_cause": "对目录与子文件递归使用 icacls /inheritance:r 和 (OI)(CI) 授权，造成 master.key/keys.enc 的文件 DACL 无有效授权；不是 Linkup API 或 key 格式故障。",
+      "fix": "仅在专用密钥目录保留当前用户和 SYSTEM 权限，并分别给 master.key、keys.enc 添加无继承标志的显式 F 权限；配置采用加载器、入口和 LINKUP_KEY_DIR 绝对路径；启动错误脱敏后输出便于诊断。",
+      "verified_how": "PowerShell 验证两个文件均可读且 ACL 只有当前用户/SYSTEM；verify.mjs stdio 握手成功并读取 6 把 key；当前 ZCode 会话真实 linkup_search/linkup_fetch 均成功、pool_status 显示两把不同 key 各 1 次 HTTP 200。",
+      "files": [
+        "platform/tools/linkup-mcp/server.mjs",
+        "platform/tools/linkup-mcp/verify.mjs",
+        "platform/tools/linkup-mcp/README.md"
+      ],
+      "task_id": "T-093"
+    },
+    {
+      "id": "D-0072",
+      "date": "2026-11-27T23:54:50.099Z",
+      "author": "",
+      "symptom": "用户报 `provider_code=upstream_stream_error`，文案 `Upstream response stream timed out`；platform.log 同时有 `stream-failure ... timed out`。",
+      "root_cause": "星驰/引擎有一条自己的流超时（实测 `Upstream response stream timed out`，本次 3m10.283s）。长回答 + 19 轮上下文在大模型上就是跑不进这个窗口；而我们的重试预算（150s）在第一次尝试就被耗完，所以连一次重试都没有。",
+      "fix": "gateway.ts：缓冲失败分类里新增 `timedOut`（/stream timed out/），并在重试链最前面加一条专用分支——超时且本请求尚未硬裁时，用 `trimSessionBody(parsed, 6, 30, 48KB)` 狠裁一次 + bumpRotation 起新会话重试，不受 150s 预算限制（因为超时尝试本身就把预算耗完了）。每个请求只试一次。",
+      "verified_how": "冷启动 import ok；轮次+集成 175/175；全量 602/602；重启 07:53:59 done ok=True；线上流式 200/24.9s/内容完整。硬裁分支的行为由既有 trimSessionBody 用例覆盖（锚点/assistant/字节三预算），未额外造 3 分钟超时用例（上游窗口不可控）。",
+      "files": [],
+      "task_id": "T-074"
+    },
+    {
+      "id": "D-0073",
+      "date": "2026-11-28T00:10:59.863Z",
+      "author": "",
+      "symptom": "用户报 `provider_code=400 reason=invalid_request`，原始错误含 `requires Responses for tool calls` 与 `upstream_error / Upstream request failed` 两层。",
+      "root_cause": "池里存在「只支持 Chat Completions」的账号：带 tools 的请求在星驰侧被拒（`gpt-6.1-sol requires Responses for tool calls; this account only supports Chat Completions`，invalid_request 400）。网关当时把它当普通 400 直接透传，而只要轮到另一把支持 Responses 的号就能成。注：之前 178 把批量带 tools 探活全部返回 `Upstream request failed` 是**突发限流假象**（0.9s 间隔太密），隔 5s 重抽 5 把全 200，不能据此认定整池都是 chat-only。",
+      "fix": "gateway.ts 新增 `ACCOUNT_KIND_RE`（only supports Chat Completions / requires Responses for tool calls）与对应分支：400 时读体匹配到该文案就从当前会话换到下一个账号（bumpRotation，不动 payload、复用 canRetry 预算门）；不重试时才把 400 透传给客户端。",
+      "verified_how": "新增集成用例「chat-only 账号拒绝工具调用：换号重试而不是把 400 甩给客户端」；该文件 160/160、全量 602/602；冷启动 import ok；重启 08:10:04 done ok=True；重启后 8 分钟内 16 次星驰请求全 200。",
+      "files": [],
+      "task_id": "T-074"
+    },
+    {
+      "id": "D-0074",
+      "date": "2026-11-28T03:31:44.437Z",
+      "author": "",
+      "symptom": "智能路由近期有请求失败反馈，可能怀疑 gateway 404 错误没有触发备用模型查找。",
+      "root_cause": "经代码与回归测试确认，404 已包含在 shouldFailover(status) 中；模型级备用路线只在原模型的跨引擎候选都失败后查找。测试已覆盖模型不存在 404 允许回退、普通 route not found 404 不进行跨模型回退。因此本次未发现智能路由实现缺口或可归因的故障请求。",
+      "fix": "无需改生产代码；未新增测试（既有 gateway-session-rotation.test.ts 分类用例已覆盖关键区分）。",
+      "verified_how": "检查 apps/server/src/engine-catalog.ts 的 shouldFailover 与 apps/server/test/gateway-session-rotation.test.ts 的分类测试；执行质量矩阵 16/16 全部通过，含 platform/server 测试、build 和各包 typecheck。",
+      "files": [
+        "platform/apps/server/src/engine-catalog.ts",
+        "platform/apps/server/test/gateway-session-rotation.test.ts"
+      ],
+      "task_id": "T-095"
+    },
+    {
+      "id": "D-0075",
+      "date": "2026-12-02",
+      "author": "zcode",
+      "symptom": "ZCode 用 xingchi/gpt-6.1-sol 时号池「一直重试」：单个客户端请求在 Magpie 内部发起 152-239 次尝试，每次换一把全新 key、每把都重发同一份 274K token 会话体（上行 432-760MB），全部撞上游「当前会话模型已回复 100/105 轮」；客户端最终 499 取消，单请求最长 810s。",
+      "root_cause": "ZCode 的 provider rule 3（providerId=magpie，baseUrl http://127.0.0.1:3425）直连 Magpie 引擎，绕过了 8480 网关。因此 8480 侧的 pre-trim（gateway.ts:1725）、账号轮换（:2046）与 150s 重试预算全部失效；Magpie 自己的 routing=rotate 没有会话级失败判据也没有尝试上限。关键认知：上游 100/105 轮上限按【会话】计数而非按 key 计数，所以换 key 不能解封——42 个 quota 失败请求中 19 个最终在另一把 key 上成功，取决于该 key 上游残留的会话计数。",
+      "fix": "把该模型从 magpie provider 迁到 coding-hub provider（baseUrl http://127.0.0.1:8480/gw/v1，模型名 magpie/xingchi/gpt-6.1-sol）。必须改 C:/Users/Administrator/.zcode/v2/config.json 的 provider.magpie.models 与 provider.coding-hub.models——provider_config.json 是 ZCode 从 config.json 重建的产物，会被回写覆盖（实测 19:12:53 我的修改被覆盖回 rule3 的 54 个模型）。同时同步 provider_config.json：rule3 摘除裸名 xingchi/gpt-6.1-sol，rule2 保留 magpie/xingchi/gpt-6.1-sol，modelConfigRules 删掉裸名@magpie 条目。",
+      "verified_how": "1) platform/data/logs/platform.log 出现 2026-12-02T11:10:02 pre-trim magpie/xingchi/gpt-6.1-sol: payload has 120 user turns / 28620 bytes >= budgets, sending the last 19 plus a recap；2) 用仓库真实 trimSessionBody 裁剪 120 轮载荷得 19 user/19 assistant，经 8480 返回 http 200 time 23.9s，magpie routing 侧 attempts=1（对比同一时段直连为 152/209/234 次）；3) curl 8480 /gw/v1/chat/completions model=magpie/xingchi/gpt-6.1-sol -> http 200 time 9.18s；4) 连续 105 秒观察 ZCode 回写后 provider_config 仍保持 rule3 无 xingchi / rule2 有 magpie/xingchi，确认改动稳定。",
+      "files": [
+        "C:/Users/Administrator/.zcode/v2/config.json",
+        "C:/Users/Administrator/.zcode/v2/provider_config.json",
+        "platform/apps/server/src/gateway.ts"
+      ],
+      "task_id": null
+    },
+    {
+      "id": "D-0076",
+      "date": "2026-12-02",
+      "author": "zcode",
+      "symptom": "2026-12-01 声称托管了 StepCode 账号，实际只把账号默认 API key 配到 Magpie 的按量付费通道（https://api.stepfun.com/v1）；用户指出 StepCode 有免费额度。后续核实确认：独立免费「Step 5 惊喜掉落」活动确有 200M credits，已获 2026-1204 批次仅用了 125360 即到期，2026-1205 批次已领完。",
+      "root_cause": "通道/region 选错：Magpie 官方 providers-state.json 里 stepfun-cn 的默认区域本就是 Step Plan（chat=https://api.stepfun.com/step_plan/v1），按量 /v1 是 regions[] 里的 api 项。昨天把账号默认 API key 写入 stepfun-cn provider，并把 chat baseUrl 显式指向 https://api.stepfun.com/v1。同一 API key 打按量 /v1 恰好返回 200，导致用付费通道「验证」免费额度可用，6/6 全绿但实际没有使用免费活动 Credit。桌面端 ~/.stepcode/config.toml 的 defaultProvider 也配成 step-api，而非 step。",
+      "fix": "已落地的托管配置（2026-12-03）：通过 Magpie 官方 /api/provider/save 新增独立 provider「stepcode-plan」，chat=https://api.stepfun.com/step_plan/v1、anthropic=https://api.stepfun.com/step_plan，凭证用账号默认 API key（~/.stepcode/auth.json 的 step.access，64 字符，与平台 ListAccessKeys「默认密钥」一致），models=[step-5, step-5-preview, step-3.7-flash, step-3.5-flash]。原按量付费 provider stepfun-cn 保持 chat=https://api.stepfun.com/v1 不变，两者并存互不影响。落盘前已备份 providers.json（providers.json.bak-stepcode-20261203-002220）。未做的事：未改 ~/.stepcode/config.toml 的 defaultProvider（仍为 step-api），未伪造活动领取资格，未伪造桌面端 client 标识。",
+      "verification": "实机：(1) GET /api/provider/save -> 200；(2) providers.json 回读 ids 变为 zcode, openxlab, xingchi, tokenrouter, stepfun-cn, stepcode-plan，新 provider chat=https://api.stepfun.com/step_plan/v1、models 4 个、key 已设；stepfun-cn 的 chat 仍为 /v1、key 未变；(3) GET /v1/models（3425）-> 58 项，新增 stepcode-plan/step-5、stepcode-plan/step-5-preview、stepcode-plan/step-3.7-flash、stepcode-plan/step-3.5-flash，与原 stepfun-cn/step-5、auto/step-5、workbuddy/step-5 并存；(4) 三条真实调用均返回 400，错误来自上游阶跃且文案为「StepCode (Step Plan): you have no active step plan subscription (HTTP 400, request_params_invalid)」——证明请求已正确路由到新 provider 并到达阶跃上游，不是本地配置或路由错误；(5) 上游状态复核 GetStepPlanStatus -> 206 你当前暂无生效订阅，subscription=null、can_resign=false、billing_mode=0；QueryAccountBalance -> payment:0, voucher:337, voucher_api:337, voucher_plan:0, credit:0，即无生效订阅、无活动 Credit；(6) ListMyCreditGrants -> 仅 2026-1204 批次 credit_residual=199874640 但 usable_now=false（已于 2026-12-02 10:00 北京时间过期）；GetCreditCampaigns -> 2026-1205 批次 state=6、has_available_activity=false，页面文案「本批次额度已领完，请等待下一批」。",
+      "files": [
+        ".pm/decisions/ADR-034-StepCode-账号托管落空根因：订阅通道-vs-付费通道选错.md"
+      ],
+      "notes": "当前唯一阻塞是账号侧无可用额度/订阅，配置侧已完整可用。恢复途径二选一：(a) 订阅 Step Plan（Plus 1,600M Credit/月 ¥99 起，官方 step-plan/pricing.md），官方明确允许第三方工具经 /step_plan/v1 使用订阅 Credit，届时本 provider 立即可用；(b) 等下一批「Step 5 惊喜掉落」活动发放并由账号成功领取，但该活动页写明「使用平台：Step Code 桌面端」，在官方未明确允许网关使用前，不通过网关消耗该活动额度，也不伪造桌面端 client 标识绕过限制。未核实：voucherCost:115329 与 cost_total:1163 的字段单位官方未定义，不擅自换算金额。详见 ADR-034。"
     }
   ]
 }

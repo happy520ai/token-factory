@@ -1,0 +1,91 @@
+{
+  "schema_version": 2,
+  "run_at": "2026-11-25T11:47:07.229Z",
+  "ok": false,
+  "reported_ok": false,
+  "execute": true,
+  "evidence_level": "tests_observed",
+  "environment": {
+    "platform": "win32",
+    "arch": "x64",
+    "node": "v24.14.0"
+  },
+  "source": {
+    "before": {
+      "algorithm": "sha256-tree-v1",
+      "sha256": "4e351fd26481714746a034ebcc6dcdb5581dd2cb43825b206c0b0baf34ebe79e",
+      "files": 163,
+      "bytes": 1527375
+    },
+    "after": {
+      "algorithm": "sha256-tree-v1",
+      "sha256": "4e351fd26481714746a034ebcc6dcdb5581dd2cb43825b206c0b0baf34ebe79e",
+      "files": 163,
+      "bytes": 1527375
+    },
+    "stable": true
+  },
+  "results": [
+    {
+      "unit_root": "F:\\token管理工厂\\platform\\apps\\server",
+      "kind": "test",
+      "command": "C:\\Program Files\\nodejs\\node.exe",
+      "args": [
+        "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js",
+        "run",
+        "test"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "signal": null,
+      "duration_ms": 1507,
+      "output_truncated": false,
+      "output_summary": {
+        "stdout_bytes": 19142,
+        "stderr_bytes": 0,
+        "output_sha256": "0f432b246b29a93c082dccb3b7b816964682662da61018e1269b73c4a7507a61",
+        "tests": 226,
+        "passed": 226,
+        "failed": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0,
+        "coverage": null,
+        "counter_source": "node_test_summary",
+        "evidence_level": "tests_observed"
+      },
+      "error": ""
+    },
+    {
+      "unit_root": "F:\\token管理工厂\\platform\\apps\\server",
+      "kind": "build",
+      "command": "C:\\Program Files\\nodejs\\node.exe",
+      "args": [
+        "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js",
+        "run",
+        "build"
+      ],
+      "status": "failed",
+      "exit_code": 2,
+      "signal": null,
+      "duration_ms": 3252,
+      "output_truncated": false,
+      "output_summary": {
+        "stdout_bytes": 1041,
+        "stderr_bytes": 335,
+        "output_sha256": "cfab21b77bc7413b0d9cae2d0792363a46523ceda46b0965f4fe4f46ba4e65e5",
+        "tests": null,
+        "passed": null,
+        "failed": null,
+        "cancelled": null,
+        "skipped": null,
+        "todo": null,
+        "coverage": null,
+        "counter_source": "unknown",
+        "evidence_level": "execution_only"
+      },
+      "output_excerpt": "",
+      "error": ""
+    }
+  ]
+}

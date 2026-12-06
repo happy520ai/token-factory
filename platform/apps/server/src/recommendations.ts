@@ -1,4 +1,12 @@
 import type { Agent2ApiAdapter } from "@coding-hub/engines";
+import {
+  MODEL_CAPABILITY_LIMIT,
+  compareModelSpeed,
+  modelCapabilityRank,
+  observedModelSpeed,
+  type ModelSpeed,
+} from "./model-performance.js";
+import type { RoutingObservation, RoutingObservationsSnapshot } from "./routing-observations.js";
 
 /**
  * 每日推荐：给用户一个「今天用哪个模型」的候选清单。
@@ -6,8 +14,11 @@ import type { Agent2ApiAdapter } from "@coding-hub/engines";
  * 与 `RoutingPolicy` 的分工：路由策略在引擎侧自动选路（用户无感），这里把
  * 同一批事实翻译成给人看的建议——哪个模型、优先走哪个账号、为什么。
  *
- * 打分是「均衡」而非「纯省钱」：临期积分的紧急度占大头，但可用账号数
- * （分摊能力）也计入，避免把所有流量压到一个快到期账号上拖慢速度。
+ * 排序口径（本版本）：只在「能力榜 Top40 的确切发行版」里选模型（不扩展到同族
+ * 变体），随后按实测速度三级排序：**① TPS 降序 → ② 首响应 TTFT 升序 → ③ 两者都
+ * 缺测才退回旧的「临期紧急度 > 分摊能力 > 积分量」打分**。TPS 与 TTFT 是独立证据
+ * （缺 token 读数不影响 TTFT，反之亦然），任一项已测都排在全缺测之前。
+ * 速度证据是被动读取的路由观测，绝不主动发起探测，且只认当前可用账号。
  * 纯函数 `rankModels` 不碰 IO，便于单测。
  */
 
@@ -33,12 +44,20 @@ const DEFAULT_WINDOW_DAYS = 30;
 const DEFAULT_MAX_MODELS = 200;
 /** 候选并发：太高会给引擎压力，太低刷新会慢。 */
 const QUEUE_CONCURRENCY = 8;
+/**
+ * 速度证据回看窗口（毫秒）。
+ *
+ * 与 `RoutingPolicy` 的 `performance.windowMs` 默认值、以及
+ * `model-performance` 的 `SPEED_WINDOW_MS` 对齐（均为 24h），保证「推荐」和
+ * 「路由」看到的是同一批观测行。
+ */
+const SPEED_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export interface RecommendationOptions {
   /**
    * 推荐窗口：多少天内到期的积分算「临期」。
    *
-   * 与路由策略的 `PLATFORM_EXPIRY_PRIORITY_DAYS`（默认 3 天）刻意不同——
+   * 与路由策略的 `PLATFORM_EXPIRY_PRIORITY_DAYS`（默认 7 天）刻意不同——
    * 路由是「马上要失效的应急」，推荐是「这几天该先烧谁」，窗口太短会让大部分
    * 日子都退化成「无临期」。默认 30 天，可用 PLATFORM_RECOMMEND_WINDOW_DAYS 覆盖。
    */
@@ -49,6 +68,13 @@ export interface RecommendationOptions {
   maxModels?: number;
   /** 客户端实际在调的模型（为空则退回目录前 maxModels 个）。 */
   trackedModels?: () => string[];
+  /**
+   * 被动读取「账号 × 确切模型」的近期观测（与路由策略的 `observations` 同签名）。
+   *
+   * 缺省或返回不可用时，所有模型的速度都视为「未测」，排序退回临期/分摊口径；
+   * 绝不因为这里没接上而去主动打模型探测。
+   */
+  observations?: (windowMs: number) => RoutingObservationsSnapshot;
 }
 
 export interface AccountFacts {
@@ -94,6 +120,14 @@ export interface RecommendedModel {
   soonestExpiry: number | null;
   /** expiry = 靠临期账号烧积分；spread = 无临期，按可用性推荐。 */
   mode: "expiry" | "spread";
+  /** 能力榜名次（1..40）；推荐清单内恒为确切入榜的发行版。 */
+  capabilityRank?: number;
+  /** 实测本地生成 TPS（样本加权均值）；未测为 null（缺测不等于 0）。 */
+  tokensPerSecond?: number | null;
+  /** 参与 TPS 均值的有效速度样本数；0 表示未测。 */
+  speedSamples?: number;
+  /** 实测平均首响应（ms）；无有效样本为 null。 */
+  avgFirstResponseMs?: number | null;
 }
 
 export interface RecommendationsSnapshot {
@@ -204,10 +238,20 @@ export function buildAccountFacts(
 }
 
 /**
- * 纯打分逻辑：输入账号事实 + 每个模型的候选队列，输出推荐清单。
+ * 纯打分逻辑：输入账号事实 + 每个模型的候选队列（+ 可选观测行），输出推荐清单。
  *
- * 有临期账号时只推荐「确实有临期账号可用」的模型（否则积分烧不掉）；
- * 结果不足 `limit` 时用纯分摊候选补齐，让页面永远有得选。
+ * 口径：
+ * 1. 只保留能力榜 Top40 的确切发行版（`modelCapabilityRank` 非空），同族变体不放宽；
+ * 2. 一个可用账号都没有的模型直接排除（引擎侧已被限流/禁用，推荐只会误导）；
+ * 3. 速度按 `compareModelSpeed` 三级降序排：**TPS 降序 → TTFT 升序 → 全缺测殿后**。
+ *    TPS 与 TTFT 互相独立（缺 token 读数不影响 TTFT 证据，反之亦然）；速度证据
+ *    （`observedModelSpeed`）严格限定在该模型「当前可用」的账号集合内，被排除/
+ *    限流/禁用的账号既不贡献样本也不参与打分；
+ * 4. TPS 与 TTFT 都并列（含两者皆未测）时，才退回旧的「临期优先 → 分摊打分」。
+ *
+ * 排序/证据年龄以调用方传入的 `now` 为准。引擎侧在**扫描完成后**才读观测并打分、
+ * 并以完成时刻作为快照时间戳，慢扫描期间过期的积分包与陈旧观测不会被当成新鲜证据。
+ * 不主动发起任何模型探测：观测行由调用方以被动读取的快照传入。
  */
 export function rankModels(input: {
   now: number;
@@ -215,6 +259,7 @@ export function rankModels(input: {
   limit: number;
   accounts: AccountFacts[];
   queues: Map<string, QueueFacts>;
+  observations?: readonly RoutingObservation[];
 }): RecommendedModel[] {
   const windowMs = Math.max(1, input.expiryDays) * DAY_MS;
   const windowEnd = input.now + windowMs;
@@ -226,9 +271,15 @@ export function rankModels(input: {
     if (expiry === null || expiry > windowEnd) continue;
     expiring.set(account.id, account);
   }
-  const expiryItems: RecommendedModel[] = [];
-  const spreadItems: RecommendedModel[] = [];
+  const observations = input.observations ?? [];
+
+  // 带内部排序元组的候选；tier 0 = 有临期头部，tier 1 = 纯分摊。
+  const scored: Array<{ item: RecommendedModel; speed: ModelSpeed; tier: 0 | 1 }> = [];
   for (const [model, queue] of input.queues) {
+    // 硬性入榜门槛：必须是能力榜 Top40 的确切发行版，绝不放宽到同族变体。
+    const capabilityRank = modelCapabilityRank(model);
+    if (capabilityRank === null) continue;
+
     const entries = [...queue.ordered, ...queue.blocked];
     const providers = [...new Set(entries.map((entry) => entry.provider).filter(Boolean))];
     const available = queue.ordered.filter(
@@ -254,15 +305,20 @@ export function rankModels(input: {
     const score = WEIGHT_URGENCY * urgency + WEIGHT_SPREAD * spread + WEIGHT_VOLUME * volume;
     const mode: RecommendedModel["mode"] = heads.length ? "expiry" : "spread";
 
+    // 速度证据只认本模型「当前可用」的账号：被排除/限流/禁用的账号一律跳过。
+    const eligibleAccountIds = new Set(available.map((entry) => entry.id));
+    const speed = observedModelSpeed(model, observations, input.now, eligibleAccountIds);
+
     const item: RecommendedModel = {
       model,
       providers,
-      reason:
+      reason: `${describeSpeed(speed)}：${
         mode === "expiry"
           ? `优先烧临期积分：${heads
               .map((entry) => expiring.get(entry.id)?.name ?? entry.id)
               .join("、")} ${formatExpiry(soonestExpiry, input.now)}到期；另有 ${available.length} 个可用账号可分摊`
-          : `无临期积分：${available.length} 个账号可分摊，按可用性推荐`,
+          : `无临期积分：${available.length} 个账号可分摊，按可用性推荐`
+      }`,
       score,
       urgency,
       availableAccounts: available.length,
@@ -280,25 +336,49 @@ export function rankModels(input: {
         .sort((left, right) => left.expiresAt - right.expiresAt),
       soonestExpiry,
       mode,
+      capabilityRank,
+      tokensPerSecond: speed.tokensPerSecond,
+      speedSamples: speed.speedSamples,
+      avgFirstResponseMs: speed.avgFirstResponseMs,
     };
-    // 临期候选优先；不足 limit 时用纯分摊候选补齐，保证页面永远有得选。
-    (heads.length ? expiryItems : spreadItems).push(item);
+    scored.push({ item, speed, tier: heads.length ? 0 : 1 });
   }
 
-  // 同分时可用账号多者优先：同样划算的模型，能分摊的更快。
-  const byScore = (left: RecommendedModel, right: RecommendedModel): number =>
-    right.score - left.score ||
-    right.availableAccounts - left.availableAccounts ||
-    left.model.localeCompare(right.model);
-  expiryItems.sort(byScore);
-  spreadItems.sort(byScore);
+  // 速度三级排序：TPS 降序 → TTFT 升序 → 两项都并列（含都缺测）才退回临期 tier 与打分。
+  // `compareModelSpeed` 已实现前两级，这里只在它返回 0 时继续往下比。
+  scored.sort((left, right) => {
+    const speed = compareModelSpeed(left.speed, right.speed);
+    if (speed !== 0) return speed;
+    if (left.tier !== right.tier) return left.tier - right.tier;
+    // 同分时可用账号多者优先：同样划算的模型，能分摊的更快。
+    return (
+      right.item.score - left.item.score ||
+      right.item.availableAccounts - left.item.availableAccounts ||
+      left.item.model.localeCompare(right.item.model)
+    );
+  });
 
   const merged: RecommendedModel[] = [];
-  for (const item of [...expiryItems, ...spreadItems]) {
+  for (const entry of scored) {
     if (merged.length >= input.limit) break;
-    merged.push(item);
+    merged.push(entry.item);
   }
   return merged;
+}
+
+/** 把速度证据翻成一句诚实的推荐语前缀（未测明确标注，绝不写成 0）。 */
+function describeSpeed(speed: ModelSpeed): string {
+  const tps = speed.tokensPerSecond !== null
+    ? `实测 ${speed.tokensPerSecond.toFixed(1)} t/s（${speed.speedSamples} 样本）`
+    : null;
+  // TPS 与首响应是互相独立的证据：缺 token 读数时 TTFT 仍然可用，不能一概说成未测。
+  const ttft = speed.avgFirstResponseMs !== null
+    ? `首响应 ${Math.round(speed.avgFirstResponseMs)} ms`
+    : null;
+  if (tps && ttft) return `${tps}，${ttft}`;
+  if (tps) return tps;
+  if (ttft) return `TPS 未测，${ttft}`;
+  return "速度未测";
 }
 
 function clamp01(value: number): number {
@@ -342,6 +422,7 @@ async function mapLimit<T, R>(
  */
 export class RecommendationEngine {
   private cache: { at: number; data: RecommendationsSnapshot } | null = null;
+  private inFlight: Promise<RecommendationsSnapshot> | null = null;
 
   constructor(
     private readonly adapter: Agent2ApiAdapter,
@@ -349,16 +430,30 @@ export class RecommendationEngine {
     readonly options: RecommendationOptions,
   ) {}
 
+  /** Routing must never start the expensive recommendation sweep on a failed request. */
+  cachedSnapshot(): RecommendationsSnapshot | null {
+    // 与下游 `selectModelFallbacks` 的准入规则保持一致：年龄锚定快照自己的
+    // `generatedAt`，且时钟回拨让 `generatedAt` 落到未来时不再供出旧快照。
+    const age = this.cache ? Date.now() - this.cache.at : Infinity;
+    return this.cache && age >= 0 && age < CACHE_TTL_MS ? this.cache.data : null;
+  }
+
   snapshot(force = false): Promise<RecommendationsSnapshot> {
-    if (!force && this.cache && Date.now() - this.cache.at < CACHE_TTL_MS) {
+    const age = this.cache ? Date.now() - this.cache.at : Infinity;
+    if (!force && this.cache && age >= 0 && age < CACHE_TTL_MS) {
       return Promise.resolve(this.cache.data);
     }
-    return this.compute()
+    if (!force && this.inFlight) return this.inFlight;
+    const pending: Promise<RecommendationsSnapshot> = this.compute()
       .then((data) => {
-        this.cache = { at: Date.now(), data };
+        // 强刷之后，较早的查询不能覆盖新结果。缓存年龄直接锚在快照自身的
+        // `generatedAt` 上（完成时刻），不再另读一次时钟：`cachedSnapshot()`
+        // 与下游 `selectModelFallbacks` 的临期证据准入（generatedAt 起算 60s）
+        // 看到的是同一段年龄，慢扫描不会再出现「缓存还新、临期证据已老」。
+        if (this.inFlight === pending) this.cache = { at: data.generatedAt, data };
         return data;
       })
-      .catch((error: Error) => {
+      .catch((error: Error): RecommendationsSnapshot => {
         // 失败不缓存，下次刷新可重试；把原因带回页面而不是抛 500。
         this.log("warn", `recommendations: ${error.message}`);
         return {
@@ -369,11 +464,15 @@ export class RecommendationEngine {
           expiringAccounts: 0,
           note: `推荐计算失败：${error.message}`,
         };
+      })
+      .finally(() => {
+        if (this.inFlight === pending) this.inFlight = null;
       });
+    this.inFlight = pending;
+    return pending;
   }
 
   private async compute(): Promise<RecommendationsSnapshot> {
-    const now = Date.now();
     const expiryDays = Math.max(1, this.options.expiryDays ?? DEFAULT_WINDOW_DAYS);
     const limit = Math.max(1, this.options.limit ?? 5);
     const maxModels = Math.max(1, this.options.maxModels ?? DEFAULT_MAX_MODELS);
@@ -383,15 +482,24 @@ export class RecommendationEngine {
       this.adapter.usageResults(),
       this.adapter.models(),
     ]);
-    const accounts = buildAccountFacts(rawAccounts as RawAccount[], rawUsage as RawUsageRow[], now);
-
-    // 优先评估客户端真正在调的模型；没有流量数据时退回目录头部，保证有输出。
     const catalogIds = models.map((model) => model.id.trim()).filter(Boolean);
+    // 先按能力榜 Top40 的确切发行版过滤目录（同族变体不放宽），再做 maxModels 截断。
+    const rankedCatalog = catalogIds.filter((id) => modelCapabilityRank(id) !== null);
+
+    // 优先评估客户端真正在调的模型，但**不被它饿死**：tracked 命中排前，
+    // 其余入榜目录追加在后，再统一截断到 maxModels，保证好模型始终进候选。
     const tracked = (this.options.trackedModels?.() ?? []).map((id) => id.trim().toLowerCase());
-    const scope = tracked.length
-      ? catalogIds.filter((id) => tracked.includes(id.toLowerCase()))
-      : catalogIds.slice(0, maxModels);
+    const trackedHits = tracked.length
+      ? rankedCatalog.filter((id) => tracked.includes(id.toLowerCase()))
+      : [];
+    const rest = rankedCatalog.filter((id) => !trackedHits.includes(id));
+    const scope = [...trackedHits, ...rest];
     const candidates = scope.filter((id) => !/image/i.test(id)).slice(0, maxModels);
+
+    // 被动观测：只读快照，绝不主动打模型探测。读取推迟到队列扫描完成之后
+    // （见下方 completedAt），保证证据年龄与快照时间戳同锚一个时刻；读取失败
+    // 一律降级为「速度未测」。
+    let observations: RoutingObservationsSnapshot;
 
     const queues = new Map<string, QueueFacts>();
     const rows = await mapLimit(candidates, QUEUE_CONCURRENCY, async (model) => {
@@ -419,23 +527,55 @@ export class RecommendationEngine {
       });
     }
 
-    const items = rankModels({ now, expiryDays, limit, accounts, queues });
+    // 证据与快照的年龄统一锚定在**扫描完成时刻**：慢扫描（每模型 routingQueue
+    // 可达 10s 超时）期间老去的观测样本会被正确判过期，扫描中新产生的样本则
+    // 不再被开扫时刻的 `now` 误杀。读取放在队列扫描之后，保证拿到的是最新快照。
+    const completedAt = Date.now();
+    const accounts = buildAccountFacts(rawAccounts as RawAccount[], rawUsage as RawUsageRow[], completedAt);
+    try {
+      observations = this.options.observations?.(SPEED_WINDOW_MS) ?? {
+        available: false,
+        rows: [],
+        note: "未接入路由观测",
+      };
+    } catch (error) {
+      observations = {
+        available: false,
+        rows: [],
+        note: `路由观测读取失败：${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+
+    const items = rankModels({
+      now: completedAt,
+      expiryDays,
+      limit,
+      accounts,
+      queues,
+      observations: observations.available ? observations.rows : [],
+    });
     const expiringAccounts = accounts.filter(
       (account) =>
         account.enabled &&
         account.soonestExpiry !== null &&
-        account.soonestExpiry <= now + expiryDays * DAY_MS,
+        account.soonestExpiry <= completedAt + expiryDays * DAY_MS,
     ).length;
     const mode: RecommendationsSnapshot["mode"] = items.some((item) => item.mode === "expiry")
       ? "expiry"
       : "spread";
+    const measured = items.filter((item) => item.tokensPerSecond != null || item.avgFirstResponseMs != null).length;
+    const speedNote = measured > 0
+      ? `已按实测速度排序（${measured}/${items.length} 个有速度样本）`
+      : observations.available
+        ? "暂无满足门槛的实测速度样本"
+        : "路由观测不可用，速度未参与排序";
     const note = mode === "expiry"
-      ? `${expiringAccounts} 个账号有 ${expiryDays} 天内到期的积分；推荐优先走临期账号，可用账号多者优先以兼顾速度`
-      : `当前没有 ${expiryDays} 天内到期的积分；按可用账号数推荐，优先分摊避免单账号变慢`;
+      ? `仅在能力榜 Top${MODEL_CAPABILITY_LIMIT} 内推荐；${speedNote}；${expiringAccounts} 个账号有 ${expiryDays} 天内到期的积分，优先走临期账号`
+      : `仅在能力榜 Top${MODEL_CAPABILITY_LIMIT} 内推荐；${speedNote}；当前没有 ${expiryDays} 天内到期的积分，按可用账号数推荐以分摊`;
 
     if (items.length) {
       this.log("info", `recommendations: ${items.length} 个候选（${mode}）· ${note}`);
     }
-    return { generatedAt: now, mode, expiryDays, items, expiringAccounts, note };
+    return { generatedAt: completedAt, mode, expiryDays, items, expiringAccounts, note };
   }
 }

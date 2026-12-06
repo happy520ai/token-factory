@@ -52,6 +52,17 @@ test("stream emits request metadata and completion immediately, without payloads
   }
 });
 
+test("history route rejects invalid ranges and unknown time grains", async () => {
+  const app = Fastify();
+  registerWorkboardRoutes(app, { config: { dataDir: "/tmp/workboard-history-route-test" } } as any);
+  try {
+    const grain = await app.inject({ url: "/api/workboard/history?grain=fortnight" });
+    assert.equal(grain.statusCode, 400);
+    const dates = await app.inject({ url: "/api/workboard/history?grain=hour&from=2025-03-11&to=2025-03-12" });
+    assert.equal(dates.statusCode, 400);
+  } finally { await app.close(); }
+});
+
 test("subscriber cleanup stops delivery and live completion carries gateway status", () => {
   const owner = {};
   const events: any[] = [];

@@ -1,5 +1,5 @@
 {
-  "seq": 18,
+  "seq": 57,
   "features": [
     {
       "id": "F-001",
@@ -243,6 +243,679 @@
       "status": "implemented",
       "created": "2026-11-18T03:42:05.798Z",
       "updated": "2026-11-18T03:42:05.798Z"
+    },
+    {
+      "id": "F-019",
+      "name": "AIHOT 羊毛与免费额度福利面板",
+      "description": "控制面每日同步 AIHOT free-tokens 活动与 awesome-freellm-apis 免费 API 清单；控制台展示活动类型/有效期/实名与客户端限制、与账号池的对照（池内账号数）、一键接入（OAuth/粘贴令牌/自定义 provider）与真实调用探测。羊毛页支持「只看池内平台」「只看仅客户端/桌面」筛选，帮助区分「能进池的 API 型额度」与「只能客户端内消耗的额度」。",
+      "module": "platform",
+      "entry_files": [
+        "platform/packages/ui/src/AihotPanel.tsx",
+        "platform/packages/ui/src/Benefits.tsx",
+        "platform/apps/server/src/aihot.ts",
+        "platform/apps/server/src/aihot-deals.ts",
+        "platform/apps/server/src/benefits.ts"
+      ],
+      "test_files": [
+        "platform/apps/server/test/aihot.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-19T06:28:05.032Z",
+      "updated": "2026-11-19T06:28:05.032Z"
+    },
+    {
+      "id": "F-020",
+      "name": "网关上游请求体上限护栏",
+      "description": "按模型匹配上游请求体硬上限（秒悟 Meoo 1 MiB），超限在网关直接返回 413 清晰错误，不再白跑账号池重试",
+      "module": "platform/apps/server",
+      "entry_files": [
+        "platform/apps/server/src/gateway.ts"
+      ],
+      "test_files": [
+        "platform/apps/server/test/gateway.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-19T08:05:33.051Z",
+      "updated": "2026-11-19T08:05:33.051Z"
+    },
+    {
+      "id": "F-021",
+      "name": "模型目录能力元数据",
+      "description": "模型目录能力元数据：/gw/v1/models 与 /api/models 每个模型带 kind（chat/image/video/audio）、inputModalities、outputModalities、supportsImageGeneration、supportsImageEditing。两个引擎模态说法不同（Magpie 的 modalities{input,output} vs Agent2API 的 input/output_modalities + kind），在 adapter 层归一化，上层不用区分引擎。Agent2API 的 supports_video 原义是「能读视频输入」，故意不透传成 kind:video。",
+      "module": "engines",
+      "entry_files": [
+        "platform/packages/engines/src/types.ts",
+        "platform/packages/engines/src/agent2api.ts",
+        "platform/packages/engines/src/magpie.ts"
+      ],
+      "test_files": [
+        "platform/packages/engines/test/model-capabilities.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-19T09:07:14.469Z",
+      "updated": "2026-11-19T09:07:14.469Z"
+    },
+    {
+      "id": "F-022",
+      "name": "直连语音提供商（Rime TTS/STT 密钥池）",
+      "description": "直连语音提供商：Rime 密钥池（SecretBox 加密、多 key 轮换/故障转移）、网关 /gw/v1/audio/speech（TTS）与 /gw/v1/audio/transcriptions（STT，ffmpeg 转 PCM16 + WebSocket 网桥）、rime/* 模型进目录、控制台语音面板",
+      "module": "platform",
+      "entry_files": [
+        "platform/apps/server/src/voice.ts",
+        "platform/apps/server/src/voice-stt.ts",
+        "platform/apps/server/src/voice-gateway.ts",
+        "platform/apps/server/src/routes.ts"
+      ],
+      "test_files": [
+        "platform/apps/server/test/voice.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-19T10:15:16.457Z",
+      "updated": "2026-11-19T10:20:06.649Z"
+    },
+    {
+      "id": "F-024",
+      "name": "星驰 API 密钥托管与每日签到",
+      "description": "三把 xingchiapi key 托管进 Coding Hub 账号池（自定义提供商 protocol=responses + clientEmulation=opencode），模型别名 xingchi-gpt-6.1-sol 上 /gw/v1/models 与 ZCode 模型选择页；配套每日签到脚本（refresh_token 轮换）+ Chrome 登录态提取脚本 + 每天 00:05 计划任务。",
+      "module": "coding-hub/engines",
+      "entry_files": [
+        "platform/scripts/xingchi-checkin.mjs",
+        "platform/scripts/xingchi-extract-token.mjs"
+      ],
+      "test_files": [],
+      "status": "implemented",
+      "created": "2026-11-19T11:34:37.447Z",
+      "updated": "2026-11-19T11:34:37.447Z"
+    },
+    {
+      "id": "F-025",
+      "name": "模型消耗看板（按模型用量与费用）",
+      "description": "用量页的「模型消耗」看板：按窗口（今日/7/30/全部）汇总两个引擎的每模型调用数、输入/缓存读/输出 token、占比、缓存命中率与 Magpie 计费；跨引擎同名模型合并为一行；另附引擎级按天对照表。后端 GET /api/usage/models，数据源 Magpie /v1/magpie/usage 与 Agent2API /api/stats/summary + 只读 requests 表。",
+      "module": "usage",
+      "entry_files": [
+        "platform/apps/server/src/usage-board.ts",
+        "platform/apps/server/src/service.ts",
+        "platform/packages/engines/src/magpie.ts",
+        "platform/packages/engines/src/agent2api.ts",
+        "platform/packages/ui/src/App.tsx"
+      ],
+      "test_files": [
+        "platform/apps/server/test/usage-board.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-19T13:28:54.868Z",
+      "updated": "2026-11-19T13:28:54.868Z"
+    },
+    {
+      "id": "F-026",
+      "name": "星驰持续重试与截断续接（loopback 恢复网关）",
+      "description": "在 127.0.0.1:8481 前置恢复层：仅对 pool/xingchi-gpt-6.1-sol 生效，临时故障无次数/总时长上限重试（退避+Retry-After+取消即停），截断/EOF/incomplete 携带已输出正文语义续写并去重，工具调用缓冲到 completed 才交付；其他模型逐字节透传。ZCode coding-hub baseUrl 已指向 8481。",
+      "module": "platform/apps/server",
+      "entry_files": [
+        "platform/apps/server/src/reliable-gateway.ts",
+        "platform/apps/server/src/reliable-responses.ts",
+        "platform/apps/server/src/reliable-protocol.ts"
+      ],
+      "test_files": [
+        "platform/apps/server/test/reliable-gateway.test.ts",
+        "platform/apps/server/test/reliable-responses.test.ts",
+        "platform/apps/server/test/reliable-protocol.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-20T08:26:37.304Z",
+      "updated": "2026-11-20T08:26:37.304Z"
+    },
+    {
+      "id": "F-027",
+      "name": "Magpie 多 key 密钥池纳管（openxlab / xingchi）",
+      "description": "通过 Magpie CLI（magpie provider add / provider keys <id> add -）把外部密钥池批量纳管为 Magpie custom provider：支持多 key 轮换、模型清单指定、responses/chat/anthropic 协议选择与 header.X-* 定制；本次落地 openxlab（39 key / 11 模型 / drain）与 xingchi（7 key / 1 模型 / rotate，需 UA 白名单绕过）。",
+      "module": "",
+      "entry_files": [
+        "platform/data/engines/magpie/config/magpie/providers.json"
+      ],
+      "test_files": [],
+      "status": "implemented",
+      "created": "2026-11-21T11:42:39.805Z",
+      "updated": "2026-11-21T11:42:39.805Z"
+    },
+    {
+      "id": "F-028",
+      "name": "福利接入添加轮换账号",
+      "description": "已接入的免费 provider 行可点「添加轮换」：同 provider 追加新账号入 agent2api 池做引擎自动轮换，不覆盖旧密钥；专用端点 connect-rotate 保证旧后端下明确报错而非误覆盖",
+      "module": "benefits",
+      "entry_files": [
+        "platform/apps/server/src/benefits.ts",
+        "platform/apps/server/src/routes.ts",
+        "platform/packages/ui/src/Benefits.tsx"
+      ],
+      "test_files": [
+        "platform/apps/server/test/benefits.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-22T08:12:03.655Z",
+      "updated": "2026-11-22T08:12:03.655Z"
+    },
+    {
+      "id": "F-029",
+      "name": "账号调度网（mesh）",
+      "description": "模型×账号矩阵、账号健康台账（余额/到期/最后使用/成功率）、半自动治理建议与一键应用；判定规则区分凭证/容量/客户端断开三类错误；网关媒体请求 Magpie 优先",
+      "module": "mesh",
+      "entry_files": [
+        "platform/apps/server/src/mesh.ts",
+        "platform/packages/engines/src/agent2api.ts",
+        "platform/packages/engines/src/index.ts",
+        "platform/apps/server/src/service.ts",
+        "platform/apps/server/src/routes.ts",
+        "platform/apps/server/src/gateway.ts",
+        "platform/packages/ui/src/MeshPanel.tsx",
+        "platform/packages/ui/src/api.ts",
+        "platform/packages/ui/src/App.tsx"
+      ],
+      "test_files": [
+        "platform/apps/server/test/mesh.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-22T08:54:20.130Z",
+      "updated": "2026-11-22T08:54:20.130Z"
+    },
+    {
+      "id": "F-030",
+      "name": "羊毛五源聚合与双引擎选边接入",
+      "description": "deal_feed 五源聚合（aihot/aihot-news/freellm/freetoken/ai-welfare）+ 源健康；按能力自动选边（账号型→Agent2API，纯 key/媒体→Magpie）；provider-registry 36 家元数据；动态 provider 识别；同步堆积修复与 IPv4 网络修复",
+      "module": "deals",
+      "entry_files": [
+        "platform/apps/server/src/deal-sources.ts",
+        "platform/apps/server/src/markdown-sources.ts",
+        "platform/apps/server/src/net.ts",
+        "platform/apps/server/src/provider-registry.ts",
+        "platform/apps/server/src/aihot.ts",
+        "platform/apps/server/src/aihot-deals.ts",
+        "platform/apps/server/src/benefits.ts",
+        "platform/apps/server/src/routes.ts",
+        "platform/packages/core/src/store.ts",
+        "platform/apps/server/src/service.ts",
+        "platform/packages/ui/src/AihotPanel.tsx",
+        "platform/packages/ui/src/Benefits.tsx",
+        "platform/packages/ui/src/api.ts"
+      ],
+      "test_files": [
+        "platform/apps/server/test/aihot.test.ts",
+        "platform/apps/server/test/benefits.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-22T08:54:20.151Z",
+      "updated": "2026-11-22T08:54:20.151Z"
+    },
+    {
+      "id": "F-031",
+      "name": "直连语音提供商托管（Rime + ElevenLabs TTS）",
+      "description": "控制面直连语音提供商：OpenAI 音频协议翻译成 Rime（Bearer、扁平 body）与 ElevenLabs（xi-api-key、voice_id 路径、output_format query）两族上游；密钥 SecretBox 加密落库、按 uses 轮换、失败沉底、failover 重试；启用+有 key 的提供商模型进 /gw/v1/models（kind:audio）。ElevenLabs 默认音色 Sarah（Rachel 已进付费库会 402）",
+      "module": "voice",
+      "entry_files": [
+        "platform/apps/server/src/voice.ts",
+        "platform/apps/server/src/voice-gateway.ts"
+      ],
+      "test_files": [
+        "platform/apps/server/test/voice.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-22T13:11:16.806Z",
+      "updated": "2026-11-22T13:11:16.806Z"
+    },
+    {
+      "id": "F-032",
+      "name": "商汤小浣熊（raccoon）账户托管",
+      "description": "把商汤代码小浣熊账户接入 Coding Hub：支持 /api/onboard/start 拉起官方 OAuth 授权页（desktop 分支走 office-raccoon:// 协议，web 分支走 redirect 到 3065 remote-callback），以及从官方网页版 xhx_token 走 /api/onboard/token 粘贴入池；入池后网关目录出现 pool/raccoon-* 与 pool/sn-sensenova-* 模型并可直接 chat/completions。",
+      "module": "onboard",
+      "entry_files": [
+        "platform/apps/server/src/onboard.ts",
+        "platform/apps/server/src/routes.ts",
+        "platform/scripts/onboard.mjs"
+      ],
+      "test_files": [
+        "platform/apps/server/test/aihot.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-23T02:22:12.751Z",
+      "updated": "2026-11-23T02:22:12.751Z"
+    },
+    {
+      "id": "F-033",
+      "name": "Nov Apis 三 key 轮换池",
+      "description": "novapis.com 的 3 把 key 作为 agent2api 自定义 provider（custom-25534562cdf0「Nov Apis」）入库，6 个模型经 novapis-* 别名映射接入统一网关；单号队列独立，轮换可线性叠加吞吐。单价档位：gpt-6.2/6.1/6-sol 输入 2 / 输出 10 USD per 1M，gpt-5.6-sol 5/30，gpt-6.2-astra 8/40，gpt-6-astra 10/50，缓存读 = 输入价 × 0.1。",
+      "module": "platform",
+      "entry_files": [
+        "platform/apps/server/src/routes.ts",
+        "platform/apps/server/src/service.ts"
+      ],
+      "test_files": [
+        "platform/apps/server/test/account-payload.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-23T04:42:18.102Z",
+      "updated": "2026-11-23T04:42:18.102Z"
+    },
+    {
+      "id": "F-034",
+      "name": "生图入口（控制台面板 + CLI 脚本）",
+      "description": "在 8480 控制台加「生图」页：选池内可生图模型（读引擎目录 kind=image 且 supportsImageGeneration）+ 填提示词 + 选尺寸 → 点一下出图。服务端调网关 /gw/v1/images/generations，把 b64 解码落盘到 dataDir/images/，返回路径与 /api/image/files/:name 预览地址（带目录穿越防护）；同时提供 npm run image 命令行入口（--list/--size/--model）。当前可用：raccoon-image（商汤）、hunyuan-image-alpha（混元）。",
+      "module": "image-gen",
+      "entry_files": [
+        "platform/apps/server/src/image-gen.ts",
+        "platform/apps/server/src/routes.ts",
+        "platform/packages/ui/src/ImageGenPanel.tsx",
+        "platform/scripts/image-gen.mjs"
+      ],
+      "test_files": [
+        "platform/apps/server/test/image-gen.test.ts",
+        "platform/apps/server/test/image-routes.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-23T04:46:00.418Z",
+      "updated": "2026-11-23T04:46:00.418Z"
+    },
+    {
+      "id": "F-035",
+      "name": "AWS Quick 网页聊天池（4 账号 WS 适配器）",
+      "description": "把 quick.aws.com 网页聊天托管进 Coding Hub：D:\\awsquick-pool\\ws-adapter.mjs 直连 Quick 的 wss ChatBidirectionalStream（AWS event-stream 帧 + CBOR，modelTier 固定 smart），多账号 bridge/*.json 热重载 + round-robin；经 agent2api 自定义提供商暴露为 pool/awsquick-chat，ZCode 模型列表首位可调用。开机由 autostart.cmd 调 ensure-awsquick.mjs 重拉 4 个 Chrome profile、SSO、重导 cookie/mbtc 后起适配器。",
+      "module": "coding-hub/engines",
+      "entry_files": [
+        "platform/scripts/autostart.cmd",
+        "platform/packages/engines/src/agent2api.ts",
+        "platform/apps/server/src/routes.ts"
+      ],
+      "test_files": [],
+      "status": "implemented",
+      "created": "2026-11-23T07:21:06.826Z",
+      "updated": "2026-11-23T07:21:06.826Z"
+    },
+    {
+      "id": "F-036",
+      "name": "AStudio 本地账号托管页",
+      "description": "已登录的 Coding Hub 管理员可从 Token 羊毛或直达链接打开 AStudio 专用凭证接入页，复用 Agent2API 令牌接口。页面不提供讯飞 OAuth，账号登记不等于凭证验证。",
+      "module": "",
+      "entry_files": [
+        "platform/packages/ui/src/AStudioOnboardPage.tsx",
+        "platform/packages/ui/src/App.tsx",
+        "platform/packages/ui/src/AihotPanel.tsx"
+      ],
+      "test_files": [
+        "platform/apps/server/test/astudio-onboard.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-23T10:25:47.287Z",
+      "updated": "2026-11-23T10:25:47.287Z"
+    },
+    {
+      "id": "F-037",
+      "name": "会话轮次限额自动换账号",
+      "description": "上游对单条会话硬卡轮次（HTTP 400 provider_code=session_turn_limit_exceeded）时，网关探测错误体 provider_code，保持客户端历史不变、给 x-session-id 加 #rN 后缀让引擎把会话重绑到下一账号，每请求最多轮换 3 次，用尽后走原引擎级联；普通 4xx 原样透传，轮换不触发引擎熔断。",
+      "module": "gateway",
+      "entry_files": [
+        "platform/apps/server/src/gateway.ts",
+        "platform/apps/server/src/engine-catalog.ts"
+      ],
+      "test_files": [
+        "platform/apps/server/test/session-rotation.test.ts",
+        "platform/apps/server/test/gateway-session-rotation.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-25T01:10:48.847Z",
+      "updated": "2026-11-25T01:10:48.847Z"
+    },
+    {
+      "id": "F-038",
+      "name": "秒悟 Meoo 每日登录积分自动巡检",
+      "description": "Meoo 无签到按钮，每日积分由 GET /api/mc/entitlement/init 服务端自动发放；会话为 httpOnly+签名，Node 直接带 cookie 报 NEED_LOGIN。方案：每账号一份独立 Chrome profile（data/meoo-profiles/<账号>），meoo-login.mjs 采集会话、meoo-phone/code.mjs 远程填号填码（阿里云 iframe 内），meoo-checkin.mjs 无头复用会话巡检，计划任务 Meoo-Daily-Checkin 每日 12:20。5 个账号已全部采集并巡检通过。",
+      "module": "platform-scripts",
+      "entry_files": [
+        "platform/scripts/meoo-login.mjs",
+        "platform/scripts/meoo-checkin.mjs",
+        "platform/scripts/meoo-phone.mjs",
+        "platform/scripts/meoo-code.mjs",
+        "platform/scripts/meoo-checkin.cmd"
+      ],
+      "test_files": [],
+      "status": "implemented",
+      "created": "2026-11-25T03:35:34.730Z",
+      "updated": "2026-11-25T03:35:34.730Z"
+    },
+    {
+      "id": "F-039",
+      "name": "小浣熊 token 自动巡检与重建",
+      "description": "小浣熊 xhx_token 设备绑定且上游禁用旧刷新接口，失效后引擎无法续期；引擎 PATCH {token} 返 200 但不落地，必须删旧号+顶层 token 重建。方案：每账号一份独立普通 Chrome profile（data/raccoon-profiles/<名字>-clean，仅开 remote-debugging-port 让真人过验证），raccoon-harvest.mjs 采摘 token→按 uid 删旧重建→单号签到，raccoon-refresh-all.mjs 无头遍历全部 profile、直连上游验 token 后差异刷新，计划任务 Raccoon-Daily-Refresh 每日 08:30。6 个账号已恢复（签到 +300、推理 8/8）。",
+      "module": "platform-scripts",
+      "entry_files": [
+        "platform/scripts/raccoon-harvest.mjs",
+        "platform/scripts/raccoon-refresh-all.mjs",
+        "platform/scripts/raccoon-refresh.cmd",
+        "platform/scripts/raccoon-login.mjs"
+      ],
+      "test_files": [],
+      "status": "implemented",
+      "created": "2026-11-25T03:35:34.772Z",
+      "updated": "2026-11-25T03:35:34.772Z"
+    },
+    {
+      "id": "F-040",
+      "name": "QuWork 托管（llmToken→Agent2API 自定义提供商）",
+      "description": "幂等脚本读取本机 QuWork 客户端已登录的 llmToken（只读 SQLite，不改源库），按 baseUrl/name 去重地在 Agent2API 建/复用自定义提供商与首账号，同步凭证走 PATCH 账号 apiKey 并回读 tokenTail，导入唯一已验证模型 deepseek-flash 并注册别名 quwork-deepseek-flash（网关暴露 pool/quwork-deepseek-flash）。可选 --call 做 1 次网关流式+工具选择验证。不常驻、不自动续期，依赖客户端保持登录，重登后重跑即可。",
+      "module": "onboarding",
+      "entry_files": [
+        "platform/scripts/quwork-sync.mjs"
+      ],
+      "test_files": [
+        "platform/scripts/quwork-sync.test.mjs"
+      ],
+      "status": "implemented",
+      "created": "2026-11-25T09:32:39.309Z",
+      "updated": "2026-11-25T09:32:39.309Z"
+    },
+    {
+      "id": "F-041",
+      "name": "QuWork 多账号托管池",
+      "description": "从本机已登录 QuWork 客户端导入本人账号；按session.user.id稳定身份追加新账号/定向同步同账号，旧无marker账号显式迁移。账号页提供管理员导入按钮，固定Node子进程执行、安全参数/脱敏/并发保护，模型映射merge且fail closed。当前真实单账号迁移与重复导入通过，多号隔离模拟测试通过；未实测双真实账号调度，无OAuth/自动续期。",
+      "module": "accounts",
+      "entry_files": [
+        "platform/scripts/quwork-sync.mjs",
+        "platform/apps/server/src/quwork-onboard.ts",
+        "platform/apps/server/src/routes.ts",
+        "platform/packages/ui/src/App.tsx",
+        "platform/packages/ui/src/api.ts"
+      ],
+      "test_files": [
+        "platform/scripts/quwork-sync.test.mjs",
+        "platform/apps/server/test/quwork-onboard.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-25T10:13:56.189Z",
+      "updated": "2026-11-25T10:13:56.189Z"
+    },
+    {
+      "id": "F-042",
+      "name": "TokenRouter 五 Key 轮换池",
+      "description": "通过 Magpie 自定义 OpenAI 兼容 provider 接入 api.tokenrouter.com/v1，托管五把 Key，rotate 轮换，仅暴露真实探测成功的 DeepSeek 免费模型。",
+      "module": "provider-routing",
+      "entry_files": [
+        "platform/packages/engines/src/magpie.ts",
+        "platform/apps/server/src/routes.ts"
+      ],
+      "test_files": [
+        "platform/apps/server/test/gateway.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-25T11:06:06.123Z",
+      "updated": "2026-11-25T11:06:06.123Z"
+    },
+    {
+      "id": "F-043",
+      "name": "QuWork 托管账号每日自动签到",
+      "description": "复用托管开关，以官方 daily-reward/status→claim→status 流程独立调度；状态加密持久化，按官方刷新时间跨日检查，失败退避；验证码/微信绑定人工完成；面板展示签到、积分、连续天数与下次检查。",
+      "module": "",
+      "entry_files": [
+        "platform/apps/server/src/quwork-managed.ts",
+        "platform/apps/server/src/quwork-api.ts",
+        "platform/packages/ui/src/QuworkManagedPanel.tsx"
+      ],
+      "test_files": [
+        "platform/apps/server/test/quwork-api.test.ts",
+        "platform/apps/server/test/quwork-managed.test.ts",
+        "platform/apps/server/test/quwork-routes.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-25T11:35:55.618Z",
+      "updated": "2026-11-25T11:35:55.618Z"
+    },
+    {
+      "id": "F-044",
+      "name": "账号模型工作看板与手动网关接入",
+      "description": "T-076：账号×模型供给矩阵、请求统计/速度/首响应、实时请求与分页明细；筛选竞态保护。Agent2API以独立routing group+单账号白名单接入别名，Magpie明确为provider密钥池级精确路由。写入冲突来源失败关闭、乐观锁、幂等与回读；不覆盖既有配置，不输出prompt/key。331项工作区测试通过，13项质量矩阵通过，隔离8491浏览器保存与过滤验收完成；未重启8480/修改生产配置。",
+      "module": "platform",
+      "entry_files": [
+        "platform/packages/ui/src/WorkBoardPanel.tsx",
+        "platform/packages/ui/src/App.tsx",
+        "platform/apps/server/src/workboard.ts",
+        "platform/apps/server/src/workboard-models.ts",
+        "platform/apps/server/src/workboard-live.ts"
+      ],
+      "test_files": [
+        "platform/apps/server/test/workboard.test.ts",
+        "platform/apps/server/test/workboard-models.test.ts",
+        "platform/apps/server/test/workboard-live.test.ts",
+        "platform/packages/ui/test/latest-request.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-26T01:13:47.354Z",
+      "updated": "2026-11-26T02:15:37.846Z"
+    },
+    {
+      "id": "F-046",
+      "name": "工作看板完整账号状态与配置删除（platform）",
+      "description": "T-077：工作看板独立全量账号清单，活跃/近期/长期未使用/暂无记录与健康状态分离；按7天阈值显示完整闲置天数。Agent2API支持名称/启用/优先级，Magpie仅改名；名称确认删除本地配置，保留上游账号。Magpie管理使用provider id，保存保留模型连接及原密钥。变更后刷新目录和看板，重置请求分页。",
+      "module": "",
+      "entry_files": [
+        "platform/packages/ui/src/WorkBoardAccounts.tsx",
+        "platform/packages/ui/src/account-activity.ts",
+        "platform/packages/ui/src/WorkBoardPanel.tsx",
+        "platform/apps/server/src/routes.ts",
+        "platform/packages/engines/src/agent2api.ts"
+      ],
+      "test_files": [
+        "platform/packages/ui/test/account-activity.test.ts",
+        "platform/packages/ui/test/magpie-provider.test.ts",
+        "platform/apps/server/test/account-payload.test.ts",
+        "platform/apps/server/test/workboard.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-26T03:46:49.916Z",
+      "updated": "2026-11-26T03:46:49.916Z"
+    },
+    {
+      "id": "F-048",
+      "name": "Arena 独立操作面板",
+      "description": "手动授权的 Arena 双路评估 UI：网关 Key 鉴权、副作用单次勾选消费、Abort 取消、内存态敏感材料、双通道/工具事件安全展示。服务端接口由另一 agent 实现。",
+      "module": "platform",
+      "entry_files": [
+        "platform/packages/ui/src/ArenaPanel.tsx",
+        "platform/packages/ui/src/arena-support.ts",
+        "platform/packages/ui/src/api.ts"
+      ],
+      "test_files": [
+        "platform/packages/ui/test/arena-support.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-26T05:05:13.302Z",
+      "updated": "2026-11-26T05:05:13.302Z"
+    },
+    {
+      "id": "F-049",
+      "name": "Arena 正常登录浏览器中继",
+      "description": "交互式 MV3 扩展 + 本机单次授权内存 broker + 按平台身份分流的网关适配。正常网站登录、用户手动发送后被动捕获双通道结果；不导出网站凭据、不自动发送或重放。响应完整缓冲后回传；代码及离线测试已实现，扩展安装与真实端到端未验证。",
+      "module": "platform",
+      "entry_files": [
+        "platform/apps/server/src/arena-browser-relay.ts",
+        "platform/apps/server/src/arena-browser-gateway.ts",
+        "platform/apps/server/src/arena-gateway.ts",
+        "platform/tools/arena-browser-relay/manifest.json",
+        "platform/tools/arena-browser-relay/background.js",
+        "platform/tools/arena-browser-relay/content.js",
+        "platform/tools/arena-browser-relay/page-hook.js"
+      ],
+      "test_files": [
+        "platform/apps/server/test/arena-browser-relay.test.ts",
+        "platform/apps/server/test/arena-browser-gateway.test.ts",
+        "platform/apps/server/test/arena-gateway.test.ts",
+        "platform/tools/arena-browser-relay/test/page-hook.test.mjs",
+        "platform/tools/arena-browser-relay/test/manifest.test.mjs"
+      ],
+      "status": "implemented",
+      "created": "2026-11-26T12:15:20.909Z",
+      "updated": "2026-11-26T12:15:20.909Z"
+    },
+    {
+      "id": "F-050",
+      "name": "网关积分临期优先路由",
+      "description": "按真实正余额和到期时间为模型配置7天临期优先，临期账号并发及失败时保留普通账号回退；新模型首请求前按需准备路由，临期候选压过会话粘性与跨引擎轮询。",
+      "module": "Coding Hub 网关与自动路由",
+      "entry_files": [
+        "platform/apps/server/src/routing-policy.ts",
+        "platform/apps/server/src/gateway.ts"
+      ],
+      "test_files": [
+        "platform/apps/server/test/routing-policy.test.ts",
+        "platform/apps/server/test/gateway-session-rotation.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-27T06:12:39.169Z",
+      "updated": "2026-11-27T06:12:39.169Z"
+    },
+    {
+      "id": "F-051",
+      "name": "星驰API每日自动签到",
+      "description": "使用站点refresh_token查询并领取每日奖励，不使用推理API key签到。默认响应后3秒请求间隔，HTTP429停止整轮，不自动重试；轮换凭证即时原子保存、配置进程锁、只查状态模式。Windows每日任务独立于网关进程运行。",
+      "module": "",
+      "entry_files": [
+        "platform/scripts/xingchi-checkin.mjs",
+        "platform/scripts/install-xingchi-checkin-task.ps1"
+      ],
+      "test_files": [
+        "platform/scripts/xingchi-checkin.test.mjs"
+      ],
+      "status": "implemented",
+      "created": "2026-11-27T06:59:44.622Z",
+      "updated": "2026-11-27T06:59:44.622Z"
+    },
+    {
+      "id": "F-052",
+      "name": "临期优先的性能底线与额度可信度",
+      "description": "扩展网关临期优先：只读账号×同模型请求记录，足量样本下以调用稳定性/首响应/生成速度作底线，合格或待验证候选仍按积分到期排序；低于底线只取消优先、不清空备用池。额度失败/缺失/陈旧/无效时间不判耗尽，控制台公开依据。未引入语义质量评估、主动探测或自动改模型，本轮未重启生产。",
+      "module": "Coding Hub 网关与自动路由",
+      "entry_files": [
+        "platform/apps/server/src/routing-policy.ts",
+        "platform/apps/server/src/routing-observations.ts",
+        "platform/apps/server/src/service.ts",
+        "platform/packages/ui/src/RoutingPolicyPanel.tsx"
+      ],
+      "test_files": [
+        "platform/apps/server/test/routing-policy.test.ts",
+        "platform/apps/server/test/routing-observations.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-27T08:38:24.266Z",
+      "updated": "2026-11-27T08:38:24.266Z"
+    },
+    {
+      "id": "F-053",
+      "name": "管理面板快照查询并发合并与 CJS 根路径兜底",
+      "description": "并发管理面板账号网与每日推荐快照共享进行中查询，同时保持缓存时长、强制刷新和数据失效语义；CJS bundle 从模块位置推导平台根目录。",
+      "module": "server",
+      "entry_files": [
+        "platform/apps/server/src/config.ts",
+        "platform/apps/server/src/mesh.ts",
+        "platform/apps/server/src/recommendations.ts"
+      ],
+      "test_files": [
+        "platform/apps/server/test/build-server-bundle.test.ts",
+        "platform/apps/server/test/mesh.test.ts",
+        "platform/apps/server/test/recommendations.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-27T08:53:10.583Z",
+      "updated": "2026-11-27T08:53:10.583Z"
+    },
+    {
+      "id": "F-054",
+      "name": "ZCode smart-route 临期优先账号路由入口",
+      "description": "配置入口：ZCode 本机 provider_config.json 新增 smart-route（coding-hub），网关持久化精确别名指向 Agent2API glm-5.3，复用既有临期优先与速度/稳定性底线。不是跨模型自动选择。本次不改源码；已验证配置只新增三处入口、路由解析及目标运行策略。",
+      "module": "server",
+      "entry_files": [
+        "platform/apps/server/src/routes.ts",
+        "platform/packages/core/src/store.ts",
+        "platform/apps/server/src/gateway.ts"
+      ],
+      "test_files": [
+        "platform/packages/core/test/store.test.ts",
+        "platform/apps/server/test/routing-policy.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-27T09:55:12.854Z",
+      "updated": "2026-11-27T09:55:12.854Z"
+    },
+    {
+      "id": "F-055",
+      "name": "Linkup 六密钥轮换搜索与网页提取 MCP",
+      "description": "ZCode 本机 stdio MCP 暴露 linkup_search/linkup_fetch/linkup_pool_status；6 把 key 经 AES-256-GCM 加密存于用户目录外置密钥库。正常轮换，鉴权/额度/限流/5xx 响应冷却切换，网络不确定性不自动重复计费请求。状态查询不联网。当前会话真实搜索、官方文档提取成功且使用不同 key；14 项单元/MCP 测试及 platform test/build 矩阵通过。",
+      "module": "platform",
+      "entry_files": [
+        "platform/tools/linkup-mcp/server.mjs",
+        "platform/tools/linkup-mcp/key-pool.mjs",
+        "platform/tools/linkup-mcp/import-keys.mjs",
+        "platform/tools/linkup-mcp/verify.mjs"
+      ],
+      "test_files": [
+        "platform/tools/linkup-mcp/key-pool.test.mjs",
+        "platform/tools/linkup-mcp/server.test.mjs"
+      ],
+      "status": "implemented",
+      "created": "2026-11-27T13:04:39.055Z",
+      "updated": "2026-11-27T13:04:39.055Z"
+    },
+    {
+      "id": "F-056",
+      "name": "智能路由跨模型故障转移",
+      "description": "仅对裸模型名的纯文本 chat/Responses 请求启用：先穷尽原模型可用账号和引擎候选；仅在模型级明确可切换失败后，按新鲜临期额度与近期真实成功证据选择最多两个兼容文本聊天备用模型。使用原始请求主体，仅替换 model；显式规则/命名空间路由、非文本多模态、严格结构化输出、不可重放请求及永久拒绝不触发跨模型重试。重试受总时限与次数预算约束，并提供审计日志和响应头；使用缓冲流，避免在答案提交后跨模型重放。本次全量质量矩阵 16/16 通过，未重启 8480。",
+      "module": "server",
+      "entry_files": [
+        "platform/apps/server/src/gateway.ts",
+        "platform/apps/server/src/service.ts",
+        "platform/apps/server/src/model-fallback.ts",
+        "platform/apps/server/src/recommendations.ts"
+      ],
+      "test_files": [
+        "platform/apps/server/test/gateway-session-rotation.test.ts",
+        "platform/apps/server/test/model-fallback.test.ts"
+      ],
+      "status": "implemented",
+      "created": "2026-11-28T03:35:10.235Z",
+      "updated": "2026-11-28T03:35:10.235Z"
+    },
+    {
+      "id": "F-053",
+      "name": "MAIA 完全托管（socket.io 协议引擎 + OpenAI 兼容网关）",
+      "description": "MAIA 无官方 API/OAuth/API key，通过自建 engine.io+socket.io 协议适配层接入：/chat 命名空间 MAIA_AGENT_QUERY 查询，MAIA_STREAM 流聚合为 OpenAI chat.completion；MAIA_PENDING_ACTION 工具审批默认 decline；会话仅存内存不落盘。入口 GET /gw/maia/capabilities、POST /gw/v1/chat/completions(model=maia/<id>)。",
+      "module": "platform/packages/engines + platform/apps/server",
+      "entry_files": [
+        "platform/packages/engines/src/maia.ts",
+        "platform/packages/engines/src/maia-socket.ts",
+        "platform/packages/engines/src/maia-models.ts",
+        "platform/packages/engines/src/maia-sessions.ts",
+        "platform/apps/server/src/maia-gateway.ts"
+      ],
+      "test_files": [
+        "platform/packages/engines/test/maia-socket.test.ts",
+        "platform/packages/engines/test/maia.test.ts",
+        "platform/packages/engines/test/maia-sessions.test.ts",
+        "platform/apps/server/test/maia-gateway.test.ts"
+      ],
+      "status": "active",
+      "created": "2026-11-30",
+      "updated": "2026-11-30"
+    },
+    {
+      "id": "F-057",
+      "name": "apifuli.com 托管接入（3 模型 + 多 key 账号池）",
+      "description": "apifuli.com 接入 Coding Hub：自定义提供商 custom-ce8a59e92a40（名称 apifuli，baseUrl https://apifuli.com/v1，protocol=chat_completions）。登记 gpt-6-sol / gpt-6-astra / gpt-5.6-luna 三个模型，各挂独占别名 apifuli-gpt-6-sol / apifuli-gpt-6-astra / apifuli-gpt-5.6-luna（三个裸名已被 workbuddy-intl 占用，引擎按小写 ID 去重先到先得，不挂别名会落到别家）。每把 key 一个账号，引擎按账号轮转；追加 key 走 platform/scripts/onboard-apifuli.mjs（逐把验证上游 + 实调、sha256 指纹台账 data/apifuli-keys.json 做幂等、废 key 拒绝、自动清理无凭证空账号）。ZCode 侧写入 provider_config.json 的 coding-hub 规则 personalModelIds+modelOrder 双清单（81→84）。",
+      "module": "platform/scripts + platform/apps/server",
+      "entry_files": [
+        "platform/scripts/onboard-apifuli.mjs",
+        "platform/scripts/add-apifuli-to-zcode.mjs"
+      ],
+      "test_files": [
+        "platform/scripts/onboard-apifuli.mjs"
+      ],
+      "status": "active",
+      "created": "2026-12-02",
+      "updated": "2026-12-02"
     }
   ]
 }

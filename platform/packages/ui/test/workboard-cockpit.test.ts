@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import WorkBoardCockpit, { ConsumptionChart, CostSnapshot, LiveRequestPulse, RoutingExplanation, SpeedComparison, WorkBoardMetrics } from "../src/WorkBoardCockpit.js";
+import WorkBoardCockpit, { ConsumptionChart, CostSnapshot, LiveRequestPulse, RoutingExplanation, SpeedComparison, WorkBoardHistoryChart, WorkBoardMetrics, historyDefaultRange } from "../src/WorkBoardCockpit.js";
 import type { ModelUsageRow, ModelUsageSnapshot, RoutingPolicySnapshot, WorkBoardRequest, WorkBoardSnapshot, WorkBoardSupply } from "../src/api.js";
 
 function supply(overrides: Partial<WorkBoardSupply> = {}): WorkBoardSupply {
@@ -17,7 +17,7 @@ function supply(overrides: Partial<WorkBoardSupply> = {}): WorkBoardSupply {
 function board(supplies: WorkBoardSupply[] = []): WorkBoardSnapshot {
   return {
     generatedAt: 1, since: 0, until: 1, accounts: [], supplies,
-    summary: { accounts: 3, models: 2, trafficAccounts: 2, requests: 100, errors: 4, successRate: 0.96, avgMs: 1200, avgTtftMs: 200, tokensPerSecond: 42, active: 1 },
+    summary: { accounts: 3, models: 2, trafficAccounts: 2, requests: 100, errors: 4, successRate: 0.96, avgMs: 1200, avgTtftMs: 200, tokensPerSecond: 42, inputTokens: 80, cacheReadTokens: 20, outputTokens: 200, totalTokens: 300, measuredUsageRequests: 10, missingUsageRequests: 4, successes: 96, active: 1 },
     requests: { items: [], total: 100, limit: 10, offset: 90 }, notes: [],
   };
 }
@@ -53,6 +53,16 @@ function usageRow(overrides: Partial<ModelUsageRow> = {}): ModelUsageRow {
   };
 }
 
+test("history ranges use local date inputs and the history chart exposes every requested grain", () => {
+  const now = new Date(2025, 2, 12, 15, 45);
+  assert.deepEqual(historyDefaultRange("hour", now), { from: "2025-03-12", to: "2025-03-12" });
+  assert.deepEqual(historyDefaultRange("day", now), { from: "2025-02-11", to: "2025-03-12" });
+  const markup = renderToStaticMarkup(createElement(WorkBoardHistoryChart));
+  for (const label of ["小时", "日", "周", "月", "年"]) assert.match(markup, new RegExp(label));
+  assert.match(markup, /历史开始日期/);
+  assert.match(markup, /历史结束日期/);
+});
+
 test("metrics use the full snapshot, not the current request page", () => {
   const markup = renderToStaticMarkup(createElement(WorkBoardMetrics, { snapshot: board([supply({ outputTokens: 1234 })]) }));
   assert.match(markup, /请求数[\s\S]*?wb-stat-value"><span>100<\/span>/);
@@ -60,7 +70,9 @@ test("metrics use the full snapshot, not the current request page", () => {
   assert.match(markup, /42<\/span><small>tok\/s/);
   assert.match(markup, /有效输出 \/（耗时 − 首响应）/);
   assert.match(markup, /引擎 TTFB/);
-  assert.match(markup, /仅输出 Token · 不含未上报部分/);
+  assert.match(markup, /输出 Token/);
+  assert.match(markup, /缓存命中/);
+  assert.match(markup, /总消耗/);
   assert.match(markup, /有供给 2 账号 \/ 2 模型/);
 });
 
@@ -69,7 +81,7 @@ test("metrics keep missing values unknown and retain actual zero", () => {
   assert.doesNotMatch(empty, /100\.0%|NaN|Infinity/);
   assert.match(empty, /wb-stat-value"><span>—<\/span><small>tok\/s/);
   const snapshot = board([supply({ outputTokens: 0 })]);
-  snapshot.summary = { ...snapshot.summary, requests: 0, successRate: null, tokensPerSecond: 0 };
+  snapshot.summary = { ...snapshot.summary, requests: 0, successRate: null, tokensPerSecond: 0, outputTokens: 0, cacheReadTokens: 0, totalTokens: 0 };
   const markup = renderToStaticMarkup(createElement(WorkBoardMetrics, { snapshot }));
   assert.match(markup, /wb-stat-value"><span>0<\/span><small>tok\/s/);
   assert.match(markup, /wb-stat-value"><span>0<\/span><small>token/);
