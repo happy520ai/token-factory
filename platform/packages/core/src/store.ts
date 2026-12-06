@@ -66,11 +66,74 @@ export interface AihotDealRecord {
   fetchedAt: number;
 }
 
+/** 多源聚合后的统一条目（AIHOT 活动 / freellm provider / 新闻挖掘共用）。 */
+export interface DealFeedRow {
+  id: string;
+  source: string;
+  sourceName: string;
+  provider: string;
+  title: string;
+  detail: string;
+  url: string;
+  yuan: number | null;
+  endsAt: string | null;
+  kind: string;
+  baseUrl: string;
+  apiKeyUrl: string;
+  fetchedAt: number;
+}
+
 
 export interface ResolvedRoute {
   engine: EngineId;
   model: string;
   ruleId: string | null;
+}
+
+/**
+ * 直连语音提供商（Rime 是第一家）。
+ *
+ * 与 `accounts` 的区别：引擎账号由 Magpie / Agent2API 自己持有并加密，控制面
+ * 只存一份展示用快照；而直连提供商的密钥没有引擎可托管，控制面必须自己保管，
+ * 所以 `voice_keys.envelope` 是 SecretBox 密文，明文只在写入那一刻存在。
+ */
+export interface VoiceProviderRecord {
+  id: string;
+  name: string;
+  /** 协议 id，决定用哪套端点与请求翻译（见 server 的 voice 注册表）。 */
+  protocol: string;
+  enabled: boolean;
+  createdAt: number;
+}
+
+export interface VoiceKeyRecord {
+  id: string;
+  providerId: string;
+  label: string;
+  /** 展示用掩码（如 `rpUH…pCHo`），永不解密显示。 */
+  masked: string;
+  /** SecretBox 密文信封。 */
+  envelope: string;
+  enabled: boolean;
+  createdAt: number;
+  lastUsedAt: number | null;
+  lastFailureAt: number | null;
+  uses: number;
+  failures: number;
+}
+
+/** Bivia decision API credentials, encrypted by the control plane. */
+export interface BiviaKeyRecord {
+  id: string;
+  label: string;
+  masked: string;
+  envelope: string;
+  enabled: boolean;
+  createdAt: number;
+  lastUsedAt: number | null;
+  lastFailureAt: number | null;
+  uses: number;
+  failures: number;
 }
 
 export interface AccountRecord {
@@ -101,14 +164,25 @@ export interface EngineStateRecord {
   detail: string;
 }
 
+/**
+ * 网关请求的归属方。`direct` 是直连语音提供商（Rime）——它不是引擎进程，
+ * 没有账号池与用量快照，但同样走 `/gw/*`，用量要记进同一张表才能在一个
+ * 控制台里看全。
+ */
+export type GatewayEngine = EngineId | "direct";
+
 export interface GatewayRequestRecord {
   ts: number;
   tokenId: string | null;
-  engine: EngineId;
+  engine: GatewayEngine;
   model: string;
   status: number;
   ms: number;
   stream: boolean;
+  inputTokens?: number | null;
+  cacheReadTokens?: number | null;
+  outputTokens?: number | null;
+  totalTokens?: number | null;
 }
 
 export interface GatewayDebugSettings {
@@ -129,7 +203,7 @@ export interface GatewayDebugListItem {
   id: number;
   ts: number;
   tokenId: string | null;
-  engine: EngineId;
+  engine: GatewayEngine;
   model: string;
   status: number;
   ms: number;
@@ -189,7 +263,11 @@ CREATE TABLE IF NOT EXISTS gateway_requests (
   model TEXT NOT NULL,
   status INTEGER NOT NULL,
   ms INTEGER NOT NULL,
-  stream INTEGER NOT NULL
+  stream INTEGER NOT NULL,
+  input_tokens INTEGER,
+  cache_read_tokens INTEGER,
+  output_tokens INTEGER,
+  total_tokens INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_gateway_requests_ts ON gateway_requests(ts);
 
@@ -306,6 +384,67 @@ CREATE TABLE IF NOT EXISTS aihot_deals (
   fetched_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_aihot_deals_provider ON aihot_deals(provider);
+
+-- 多源聚合：把 AIHOT 活动、freellm provider 清单、新闻挖掘等归一化到一张表，
+-- 每个源各自全量替换（源内的下架条目会被清掉），源之间用 id 去重。
+CREATE TABLE IF NOT EXISTS deal_feed (
+  id TEXT PRIMARY KEY,
+  source TEXT NOT NULL,
+  source_name TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  title TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '',
+  url TEXT NOT NULL DEFAULT '',
+  yuan REAL,
+  ends_at TEXT,
+  kind TEXT NOT NULL DEFAULT '',
+  base_url TEXT NOT NULL DEFAULT '',
+  api_key_url TEXT NOT NULL DEFAULT '',
+  fetched_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_deal_feed_source ON deal_feed(source);
+CREATE INDEX IF NOT EXISTS idx_deal_feed_provider ON deal_feed(provider);
+
+-- 直连语音提供商与密钥池：网关直接把 OpenAI 音频请求翻译成上游协议
+-- （Rime TTS/STT）。密钥由控制面用 SecretBox 加密保管，不经过任何引擎。
+CREATE TABLE IF NOT EXISTS voice_providers (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  protocol TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS voice_keys (
+  id TEXT PRIMARY KEY,
+  provider_id TEXT NOT NULL REFERENCES voice_providers(id) ON DELETE CASCADE,
+  label TEXT NOT NULL,
+  masked TEXT NOT NULL,
+  envelope TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  last_used_at INTEGER,
+  last_failure_at INTEGER,
+  uses INTEGER NOT NULL DEFAULT 0,
+  failures INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_voice_keys_provider ON voice_keys(provider_id);
+
+-- Bivia is a typed decision API (not a chat-completions provider). Its API keys
+-- are held by the control plane and encrypted with SecretBox.
+CREATE TABLE IF NOT EXISTS bivia_keys (
+  id TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  masked TEXT NOT NULL,
+  envelope TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  last_used_at INTEGER,
+  last_failure_at INTEGER,
+  uses INTEGER NOT NULL DEFAULT 0,
+  failures INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_bivia_keys_pool ON bivia_keys(enabled, uses, last_used_at);
 `;
 
 export class Store {
@@ -315,6 +454,21 @@ export class Store {
     mkdirSync(dirname(file), { recursive: true });
     this.db = new DatabaseSync(file);
     this.db.exec(SCHEMA);
+    this.ensureGatewayUsageColumns();
+  }
+
+  private ensureGatewayUsageColumns(): void {
+    const columns = new Set(
+      (this.db.prepare("PRAGMA table_info(gateway_requests)").all() as Array<{ name: string }>).map((row) => row.name),
+    );
+    for (const [name, type] of [
+      ["input_tokens", "INTEGER"],
+      ["cache_read_tokens", "INTEGER"],
+      ["output_tokens", "INTEGER"],
+      ["total_tokens", "INTEGER"],
+    ] as const) {
+      if (!columns.has(name)) this.db.exec(`ALTER TABLE gateway_requests ADD COLUMN ${name} ${type}`);
+    }
   }
 
   /**
@@ -351,6 +505,10 @@ export class Store {
 
   kvSet(key: string, value: string): void {
     this.db.prepare("INSERT INTO kv(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
+  }
+
+  kvDelete(key: string): void {
+    this.db.prepare("DELETE FROM kv WHERE key = ?").run(key);
   }
 
   kvGetJson<T>(key: string, fallback: T): T {
@@ -587,8 +745,23 @@ export class Store {
   recordGatewayRequest(record: GatewayRequestRecord): void {
     this.write(() =>
       this.db
-        .prepare("INSERT INTO gateway_requests(ts, token_id, engine, model, status, ms, stream) VALUES (?, ?, ?, ?, ?, ?, ?)")
-        .run(record.ts, record.tokenId, record.engine, record.model, record.status, record.ms, record.stream ? 1 : 0),
+        .prepare(
+          "INSERT INTO gateway_requests(ts, token_id, engine, model, status, ms, stream, input_tokens, cache_read_tokens, output_tokens, total_tokens) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run(
+          record.ts,
+          record.tokenId,
+          record.engine,
+          record.model,
+          record.status,
+          record.ms,
+          record.stream ? 1 : 0,
+          record.inputTokens ?? null,
+          record.cacheReadTokens ?? null,
+          record.outputTokens ?? null,
+          record.totalTokens ?? null,
+        ),
     );
   }
 
@@ -631,6 +804,13 @@ export class Store {
         "tagline=excluded.tagline, base_url=excluded.base_url, api_key_url=excluded.api_key_url, " +
         "fetched_at=excluded.fetched_at, raw=excluded.raw",
     );
+    // 源里已下架的 provider 同样要删，否则面板会一直显示已经不存在的项目。
+    const keep = new Set(rows.map((row) => row.slug));
+    const deleteStmt = this.db.prepare("DELETE FROM benefits WHERE slug = ?");
+    for (const existing of this.db.prepare("SELECT slug FROM benefits").all() as Array<Record<string, unknown>>) {
+      const slug = String(existing.slug);
+      if (!keep.has(slug)) deleteStmt.run(slug);
+    }
     for (const row of rows) {
       insert.run(
         row.slug,
@@ -726,6 +906,13 @@ export class Store {
         "verified_at=excluded.verified_at, tags=excluded.tags, provider_id=excluded.provider_id, " +
         "fetched_at=excluded.fetched_at",
     );
+    // 源里已下架的条目必须删掉，否则旧活动会永久堆积（「整体替换」的语义）。
+    const keep = new Set(rows.map((row) => row.id));
+    const deleteStmt = this.db.prepare("DELETE FROM aihot_deals WHERE id = ?");
+    for (const existing of this.db.prepare("SELECT id FROM aihot_deals").all() as Array<Record<string, unknown>>) {
+      const id = String(existing.id);
+      if (!keep.has(id)) deleteStmt.run(id);
+    }
     for (const row of rows) {
       insert.run(
         row.id,
@@ -757,7 +944,10 @@ export class Store {
   }
 
   listAihotDeals(): AihotDealRecord[] {
-    const rows = this.db.prepare("SELECT * FROM aihot_deals ORDER BY provider, id").all() as Array<
+    // 高价值优先：有金额的按金额降序，无金额的排后；同类按到期日升序。
+    const rows = this.db.prepare(
+      "SELECT * FROM aihot_deals ORDER BY (yuan IS NULL), yuan DESC, ends_at ASC, provider, id",
+    ).all() as Array<
       Record<string, unknown>
     >;
     return rows.map((row) => ({
@@ -789,6 +979,74 @@ export class Store {
   aihotSyncedAt(): number | null {
     const raw = this.kvGet("aihot_synced_at");
     return raw ? Number(raw) : null;
+  }
+
+  // ── 多源聚合 deal feed ───────────────────────────────────────────────
+
+  /** 每个源各自全量替换：源内下架条目被清掉，其它源不受影响。 */
+  replaceDealFeed(source: string, rows: Array<Omit<DealFeedRow, "fetchedAt">>): number {
+    const now = Date.now();
+    const keep = new Set(rows.map((row) => row.id));
+    const deleteStmt = this.db.prepare("DELETE FROM deal_feed WHERE source = ? AND id = ?");
+    for (const existing of this.db.prepare("SELECT id FROM deal_feed WHERE source = ?").all(source) as Array<
+      Record<string, unknown>
+    >) {
+      const id = String(existing.id);
+      if (!keep.has(id)) deleteStmt.run(source, id);
+    }
+    const insert = this.db.prepare(
+      "INSERT INTO deal_feed(id, source, source_name, provider, title, detail, url, yuan, ends_at, kind, base_url, api_key_url, fetched_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+        "ON CONFLICT(id) DO UPDATE SET source_name=excluded.source_name, provider=excluded.provider, " +
+        "title=excluded.title, detail=excluded.detail, url=excluded.url, yuan=excluded.yuan, " +
+        "ends_at=excluded.ends_at, kind=excluded.kind, base_url=excluded.base_url, " +
+        "api_key_url=excluded.api_key_url, fetched_at=excluded.fetched_at",
+    );
+    for (const row of rows) {
+      insert.run(
+        row.id,
+        source,
+        row.sourceName,
+        row.provider,
+        row.title,
+        row.detail,
+        row.url,
+        row.yuan ?? null,
+        row.endsAt ?? null,
+        row.kind,
+        row.baseUrl ?? "",
+        row.apiKeyUrl ?? "",
+        now,
+      );
+    }
+    return rows.length;
+  }
+
+  listDealFeed(source?: string): DealFeedRow[] {
+    const rows = (
+      source
+        ? this.db
+            .prepare("SELECT * FROM deal_feed WHERE source = ? ORDER BY (yuan IS NULL), yuan DESC, ends_at ASC, provider, id")
+            .all(source)
+        : this.db
+            .prepare("SELECT * FROM deal_feed ORDER BY (yuan IS NULL), yuan DESC, ends_at ASC, provider, id")
+            .all()
+    ) as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      id: String(row.id),
+      source: String(row.source),
+      sourceName: String(row.source_name),
+      provider: String(row.provider),
+      title: String(row.title),
+      detail: String(row.detail ?? ""),
+      url: String(row.url ?? ""),
+      yuan: row.yuan == null ? null : Number(row.yuan),
+      endsAt: row.ends_at ? String(row.ends_at) : null,
+      kind: String(row.kind ?? ""),
+      baseUrl: String(row.base_url ?? ""),
+      apiKeyUrl: String(row.api_key_url ?? ""),
+      fetchedAt: Number(row.fetched_at),
+    }));
   }
 
   // ── optional gateway body capture ─────────────────────────────────────
@@ -841,7 +1099,7 @@ export class Store {
       id: Number(row.id),
       ts: Number(row.ts),
       tokenId: row.token_id == null ? null : String(row.token_id),
-      engine: String(row.engine) as EngineId,
+      engine: String(row.engine) as GatewayEngine,
       model: String(row.model),
       status: Number(row.status),
       ms: Number(row.ms),
@@ -861,7 +1119,7 @@ export class Store {
       id: Number(row.id),
       ts: Number(row.ts),
       tokenId: row.token_id == null ? null : String(row.token_id),
-      engine: String(row.engine) as EngineId,
+      engine: String(row.engine) as GatewayEngine,
       model: String(row.model),
       status: Number(row.status),
       ms: Number(row.ms),
@@ -885,6 +1143,217 @@ export class Store {
 
   clearGatewayDebug(): void {
     this.db.prepare("DELETE FROM gateway_debug").run();
+  }
+
+  // ── 直连语音提供商 / 密钥池 ───────────────────────────────────────────
+
+  listVoiceProviders(): VoiceProviderRecord[] {
+    const rows = this.db.prepare("SELECT * FROM voice_providers ORDER BY created_at ASC").all() as Array<
+      Record<string, unknown>
+    >;
+    return rows.map((row) => ({
+      id: String(row.id),
+      name: String(row.name),
+      protocol: String(row.protocol),
+      enabled: Number(row.enabled) === 1,
+      createdAt: Number(row.created_at),
+    }));
+  }
+
+  getVoiceProvider(id: string): VoiceProviderRecord | null {
+    const row = this.db.prepare("SELECT * FROM voice_providers WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+    return row ? {
+      id: String(row.id),
+      name: String(row.name),
+      protocol: String(row.protocol),
+      enabled: Number(row.enabled) === 1,
+      createdAt: Number(row.created_at),
+    } : null;
+  }
+
+  /** 同名同协议重复创建时返回既有记录，避免界面重复点击造出两个空分组。 */
+  createVoiceProvider(input: { name: string; protocol: string }): VoiceProviderRecord {
+    const existing = this.db
+      .prepare("SELECT * FROM voice_providers WHERE protocol = ? AND name = ?")
+      .get(input.protocol, input.name) as Record<string, unknown> | undefined;
+    if (existing) {
+      return {
+        id: String(existing.id),
+        name: String(existing.name),
+        protocol: String(existing.protocol),
+        enabled: Number(existing.enabled) === 1,
+        createdAt: Number(existing.created_at),
+      };
+    }
+    const id = `voice_${newId()}`;
+    this.write(() =>
+      this.db
+        .prepare("INSERT INTO voice_providers(id, name, protocol, enabled, created_at) VALUES (?, ?, ?, 1, ?)")
+        .run(id, input.name, input.protocol, Date.now()),
+    );
+    return { id, name: input.name, protocol: input.protocol, enabled: true, createdAt: Date.now() };
+  }
+
+  setVoiceProviderEnabled(id: string, enabled: boolean): void {
+    this.write(() => this.db.prepare("UPDATE voice_providers SET enabled = ? WHERE id = ?").run(enabled ? 1 : 0, id));
+  }
+
+  /** 删除提供商并级联删掉名下全部密钥。 */
+  removeVoiceProvider(id: string): void {
+    this.write(() => {
+      this.db.prepare("DELETE FROM voice_keys WHERE provider_id = ?").run(id);
+      this.db.prepare("DELETE FROM voice_providers WHERE id = ?").run(id);
+    });
+  }
+
+  listVoiceKeys(providerId?: string): VoiceKeyRecord[] {
+    const rows = providerId
+      ? (this.db.prepare("SELECT * FROM voice_keys WHERE provider_id = ? ORDER BY created_at ASC").all(providerId) as Array<
+          Record<string, unknown>
+        >)
+      : (this.db.prepare("SELECT * FROM voice_keys ORDER BY created_at ASC").all() as Array<Record<string, unknown>>);
+    return rows.map((row) => ({
+      id: String(row.id),
+      providerId: String(row.provider_id),
+      label: String(row.label),
+      masked: String(row.masked),
+      envelope: String(row.envelope),
+      enabled: Number(row.enabled) === 1,
+      createdAt: Number(row.created_at),
+      lastUsedAt: row.last_used_at == null ? null : Number(row.last_used_at),
+      lastFailureAt: row.last_failure_at == null ? null : Number(row.last_failure_at),
+      uses: Number(row.uses ?? 0),
+      failures: Number(row.failures ?? 0),
+    }));
+  }
+
+  /**
+   * 追加一把密钥。`envelope` 必须是调用方用 SecretBox 加密后的结果 ——
+   * Store 不认识主密钥，明文不经过这一层。
+   */
+  addVoiceKey(input: { providerId: string; label: string; masked: string; envelope: string }): VoiceKeyRecord {
+    const id = `vk_${newId()}`;
+    this.write(() =>
+      this.db
+        .prepare(
+          "INSERT INTO voice_keys(id, provider_id, label, masked, envelope, enabled, created_at, uses, failures) " +
+            "VALUES (?, ?, ?, ?, ?, 1, ?, 0, 0)",
+        )
+        .run(id, input.providerId, input.label, input.masked, input.envelope, Date.now()),
+    );
+    return {
+      id,
+      providerId: input.providerId,
+      label: input.label,
+      masked: input.masked,
+      envelope: input.envelope,
+      enabled: true,
+      createdAt: Date.now(),
+      lastUsedAt: null,
+      lastFailureAt: null,
+      uses: 0,
+      failures: 0,
+    };
+  }
+
+  setVoiceKeyEnabled(id: string, enabled: boolean): void {
+    this.write(() => this.db.prepare("UPDATE voice_keys SET enabled = ? WHERE id = ?").run(enabled ? 1 : 0, id));
+  }
+
+  removeVoiceKey(id: string): void {
+    this.write(() => this.db.prepare("DELETE FROM voice_keys WHERE id = ?").run(id));
+  }
+
+  /**
+   * 轮换依据：用得最少的排前面，并列时最久没用的优先。
+   *
+   * 失败也计入 `uses`（见 `noteVoiceKeyUse`），所以持续失败的 key 会自然沉底，
+   * 不需要额外的熔断状态；重启后顺序仍然稳定，不依赖内存游标。
+   */
+  pickVoiceKey(providerId: string): VoiceKeyRecord | null {
+    const row = this.db
+      .prepare(
+        "SELECT * FROM voice_keys WHERE provider_id = ? AND enabled = 1 " +
+          "ORDER BY uses ASC, last_used_at ASC LIMIT 1",
+      )
+      .get(providerId) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return {
+      id: String(row.id),
+      providerId: String(row.provider_id),
+      label: String(row.label),
+      masked: String(row.masked),
+      envelope: String(row.envelope),
+      enabled: true,
+      createdAt: Number(row.created_at),
+      lastUsedAt: row.last_used_at == null ? null : Number(row.last_used_at),
+      lastFailureAt: row.last_failure_at == null ? null : Number(row.last_failure_at),
+      uses: Number(row.uses ?? 0),
+      failures: Number(row.failures ?? 0),
+    };
+  }
+
+  /** 每次调用都加 `uses`；失败的再加 `failures` 与 `last_failure_at`。 */
+  noteVoiceKeyUse(id: string, ok: boolean): void {
+    this.write(() =>
+      this.db
+        .prepare(
+          "UPDATE voice_keys SET uses = uses + 1, failures = failures + ?, last_failure_at = CASE WHEN ? THEN ? ELSE last_failure_at END, " +
+            "last_used_at = ? WHERE id = ?",
+        )
+        .run(ok ? 0 : 1, ok ? 0 : 1, Date.now(), Date.now(), id),
+    );
+  }
+
+  // ── Bivia decision API key pool ─────────────────────────────────────────
+
+  listBiviaKeys(): BiviaKeyRecord[] {
+    const rows = this.db.prepare("SELECT * FROM bivia_keys ORDER BY created_at ASC").all() as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      id: String(row.id),
+      label: String(row.label),
+      masked: String(row.masked),
+      envelope: String(row.envelope),
+      enabled: Number(row.enabled) === 1,
+      createdAt: Number(row.created_at),
+      lastUsedAt: row.last_used_at == null ? null : Number(row.last_used_at),
+      lastFailureAt: row.last_failure_at == null ? null : Number(row.last_failure_at),
+      uses: Number(row.uses ?? 0),
+      failures: Number(row.failures ?? 0),
+    }));
+  }
+
+  addBiviaKey(input: { label: string; masked: string; envelope: string }): BiviaKeyRecord {
+    const id = `bivia_${newId()}`;
+    const createdAt = Date.now();
+    this.write(() => this.db.prepare(
+      "INSERT INTO bivia_keys(id, label, masked, envelope, enabled, created_at, uses, failures) VALUES (?, ?, ?, ?, 1, ?, 0, 0)",
+    ).run(id, input.label, input.masked, input.envelope, createdAt));
+    return { id, ...input, enabled: true, createdAt, lastUsedAt: null, lastFailureAt: null, uses: 0, failures: 0 };
+  }
+
+  pickBiviaKey(exclude: string[] = []): BiviaKeyRecord | null {
+    const excluded = new Set(exclude);
+    const key = this.listBiviaKeys()
+      .filter((item) => item.enabled && !excluded.has(item.id))
+      .sort((left, right) => left.uses - right.uses || (left.lastUsedAt ?? 0) - (right.lastUsedAt ?? 0))[0];
+    return key ?? null;
+  }
+
+  setBiviaKeyEnabled(id: string, enabled: boolean): void {
+    this.write(() => this.db.prepare("UPDATE bivia_keys SET enabled = ? WHERE id = ?").run(enabled ? 1 : 0, id));
+  }
+
+  removeBiviaKey(id: string): void {
+    this.write(() => this.db.prepare("DELETE FROM bivia_keys WHERE id = ?").run(id));
+  }
+
+  noteBiviaKeyUse(id: string, ok: boolean): void {
+    const now = Date.now();
+    this.write(() => this.db.prepare(
+      "UPDATE bivia_keys SET uses = uses + 1, failures = failures + ?, " +
+        "last_failure_at = CASE WHEN ? THEN ? ELSE last_failure_at END, last_used_at = ? WHERE id = ?",
+    ).run(ok ? 0 : 1, ok ? 0 : 1, now, now, id));
   }
 }
 

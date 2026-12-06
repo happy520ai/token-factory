@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "Arena Browser Relay",
+  "version": "0.1.0",
+  "description": "Interactive relay for a normal-login arena.ai tab. No unattended automation.",
+  "minimum_chrome_version": "111",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://arena.ai/*",
+    "http://127.0.0.1:8480/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Arena Browser Relay",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://arena.ai/*"],
+      "js": ["page-hook.js"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": false
+    },
+    {
+      "matches": ["https://arena.ai/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "world": "ISOLATED",
+      "all_frames": false
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
+  }
+}

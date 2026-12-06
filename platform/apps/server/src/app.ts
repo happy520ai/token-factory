@@ -1,10 +1,28 @@
 import { existsSync } from "node:fs";
+import { createHmac } from "node:crypto";
 import { join } from "node:path";
 import Fastify, { type FastifyError, type FastifyReply, type FastifyRequest } from "fastify";
 import fastifyStatic from "@fastify/static";
-import { authenticateAdmin } from "./auth.js";
+import fastifyWebsocket from "@fastify/websocket";
+import { CCodeManager } from "./ccode.js";
+import { createCCodeRuntime } from "./ccode-runtime.js";
+import { registerCCodeRoutes } from "./ccode-routes.js";
+import { authenticateAdmin, bearerToken, SESSION_COOKIE } from "./auth.js";
+import { createWebLoginBrowser } from "./web-login-browser.js";
+import { createWebLoginEngine } from "./web-login-engine.js";
+import { WebLoginManager } from "./web-login.js";
+import { registerWebLoginRoutes } from "./web-login-routes.js";
 import { loadConfig } from "./config.js";
-import { handleGatewayForward, handleGatewayModels } from "./gateway.js";
+import { handleGatewayForward, handleGatewayModels, rejectUnpublishedAccountModel } from "./gateway.js";
+import { handleArenaGateway } from "./arena-gateway.js";
+import { handleMaiaGateway } from "./maia-gateway.js";
+import { handleVoiceGateway } from "./voice-gateway.js";
+import { handleVibeGateway } from "./vibe-gateway.js";
+import { handleBiviaGateway } from "./bivia-gateway.js";
+import { handleHordeGateway } from "./image-horde-gateway.js";
+import { createLeakCheckRoutes } from "./leak-check-routes.js";
+import { LeakCheck } from "./leak-check.js";
+import { FreeLeakCheck } from "./free-leak-check.js";
 import { registerControlRoutes } from "./routes.js";
 import { PlatformService } from "./service.js";
 
@@ -18,6 +36,14 @@ export interface RunningServer {
 export async function startServer(env: NodeJS.ProcessEnv = process.env): Promise<RunningServer> {
   const config = loadConfig(env);
   const service = PlatformService.create(config, env);
+  const leakCheck = new LeakCheck({
+    dataDir: config.dataDir,
+    dbPath: env.CODING_HUB_LEAK_CHECK_DB,
+    gatewayEnabled: env.CODING_HUB_LEAK_CHECK_GATEWAY === "1",
+  });
+  const leakCheckRoutes = createLeakCheckRoutes(service, leakCheck, new FreeLeakCheck({
+    xonPersonalUse: env.CODING_HUB_XON_PERSONAL_USE !== "0",
+  }));
   const app = Fastify({ logger: false, bodyLimit: 20 * 1024 * 1024, disableRequestLogging: true });
 
   app.setErrorHandler((error: FastifyError, _request, reply) => {
@@ -46,12 +72,13 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env): Promise
     }
   });
 
-  app.get("/api/healthz", async () => ({ ok: true, time: Date.now() }));
+  app.get("/api/healthz", async () => ({ ok: true, service: "coding-hub", time: Date.now() }));
 
   app.all("/gw/*", async (request, reply) => {
     reply.header("access-control-allow-origin", "*");
-    reply.header("access-control-allow-headers", "authorization, content-type, x-api-key, anthropic-version, anthropic-beta, openai-beta");
-    reply.header("access-control-allow-methods", "GET, POST, OPTIONS");
+    reply.header("access-control-allow-headers", "authorization, content-type, x-api-key, x-session-id, anthropic-version, anthropic-beta, openai-beta, prefer");
+    reply.header("access-control-allow-methods", "GET, POST, DELETE, OPTIONS");
+    reply.header("access-control-expose-headers", "x-image-job-id");
     if (request.method === "OPTIONS") {
       reply.code(204).send();
       return;
@@ -61,21 +88,69 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env): Promise
       await handleGatewayModels(request, reply, service);
       return;
     }
+    if (rejectUnpublishedAccountModel(request, reply, service)) return;
+    // Arena 评估走直连上游（独立 client，不是引擎）；未命中返回 false，
+    // 其余请求保持原有引擎转发路径不变。
+    if (await handleArenaGateway(request, reply, service)) return;
+    // MAIA 是直连上游（socket.io 私有协议，无 API key）；未命中返回 false，
+    // 其余请求保持原有引擎转发路径不变。
+    if (await handleMaiaGateway(request, reply, service)) return;
+    // 语音模型由控制面直连上游（Rime），不经引擎；非语音模型返回 false 后
+    // 照旧走引擎转发，旧路径行为不变。
+    if (await handleVoiceGateway(request, reply, service)) return;
+    if (await handleBiviaGateway(request, reply, service)) return;
+    if (await handleHordeGateway(request, reply, service)) return;
+    if (await handleVibeGateway(request, reply, service)) return;
+    if (await leakCheckRoutes.handleGateway(request, reply)) return;
     await handleGatewayForward(request, reply, service);
   });
 
+  await app.register(fastifyWebsocket, { options: { maxPayload: 32 * 1024, perMessageDeflate: false } });
+  const ccode = new CCodeManager(createCCodeRuntime(service));
+  registerCCodeRoutes(app, {
+    manager: ccode,
+    publicOrigin: env.CODING_HUB_PUBLIC_ORIGIN,
+    authorize(request) {
+      const principal = authenticateAdmin(request, service);
+      if (!principal) return null;
+      const cookie = request.headers.cookie?.split(";").map((part) => part.trim())
+        .find((part) => part.startsWith(`${SESSION_COOKIE}=`))?.slice(SESSION_COOKIE.length + 1);
+      const credential = principal.via === "token" ? bearerToken(request) : cookie;
+      if (!credential) return null;
+      return createHmac("sha256", service.sessionSecret).update(`${principal.via}:${principal.id}:${credential}`).digest("hex");
+    },
+  });
   registerControlRoutes(app, service);
+  leakCheckRoutes.register(app);
+  registerWebLoginRoutes(app, {
+    manager: new WebLoginManager({
+      browser: createWebLoginBrowser(env),
+      engine: createWebLoginEngine(service.adapters.agent2api),
+      onComplete: async () => { await service.aggregator.tick(); },
+    }),
+    publicOrigin: env.CODING_HUB_PUBLIC_ORIGIN,
+    authorize(request) {
+      const principal = authenticateAdmin(request, service);
+      if (!principal) return null;
+      const cookie = request.headers.cookie?.split(";").map((part) => part.trim())
+        .find((part) => part.startsWith(`${SESSION_COOKIE}=`))?.slice(SESSION_COOKIE.length + 1);
+      const credential = principal.via === "token" ? bearerToken(request) : cookie;
+      if (!credential) return null;
+      return createHmac("sha256", service.sessionSecret).update(`${principal.via}:${principal.id}:${credential}`).digest("hex");
+    },
+  });
 
-  if (existsSync(join(config.uiDist, "index.html"))) {
+  const hasUi = existsSync(join(config.uiDist, "index.html"));
+  app.setNotFoundHandler((request, reply) => {
+    const path = request.url.split("?")[0] ?? "";
+    if (!hasUi || path.startsWith("/api/") || path.startsWith("/gw/")) {
+      reply.code(404).send({ error: "not found" });
+      return;
+    }
+    reply.sendFile("index.html");
+  });
+  if (hasUi) {
     await app.register(fastifyStatic, { root: config.uiDist, prefix: "/" });
-    app.setNotFoundHandler((request, reply) => {
-      const path = request.url.split("?")[0] ?? "";
-      if (path.startsWith("/api/") || path.startsWith("/gw/")) {
-        reply.code(404).send({ error: "not found" });
-        return;
-      }
-      reply.sendFile("index.html");
-    });
   } else {
     app.get("/", async (_request, reply) => {
       reply.type("text/html; charset=utf-8").send(
@@ -96,6 +171,9 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env): Promise
     service,
     address,
     async close() {
+      // Cancel CLI work before Fastify waits for in-flight requests to drain.
+      service.vibeClient?.close();
+      ccode.close();
       await app.close();
       await service.stop();
     },

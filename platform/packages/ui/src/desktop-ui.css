@@ -178,6 +178,7 @@ input:focus, select:focus, textarea:focus { box-shadow: 0 0 0 3px rgba(109, 149,
 .login-intro h1 { margin: 22px 0 16px; color: #f4f7fc; font-size: clamp(31px, 4vw, 48px); line-height: 1.14; letter-spacing: -1.7px; }
 .login-intro h1 em { display: block; color: #9fbdf6; font-style: normal; }
 .login-intro p { max-width: 390px; color: #a7b8d0; font-size: 13px; line-height: 1.85; }
+.login-intro .desktop-shared-hint { margin-top: 18px; padding: 10px 12px; border: 1px solid rgba(159, 189, 246, .28); border-radius: 9px; background: rgba(82, 116, 175, .12); color: #cfddf3; font-size: 11px; }
 .login-trust-row { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 34px; color: #b8c7dc; font-size: 10px; }
 .login-trust-row span, .secure-label { display: inline-flex; align-items: center; gap: 7px; }
 .status-pip { display: inline-block; width: 6px; height: 6px; border-radius: 50%; }

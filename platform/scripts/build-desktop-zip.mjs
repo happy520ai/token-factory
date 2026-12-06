@@ -3,7 +3,7 @@
 // the separate app-builder/rcedit toolchain. The result is a portable ZIP.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // fs.cpSync on this Node/Windows combination aborts the process while copying
@@ -20,7 +20,9 @@ function copyTree(from, to) {
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const desktop = join(root, "apps", "desktop");
-const release = join(desktop, "release");
+const release = process.env.DESKTOP_RELEASE_DIR
+  ? resolve(process.env.DESKTOP_RELEASE_DIR)
+  : join(desktop, "release");
 const stage = join(release, "win-unpacked", "Coding Hub");
 const electronDir = join(root, "node_modules", "electron", "dist");
 const electronVersion = JSON.parse(readFileSync(join(root, "node_modules", "electron", "package.json"), "utf8")).version;
@@ -42,7 +44,7 @@ rmSync(join(stage, "default_app.asar"), { force: true });
 
 const appDir = join(stage, "resources", "app");
 mkdirSync(appDir, { recursive: true });
-for (const name of ["main.js", "package.json"]) {
+for (const name of ["main.js", "loading.html", "package.json"]) {
   copyTree(join(desktop, name), join(appDir, name));
 }
 copyTree(join(desktop, "dist"), join(appDir, "dist"), { recursive: true });

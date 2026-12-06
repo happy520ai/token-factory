@@ -3,6 +3,7 @@ import type {
   EngineAdapter,
   EngineHealth,
   EngineModel,
+  EngineModelUsageReport,
   EngineQuota,
   EngineUsageSummary,
 } from "./types.js";
@@ -257,6 +258,72 @@ export class MagpieAdapter implements EngineAdapter {
     }
     if (!response.ok) throw new Error(magpieErrorMessage(payload, response.status, text));
     return (payload ?? {}) as Record<string, unknown>;
+  }
+
+  /**
+   * Per-model accounting from `/v1/magpie/usage`（2026-12-06 依 server.cjs 12-05
+   * 构建切片还原；原 TS 随未提交修改丢失）。
+   *
+   * Magpie accepts only four windows (`today` / `7d` / `30d` / `all`), so a
+   * requested day count snaps to the nearest supported one and the report says
+   * which window was actually used — silently returning 30 days for "3 days"
+   * would make the console's numbers unexplainable.
+   *
+   * `input` here already excludes the cache: Magpie reports `cache_read`
+   * separately, which matches how Agent2API's `prompt_tokens` is split below.
+   */
+  async modelUsage(window: { days: number }): Promise<EngineModelUsageReport | null> {
+    const period = window.days <= 1 ? "today" : window.days <= 7 ? "7d" : window.days <= 30 ? "30d" : "all";
+    try {
+      const data = await fetchJson<Record<string, unknown>>(
+        `${this.gatewayBase}/v1/magpie/usage?period=${period}`,
+        {},
+        20_000,
+      );
+      const rows = (Array.isArray(data.models) ? data.models : []).filter(
+        (row): row is Record<string, unknown> => Boolean(row) && typeof row === "object",
+      );
+      const models = rows.map((row) => {
+        const inputTokens = num(row.input);
+        const cacheReadTokens = num(row.cache_read);
+        const outputTokens = num(row.output);
+        return {
+          model: String(row.id ?? row.model ?? ""),
+          provider: row.provider ? String(row.provider) : undefined,
+          calls: num(row.calls),
+          errors: num(row.errors),
+          inputTokens,
+          cacheReadTokens,
+          outputTokens,
+          totalTokens: inputTokens + cacheReadTokens + outputTokens,
+          cost: num(row.cost),
+          unpricedCalls: num(row.unpriced),
+        };
+      });
+      const byDate = new Map<string, { requests: number; successes: number; tokens: number; cacheHitTokens: number }>();
+      const series = (Array.isArray(data.series) ? data.series : []).filter(
+        (row): row is Record<string, unknown> => Boolean(row) && typeof row === "object",
+      );
+      for (const row of series) {
+        const date = String(row.time ?? "").slice(0, 10);
+        if (!date) continue;
+        const entry = byDate.get(date) ?? { requests: 0, successes: 0, tokens: 0, cacheHitTokens: 0 };
+        const calls = num(row.calls);
+        entry.requests += calls;
+        entry.successes += Math.max(0, calls - num(row.errors));
+        entry.tokens += num(row.input) + num(row.cache_read) + num(row.output);
+        entry.cacheHitTokens += num(row.cache_read);
+        byDate.set(date, entry);
+      }
+      const daily = [...byDate.entries()].map(([date, entry]) => ({ date, engine: "magpie" as const, ...entry }));
+      return {
+        models: models.filter((row) => row.model),
+        daily,
+        note: period === "today" ? "Magpie 仅支持今日 / 7 天 / 30 天 / 全部四个窗口，此报告按今日输出" : undefined,
+      };
+    } catch {
+      return null;
+    }
   }
 
   async quotas(): Promise<EngineQuota[]> {

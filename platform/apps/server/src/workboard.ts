@@ -29,11 +29,14 @@ import { DatabaseSync } from "node:sqlite";
 import type { FastifyInstance } from "fastify";
 import type { MeshAccountRow, MeshSnapshot } from "./mesh.js";
 import type { PlatformService } from "./service.js";
+import { buildWorkBoardHistory } from "./workboard-history.js";
 import { liveGatewayRequests, subscribeGatewayLive } from "./workboard-live.js";
 import type {
   WorkBoardAccountRow,
   WorkBoardEngine,
   WorkBoardEngineFilter,
+  WorkBoardHistory,
+  WorkBoardHistoryGrain,
   WorkBoardLastUsedSource,
   WorkBoardQuery,
   WorkBoardRequest,
@@ -48,6 +51,8 @@ export type {
   WorkBoardAccountRow,
   WorkBoardEngine,
   WorkBoardEngineFilter,
+  WorkBoardHistory,
+  WorkBoardHistoryGrain,
   WorkBoardLastUsedSource,
   WorkBoardQuery,
   WorkBoardRequest,
@@ -69,7 +74,8 @@ export const WORKBOARD_MAX_SUPPLIES = 500;
 /** 错误摘要最大长度。 */
 const ERROR_MAX_LENGTH = 240;
 
-const WINDOWS: readonly WorkBoardWindow[] = [1, 24, 168];
+const WINDOWS: readonly (1 | 24 | 168)[] = [1, 24, 168];
+const HISTORY_GRAINS: readonly WorkBoardHistoryGrain[] = ["hour", "day", "week", "month", "year"];
 const ENGINES: readonly WorkBoardEngineFilter[] = ["all", "agent2api", "magpie"];
 const STATUSES: readonly WorkBoardStatusFilter[] = ["all", "success", "error", "active"];
 
@@ -82,6 +88,46 @@ export class WorkBoardQueryError extends Error {
 }
 
 // ── 参数解析 ────────────────────────────────────────────────────────────────
+
+export interface WorkBoardHistoryQuery {
+  grain: WorkBoardHistoryGrain;
+  from: string;
+  to: string;
+  engine: "all" | WorkBoardEngine;
+  model: string | null;
+}
+
+function localDateString(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+export function parseWorkBoardHistoryQuery(raw: Record<string, unknown> | undefined | null, now = Date.now()): WorkBoardHistoryQuery {
+  const source = raw ?? {};
+  const grainText = textOf(source.grain) ?? "day";
+  if (!HISTORY_GRAINS.includes(grainText as WorkBoardHistoryGrain)) {
+    throw new WorkBoardQueryError("grain 必须是 hour / day / week / month / year 之一");
+  }
+  const today = localDateString(new Date(now));
+  const to = boundedText(source.to, "to") ?? today;
+  const fromDefault = new Date(now);
+  fromDefault.setHours(0, 0, 0, 0);
+  if (grainText === "hour") fromDefault.setDate(fromDefault.getDate());
+  else if (grainText === "week") fromDefault.setDate(fromDefault.getDate() - 27);
+  else if (grainText === "month") fromDefault.setMonth(fromDefault.getMonth() - 11);
+  else if (grainText === "year") fromDefault.setFullYear(fromDefault.getFullYear() - 4);
+  else fromDefault.setDate(fromDefault.getDate() - 29);
+  const from = boundedText(source.from, "from") ?? localDateString(fromDefault);
+  const validDate = (value: string): boolean => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const date = new Date(`${value}T00:00:00`);
+    return Number.isFinite(date.getTime()) && localDateString(date) === value;
+  };
+  if (!validDate(from) || !validDate(to)) throw new WorkBoardQueryError("from/to 必须是有效的 YYYY-MM-DD 本地日期");
+  if (from > to) throw new WorkBoardQueryError("from 不能晚于 to");
+  const engineText = textOf(source.engine) ?? "all";
+  if (!ENGINES.includes(engineText as WorkBoardEngineFilter)) throw new WorkBoardQueryError("engine 必须是 all / agent2api / magpie 之一");
+  return { grain: grainText as WorkBoardHistoryGrain, from, to, engine: engineText as "all" | WorkBoardEngine, model: boundedText(source.model, "model") };
+}
 
 function textOf(value: unknown): string | null {
   if (value === undefined || value === null) return null;
@@ -123,12 +169,14 @@ export function parseWorkBoardQuery(raw: Record<string, unknown> | undefined | n
 
   const hoursRaw = textOf(source.hours);
   let hours: WorkBoardWindow = 24;
-  if (hoursRaw !== null && hoursRaw.trim() !== "") {
+  if (hoursRaw?.trim() === "today") {
+    hours = "today";
+  } else if (hoursRaw !== null && hoursRaw.trim() !== "") {
     const parsed = integerOf(hoursRaw);
-    if (parsed === null || !WINDOWS.includes(parsed as WorkBoardWindow)) {
-      throw new WorkBoardQueryError(`hours 必须是 ${WINDOWS.join(" / ")} 之一`);
+    if (parsed === null || !WINDOWS.includes(parsed as 1 | 24 | 168)) {
+      throw new WorkBoardQueryError(`hours 必须是 today / ${WINDOWS.join(" / ")} 之一`);
     }
-    hours = parsed as WorkBoardWindow;
+    hours = parsed as 1 | 24 | 168;
   }
 
   const engineRaw = textOf(source.engine);
@@ -368,7 +416,15 @@ function liveVisible(row: WorkBoardRequest, query: WorkBoardQuery): boolean {
 
 // ── 采集 ────────────────────────────────────────────────────────────────────
 
-interface Agent2ApiAggregate {
+interface UsageAggregate {
+  inputTokens: number | null;
+  cacheReadTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
+  measuredUsageRequests: number;
+}
+
+interface Agent2ApiAggregate extends UsageAggregate {
   requests: number;
   errors: number;
   successes: number;
@@ -380,7 +436,7 @@ interface Agent2ApiAggregate {
   genMs: number;
 }
 
-interface GatewayAggregate {
+interface GatewayAggregate extends UsageAggregate {
   requests: number;
   errors: number;
   successes: number;
@@ -388,7 +444,15 @@ interface GatewayAggregate {
   msCount: number;
 }
 
+const EMPTY_USAGE: UsageAggregate = {
+  inputTokens: null,
+  cacheReadTokens: null,
+  outputTokens: null,
+  totalTokens: null,
+  measuredUsageRequests: 0,
+};
 const EMPTY_A2A: Agent2ApiAggregate = {
+  ...EMPTY_USAGE,
   requests: 0,
   errors: 0,
   successes: 0,
@@ -399,10 +463,14 @@ const EMPTY_A2A: Agent2ApiAggregate = {
   genTokens: 0,
   genMs: 0,
 };
+const EMPTY_GW: GatewayAggregate = { ...EMPTY_USAGE, requests: 0, errors: 0, successes: 0, msSum: 0, msCount: 0 };
 
-const EMPTY_GW: GatewayAggregate = { requests: 0, errors: 0, successes: 0, msSum: 0, msCount: 0 };
+function hasColumn(db: DatabaseSync, table: string, column: string): boolean {
+  return (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some((row) => row.name === column);
+}
 
 function readAgent2ApiAggregate(db: DatabaseSync, scope: Scope): Agent2ApiAggregate {
+  const cacheSql = hasColumn(db, "requests", "cache_read_tokens") ? "cache_read_tokens" : "NULL";
   const sql =
     "SELECT COUNT(*) AS requests, " +
     `SUM(CASE WHEN ${SQL_ERROR} THEN 1 ELSE 0 END) AS errors, ` +
@@ -412,10 +480,15 @@ function readAgent2ApiAggregate(db: DatabaseSync, scope: Scope): Agent2ApiAggreg
     "SUM(CASE WHEN first_response_ms > 0 THEN first_response_ms ELSE 0 END) AS ttft_sum, " +
     "SUM(CASE WHEN first_response_ms > 0 THEN 1 ELSE 0 END) AS ttft_count, " +
     `SUM(CASE WHEN ${SQL_GEN} THEN completion_tokens ELSE 0 END) AS gen_tokens, ` +
-    `SUM(CASE WHEN ${SQL_GEN} THEN duration_ms - first_response_ms ELSE 0 END) AS gen_ms ` +
+    `SUM(CASE WHEN ${SQL_GEN} THEN duration_ms - first_response_ms ELSE 0 END) AS gen_ms, ` +
+    `SUM(CASE WHEN prompt_tokens IS NOT NULL THEN MAX(0, prompt_tokens - COALESCE(${cacheSql}, 0)) END) AS input_tokens, ` +
+    `SUM(${cacheSql}) AS cache_tokens, SUM(completion_tokens) AS output_tokens, ` +
+    "SUM(total_tokens) AS total_tokens, " +
+    `SUM(CASE WHEN CAST(status AS INTEGER) >= 200 AND CAST(status AS INTEGER) < 400 AND (error IS NULL OR error = '') AND (COALESCE(prompt_tokens, 0) > 0 OR COALESCE(completion_tokens, 0) > 0 OR COALESCE(total_tokens, 0) > 0 OR COALESCE(${cacheSql}, 0) > 0) THEN 1 ELSE 0 END) AS usage_requests ` +
     `FROM requests WHERE ${scope.where.join(" AND ")}`;
   const row = db.prepare(sql).get(...scope.params) as Record<string, unknown> | undefined;
   if (!row) return { ...EMPTY_A2A };
+  const measuredUsageRequests = numberOrNull(row.usage_requests) ?? 0;
   return {
     requests: numberOrNull(row.requests) ?? 0,
     errors: numberOrNull(row.errors) ?? 0,
@@ -426,6 +499,11 @@ function readAgent2ApiAggregate(db: DatabaseSync, scope: Scope): Agent2ApiAggreg
     ttftCount: numberOrNull(row.ttft_count) ?? 0,
     genTokens: numberOrNull(row.gen_tokens) ?? 0,
     genMs: numberOrNull(row.gen_ms) ?? 0,
+    inputTokens: measuredUsageRequests ? numberOrNull(row.input_tokens) : null,
+    cacheReadTokens: hasColumn(db, "requests", "cache_read_tokens") ? numberOrNull(row.cache_tokens) : null,
+    outputTokens: measuredUsageRequests ? numberOrNull(row.output_tokens) : null,
+    totalTokens: measuredUsageRequests ? numberOrNull(row.total_tokens) : null,
+    measuredUsageRequests,
   };
 }
 
@@ -452,21 +530,34 @@ function countGatewayRows(db: DatabaseSync, scope: Scope, status: WorkBoardStatu
 }
 
 function readGatewayAggregate(db: DatabaseSync, scope: Scope): GatewayAggregate {
+  const inputColumn = hasColumn(db, "gateway_requests", "input_tokens") ? "input_tokens" : "NULL";
+  const cacheColumn = hasColumn(db, "gateway_requests", "cache_read_tokens") ? "cache_read_tokens" : "NULL";
+  const outputColumn = hasColumn(db, "gateway_requests", "output_tokens") ? "output_tokens" : "NULL";
+  const totalColumn = hasColumn(db, "gateway_requests", "total_tokens") ? "total_tokens" : "NULL";
   const sql =
     "SELECT COUNT(*) AS requests, " +
     "SUM(CASE WHEN CAST(status AS INTEGER) >= 400 THEN 1 ELSE 0 END) AS errors, " +
     "SUM(CASE WHEN CAST(status AS INTEGER) >= 200 AND CAST(status AS INTEGER) < 400 THEN 1 ELSE 0 END) AS successes, " +
     "SUM(CASE WHEN ms > 0 THEN ms ELSE 0 END) AS ms_sum, " +
-    "SUM(CASE WHEN ms > 0 THEN 1 ELSE 0 END) AS ms_count " +
+    "SUM(CASE WHEN ms > 0 THEN 1 ELSE 0 END) AS ms_count, " +
+    `SUM(${inputColumn}) AS input_tokens, SUM(${cacheColumn}) AS cache_tokens, ` +
+    `SUM(${outputColumn}) AS output_tokens, SUM(${totalColumn}) AS total_tokens, ` +
+    `SUM(CASE WHEN CAST(status AS INTEGER) >= 200 AND CAST(status AS INTEGER) < 400 AND (COALESCE(${inputColumn}, 0) > 0 OR COALESCE(${outputColumn}, 0) > 0 OR COALESCE(${totalColumn}, 0) > 0 OR COALESCE(${cacheColumn}, 0) > 0) THEN 1 ELSE 0 END) AS usage_requests ` +
     `FROM gateway_requests WHERE ${scope.where.join(" AND ")}`;
   const row = db.prepare(sql).get(...scope.params) as Record<string, unknown> | undefined;
   if (!row) return { ...EMPTY_GW };
+  const measuredUsageRequests = numberOrNull(row.usage_requests) ?? 0;
   return {
     requests: numberOrNull(row.requests) ?? 0,
     errors: numberOrNull(row.errors) ?? 0,
     successes: numberOrNull(row.successes) ?? 0,
     msSum: numberOrNull(row.ms_sum) ?? 0,
     msCount: numberOrNull(row.ms_count) ?? 0,
+    inputTokens: measuredUsageRequests ? numberOrNull(row.input_tokens) : null,
+    cacheReadTokens: hasColumn(db, "gateway_requests", "cache_read_tokens") ? numberOrNull(row.cache_tokens) : null,
+    outputTokens: measuredUsageRequests ? numberOrNull(row.output_tokens) : null,
+    totalTokens: measuredUsageRequests ? numberOrNull(row.total_tokens) : null,
+    measuredUsageRequests,
   };
 }
 
@@ -477,9 +568,10 @@ function readAgent2ApiRows(
   take: number,
 ): Row[] {
   const clause = statusClause(status, "agent2api");
+  const cacheColumn = hasColumn(db, "requests", "cache_read_tokens") ? "cache_read_tokens" : "NULL";
   const sql =
     "SELECT row_id, id, ts, model, client_model, upstream_model, account_id, account_name, provider, " +
-    "status, duration_ms, first_response_ms, attempts, error, prompt_tokens, completion_tokens, total_tokens " +
+    `status, duration_ms, first_response_ms, attempts, error, prompt_tokens, ${cacheColumn} AS cache_read_tokens, completion_tokens, total_tokens ` +
     `FROM requests WHERE ${scope.where.join(" AND ")} AND ${clause.sql} ` +
     "ORDER BY ts DESC, row_id DESC LIMIT ?";
   const rows = db.prepare(sql).all(...scope.params, ...clause.params, take) as Array<
@@ -519,7 +611,10 @@ function readAgent2ApiRows(
         state: classifyRequest(rowStatus, typeof row.error === "string" ? row.error.trim() || null : null),
         ms: durationMs !== null && durationMs > 0 ? durationMs : null,
         ttftMs: firstResponseMs !== null && firstResponseMs > 0 ? firstResponseMs : null,
-        inputTokens: numberOrNull(row.prompt_tokens),
+        inputTokens: numberOrNull(row.prompt_tokens) === null
+          ? null
+          : Math.max(0, (numberOrNull(row.prompt_tokens) ?? 0) - (numberOrNull(row.cache_read_tokens) ?? 0)),
+        cacheReadTokens: numberOrNull(row.cache_read_tokens),
         outputTokens: completionTokens,
         totalTokens: numberOrNull(row.total_tokens),
         tokensPerSecond:
@@ -547,8 +642,12 @@ function readGatewayRows(
   take: number,
 ): Row[] {
   const clause = statusClause(status, "gateway");
+  const inputColumn = hasColumn(db, "gateway_requests", "input_tokens") ? "input_tokens" : "NULL";
+  const cacheColumn = hasColumn(db, "gateway_requests", "cache_read_tokens") ? "cache_read_tokens" : "NULL";
+  const outputColumn = hasColumn(db, "gateway_requests", "output_tokens") ? "output_tokens" : "NULL";
+  const totalColumn = hasColumn(db, "gateway_requests", "total_tokens") ? "total_tokens" : "NULL";
   const sql =
-    "SELECT id, ts, engine, model, status, ms, stream " +
+    `SELECT id, ts, engine, model, status, ms, stream, ${inputColumn} AS input_tokens, ${cacheColumn} AS cache_read_tokens, ${outputColumn} AS output_tokens, ${totalColumn} AS total_tokens ` +
     `FROM gateway_requests WHERE ${scope.where.join(" AND ")} AND ${clause.sql} ` +
     "ORDER BY ts DESC, id DESC LIMIT ?";
   const rows = db.prepare(sql).all(...scope.params, ...clause.params, take) as Array<
@@ -578,9 +677,10 @@ function readGatewayRows(
         state: classifyRequest(rowStatus, null),
         ms: ms !== null && ms > 0 ? ms : null,
         ttftMs: null,
-        inputTokens: null,
-        outputTokens: null,
-        totalTokens: null,
+        inputTokens: numberOrNull(row.input_tokens),
+        cacheReadTokens: numberOrNull(row.cache_read_tokens),
+        outputTokens: numberOrNull(row.output_tokens),
+        totalTokens: numberOrNull(row.total_tokens),
         tokensPerSecond: null,
         attempts: null,
         error: null,
@@ -806,6 +906,11 @@ function speed(genTokens: number, genMs: number): number | null {
   return (genTokens / genMs) * 1000;
 }
 
+function sumMeasured(left: number | null, right: number | null): number | null {
+  if (left === null && right === null) return null;
+  return (left ?? 0) + (right ?? 0);
+}
+
 /** 从模型名里取 provider 前缀（Magpie 的 xingchi/gpt-6.1-sol → xingchi）。 */
 function providerOfModel(model: string): string {
   const slash = model.indexOf("/");
@@ -869,7 +974,9 @@ export async function buildWorkBoardSnapshot(
   const notes: string[] = [];
   const now = deps.now ? deps.now() : Date.now();
   const until = now;
-  const since = now - query.hours * 60 * 60 * 1000;
+  const localTodayStart = new Date(now);
+  localTodayStart.setHours(0, 0, 0, 0);
+  const since = query.hours === "today" ? localTodayStart.getTime() : now - query.hours * 60 * 60 * 1000;
 
   const a2aScope = scopeForAgent2Api(query, since, until);
   const gwScope = scopeForGateway(query, since, until);
@@ -962,6 +1069,13 @@ export async function buildWorkBoardSnapshot(
       ),
       avgTtftMs: average(a2aAggregate.ttftSum, a2aAggregate.ttftCount),
       tokensPerSecond: speed(a2aAggregate.genTokens, a2aAggregate.genMs),
+      inputTokens: sumMeasured(a2aAggregate.inputTokens, gwAggregate.inputTokens),
+      cacheReadTokens: sumMeasured(a2aAggregate.cacheReadTokens, gwAggregate.cacheReadTokens),
+      outputTokens: sumMeasured(a2aAggregate.outputTokens, gwAggregate.outputTokens),
+      totalTokens: sumMeasured(a2aAggregate.totalTokens, gwAggregate.totalTokens),
+      measuredUsageRequests: a2aAggregate.measuredUsageRequests + gwAggregate.measuredUsageRequests + liveScopedRows.filter((row) => row.totalTokens !== null).length,
+      missingUsageRequests: Math.max(0, a2aAggregate.requests + gwAggregate.requests - a2aAggregate.measuredUsageRequests - gwAggregate.measuredUsageRequests),
+      successes: a2aAggregate.successes + gwAggregate.successes,
       active: liveScopedRows.length,
     };
 
@@ -1304,6 +1418,29 @@ export function createWorkBoardDeps(service: PlatformService): WorkBoardDeps {
  * model、status(all|success|error|active)、limit(默认 50，上限 100)、offset。
  */
 export function registerWorkboardRoutes(app: FastifyInstance, service: PlatformService): void {
+  app.get("/api/workboard/history", async (request, reply) => {
+    try {
+      const query = parseWorkBoardHistoryQuery(request.query as Record<string, unknown> | undefined);
+      const dataDir = service.config.dataDir;
+      return await buildWorkBoardHistory(dataDir, query, async () => {
+        const dailyDays = service.store.listUsageDaily("magpie", 7_500);
+        return dailyDays.filter((row) => row.date >= query.from && row.date <= query.to).map((row) => ({
+          date: row.date,
+          engine: row.engine,
+          requests: row.requests,
+          successes: row.successes,
+          tokens: row.tokens,
+          cacheHitTokens: row.cacheHitTokens,
+        }));
+      });
+    } catch (error) {
+      if (error instanceof WorkBoardQueryError) return reply.code(400).send({ error: error.message });
+      if (error instanceof Error && /必须|不能晚于|最多查询|只能查询|不是有效日期/.test(error.message)) {
+        return reply.code(400).send({ error: error.message });
+      }
+      throw error;
+    }
+  });
   // Completion notifications contain only metadata, never prompt/key/generated text.
   // Historical snapshots remain authoritative for measured token usage.
   app.get("/api/workboard/live/stream", async (request, reply) => {

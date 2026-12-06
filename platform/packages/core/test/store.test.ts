@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -11,6 +12,26 @@ function tempStore(): { store: Store; path: string } {
   const store = new Store(join(dir, "test.db"));
   return { store, path: dir };
 }
+
+test("store migrates legacy gateway_requests columns and persists measured token usage", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hub-legacy-gateway-"));
+  const path = join(dir, "legacy.db");
+  const legacy = new DatabaseSync(path);
+  legacy.exec("CREATE TABLE gateway_requests (id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, token_id TEXT, engine TEXT NOT NULL, model TEXT NOT NULL, status INTEGER NOT NULL, ms INTEGER NOT NULL, stream INTEGER NOT NULL);");
+  legacy.prepare("INSERT INTO gateway_requests(ts, token_id, engine, model, status, ms, stream) VALUES (?, ?, ?, ?, ?, ?, ?)").run(Date.now(), null, "magpie", "legacy", 200, 1, 1);
+  legacy.close();
+  const store = new Store(path);
+  try {
+    const columns = (store.db.prepare("PRAGMA table_info(gateway_requests)").all() as Array<{ name: string }>).map((row) => row.name);
+    for (const name of ["input_tokens", "cache_read_tokens", "output_tokens", "total_tokens"]) assert.ok(columns.includes(name));
+    store.recordGatewayRequest({ ts: Date.now(), tokenId: null, engine: "magpie", model: "measured", status: 200, ms: 2, stream: true, inputTokens: 100, cacheReadTokens: 25, outputTokens: 20, totalTokens: 120 });
+    const row = store.db.prepare("SELECT input_tokens, cache_read_tokens, output_tokens, total_tokens FROM gateway_requests WHERE model = 'measured'").get() as Record<string, number>;
+    assert.deepEqual({ ...row }, { input_tokens: 100, cache_read_tokens: 25, output_tokens: 20, total_tokens: 120 });
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("SecretBox round-trips and rejects a wrong key", () => {
   const box = SecretBox.load("/tmp/hub-crypto-test");
@@ -95,6 +116,27 @@ test("accounts and usage snapshots are replace-safe", () => {
     const usage = store.listUsageDaily("agent2api");
     assert.equal(usage.length, 1);
     assert.equal(usage[0]?.requests, 12);
+  } finally {
+    store.close();
+    rmSync(path, { recursive: true, force: true });
+  }
+});
+
+test("Bivia key pool stores encrypted envelopes and rotates least-used enabled keys", () => {
+  const { store, path } = tempStore();
+  try {
+    const first = store.addBiviaKey({ label: "Bivia #1", masked: "first...key", envelope: "enc:first" });
+    const second = store.addBiviaKey({ label: "Bivia #2", masked: "second...key", envelope: "enc:second" });
+    assert.equal(store.listBiviaKeys().length, 2);
+    assert.equal(store.pickBiviaKey()?.id, first.id);
+    store.noteBiviaKeyUse(first.id, true);
+    assert.equal(store.pickBiviaKey()?.id, second.id);
+    store.noteBiviaKeyUse(second.id, false);
+    assert.equal(store.listBiviaKeys().find((key) => key.id === second.id)?.failures, 1);
+    store.setBiviaKeyEnabled(first.id, false);
+    assert.equal(store.pickBiviaKey()?.id, second.id);
+    store.removeBiviaKey(second.id);
+    assert.deepEqual(store.listBiviaKeys().map((key) => key.id), [first.id]);
   } finally {
     store.close();
     rmSync(path, { recursive: true, force: true });

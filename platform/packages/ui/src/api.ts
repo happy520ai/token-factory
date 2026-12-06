@@ -1,3 +1,5 @@
+import { arenaSafeError } from "./arena-support.js";
+
 export interface EngineStatus {
   id: string;
   title: string;
@@ -74,6 +76,43 @@ export interface UsageDay {
   cacheHitTokens: number;
 }
 
+/** One model's consumption in the selected window. */
+export interface ModelUsageRow {
+  engines: string[];
+  model: string;
+  name: string;
+  provider?: string;
+  calls: number;
+  errors: number;
+  inputTokens: number;
+  cacheReadTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  cost: number | null;
+  unpricedCalls: number;
+  share: number;
+  cacheRate: number;
+}
+
+export interface ModelUsageSnapshot {
+  windowDays: number;
+  generatedAt: number;
+  totals: {
+    calls: number;
+    errors: number;
+    inputTokens: number;
+    cacheReadTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+    cost: number;
+    unpricedCalls: number;
+    models: number;
+  };
+  rows: ModelUsageRow[];
+  daily: Array<{ date: string; magpie: UsageDay | null; agent2api: UsageDay | null }>;
+  notes: string[];
+}
+
 export interface QuotaWindow {
   name: string;
   used?: number;
@@ -104,6 +143,20 @@ export interface QuotaSnapshot {
   items: QuotaRecord[];
 }
 
+export interface SnowManagedAccount {
+  userId: number;
+  label: string;
+  hasAccessToken: boolean;
+  providerId: string | null;
+  engineAccountId: string | null;
+  checkinStatus?: "pending" | "checked_in" | "claimed" | "error";
+  checkedInToday?: boolean;
+  checkinDate?: string | null;
+  checkedAt?: number | null;
+  lastError?: string | null;
+  createdAt?: number;
+}
+
 export interface CustomProvider {
   id: string;
   name: string;
@@ -132,6 +185,16 @@ export interface CatalogModel {
   /** Selectable levels, normalised across engines (low/medium/high/xhigh/max…). */
   reasoningLevels?: string[];
   reasoningSource?: string;
+  /** Model class: chat / image / video / audio. */
+  kind?: string;
+  /** Modalities the model accepts. */
+  inputModalities?: string[];
+  /** Modalities the model produces — this is what says if it draws or films. */
+  outputModalities?: string[];
+  /** Can be asked to draw from a prompt (`/v1/images/generations`). */
+  supportsImageGeneration?: boolean;
+  /** Accepts reference images and redraws them (`/v1/images/edits`). */
+  supportsImageEditing?: boolean;
 }
 
 export interface ModelMapping {
@@ -145,6 +208,46 @@ export interface ModelMapping {
   reasoning?: string | null;
 }
 
+/** CCode 官方 CLI 托管终端：一条会话的摘要（服务端直接返回该对象）。 */
+export interface CCodeSessionSummary {
+  id: string;
+  title: string;
+  status: "running" | "exited";
+  createdAt: number;
+  lastActivityAt: number;
+  exitCode: number | null;
+  cols: number;
+  rows: number;
+}
+
+/** GET /api/ccode/status：官方 CLI 与托管账号就绪状态 + 当前用户会话列表。 */
+export interface CCodeStatus {
+  version: string;
+  model: string;
+  installed: boolean;
+  terminalInstalled: boolean;
+  configured: boolean;
+  managedAccount: { id: string; label: string } | null;
+  ready: boolean;
+  issues: string[];
+  home: string;
+  workspace: string;
+  sessions: CCodeSessionSummary[];
+  limits: { maxSessions: number; idleMinutes: number };
+}
+
+/** 终端 WebSocket 服务端 → 客户端事件（replay 以后续 output 消息下发）。 */
+export type CCodeServerEvent =
+  | { type: "ready"; session: CCodeSessionSummary }
+  | { type: "output"; data: string }
+  | { type: "exit"; exitCode: number | null }
+  | { type: "error"; message: string };
+
+/** 终端 WebSocket 客户端 → 服务端消息。 */
+export type CCodeClientMessage =
+  | { type: "input"; data: string }
+  | { type: "resize"; cols: number; rows: number };
+
 export interface OnboardOAuthStart {
   authUrl?: string;
   url?: string;
@@ -157,6 +260,52 @@ export interface OnboardOAuthStatus {
   pending: boolean;
   session?: { accountUid?: string; nickname?: string | null };
   error?: string;
+}
+
+/** 每日自动签到状态；旧版本服务可能不返回该字段。 */
+export interface QuworkDailyCheckin {
+  status: "pending" | "claimed" | "wechat_required" | "unavailable" | "error";
+  lastCheckedAt: number | null;
+  lastClaimedAt: number | null;
+  nextAttemptAt: number | null;
+  points: number | null;
+  consecutiveDays: number | null;
+  lastError: string | null;
+}
+
+export interface QuworkManagedRecord {
+  id: string;
+  alias: string;
+  userId: string;
+  enabled: boolean;
+  hasSession: boolean;
+  needsLogin: boolean;
+  accessTokenExpiresAt: number | null;
+  lastRefreshAt: number | null;
+  lastSyncAt: number | null;
+  lastError: string | null;
+  refreshCount: number;
+  syncCount: number;
+  pendingSync: boolean;
+  nextAttemptAt: number | null;
+  /** 旧服务不返回签到状态，面板按「等待首次检查」展示。 */
+  dailyCheckin?: QuworkDailyCheckin;
+}
+
+export interface QuworkCaptchaConfig {
+  enabled: boolean;
+  region: string;
+  prefix: string;
+  sceneId: string;
+}
+
+export interface QuworkImportResult {
+  providerId: string;
+  accountId: string;
+  created: boolean;
+  accountCreated: boolean;
+  tokenSynced: boolean;
+  alias?: string;
 }
 
 export interface BenefitItem {
@@ -181,6 +330,48 @@ export interface BenefitItem {
 export interface BenefitsSnapshot {
   items: BenefitItem[];
   syncedAt: number | null;
+  syncError: string | null;
+}
+
+/** 一次生图的结果：图已落盘，`url` 用来在面板里预览。 */
+export interface ImageGenResult {
+  ok: boolean;
+  /** 落盘后的绝对路径。 */
+  path: string;
+  /** 落盘文件名。 */
+  fileName: string;
+  /** 图片字节数。 */
+  bytes: number;
+  /** 上游回传的尺寸（如 1024x1024）。 */
+  size?: string;
+  /** 上游回传的模型名。 */
+  model?: string;
+  /** 控制台取图地址（`/api/image/files/<name>`）。 */
+  url: string;
+}
+
+/** AI Horde 托管配置：Key 加密存服务端，面板只拿掩码不拿明文。 */
+export interface HordeConfig {
+  configured: boolean;
+  keyMasked: string | null;
+}
+
+/** AI Horde 异步任务状态。 */
+export type HordeJobState = "queued" | "processing" | "completed" | "failed" | "cancelled";
+
+/** AI Horde 任务快照：提交（202）/ 轮询 / 取消共用同一形状。 */
+export interface HordeJobSnapshot {
+  id: string;
+  state: HordeJobState;
+  model: string;
+  size: string;
+  /** 排队位置（queued 时服务端尽力返回）。 */
+  queue_position?: number;
+  /** 预计等待秒数（queued 时服务端尽力返回）。 */
+  wait_time?: number;
+  error?: string;
+  /** completed 时返回，与同步生图结果同形状（图已由服务端落盘）。 */
+  result?: ImageGenResult;
 }
 
 /** AIHOT「Token 羊毛」条目。 */
@@ -211,23 +402,72 @@ export interface AihotDeal {
   expired: boolean;
   /** 引擎是否支持该 provider（决定能否一键接入） */
   onboardable: boolean;
+  /** 已经落在哪个引擎 */
+  engine: "agent2api" | "magpie" | null;
+  /** 聚合来源（aihot / freellm / …） */
+  source: string;
+  sourceName: string;
+  baseUrl: string;
+  apiKeyUrl: string;
+  fetchedAt: number;
+  /** 注册表补出的元数据（有 baseUrl 就能接） */
+  registry: {
+    slug: string;
+    name: string;
+    baseUrl: string;
+    apiKeyUrl: string;
+    protocols: string[];
+    engineHint: string;
+  } | null;
+  connectable: boolean;
+  /** 今日签到状态（引擎按 provider 聚合） */
+  checkin: { done: number; total: number } | null;
 }
 
 export interface AihotSnapshot {
   items: AihotDeal[];
   syncedAt: number | null;
+  syncError: string | null;
+}
+
+export interface DealSourceStatus {
+  id: string;
+  name: string;
+  homepage: string;
+  ok: boolean;
+  count: number;
+  error: string | null;
+  at: number;
+}
+
+export interface DealsSnapshot {
+  items: AihotDeal[];
+  sources: DealSourceStatus[];
 }
 
 /** 引擎支持的 provider 及其接入方式。 */
 export interface OnboardCapability {
   providerId: string;
   label: string;
-  mode: "oauth" | "token";
+  mode: "oauth" | "token" | "sms" | "browser";
   count: number;
 }
 
+export interface WebLoginSession {
+  id: string;
+  providerId: string;
+  label: string;
+  status: "starting" | "pending" | "verifying" | "complete" | "cancelled" | "expired" | "error";
+  expiresAt: number;
+  viewport: { width: number; height: number };
+  hostname?: string;
+  accountId?: string;
+  error?: string;
+  syncPending?: boolean;
+}
+
 export interface OnboardStart {
-  mode: "oauth" | "token";
+  mode: "oauth" | "token" | "sms" | "browser";
   providerId: string;
   label: string;
   authUrl?: string;
@@ -384,25 +624,55 @@ export interface UsageChangeItem {
   error?: string;
 }
 
+export interface RoutingAccountAssessment {
+  accountId: string;
+  accountName: string;
+  state: "pass" | "unverified" | "degraded";
+  reasons: string[];
+  samples: number;
+  successRate: number | null;
+  avgFirstResponseMs: number | null;
+  tokensPerSecond: number | null;
+}
+
 export interface RoutingPolicyModel {
   model: string;
   strategy: "order" | "rotate";
   providers: string[];
   excluded: number;
   expiring: number;
+  guarded?: number;
+  unverified?: number;
+  assessments?: RoutingAccountAssessment[];
+  /** 该模型由手动优先账号承载时返回账号 ID；旧服务可能缺省。 */
+  preferredAccountId?: string | null;
 }
 
 export interface RoutingPolicySnapshot {
   enabled: boolean;
   expiryDays: number;
   intervalMs: number;
-  mode: "expiry" | "spread" | "idle" | "error";
+  mode: "expiry" | "spread" | "idle" | "error" | "manual";
+  /** 手动优先的单个全局 Agent2API 账号；null = 自动策略（取消优先）。 */
+  preferredAccountId: string | null;
   running: boolean;
   lastRunAt: number | null;
   lastError: string | null;
   updatedAt: number | null;
   expiring: Array<{ id: string; name: string; provider: string; expiresAt: number }>;
   models: RoutingPolicyModel[];
+  scopeSize?: number;
+  queueFailed?: number;
+  creditWarnings?: Array<{ accountId: string; accountName: string; reason: string }>;
+  performance?: {
+    windowMs: number;
+    minSamples: number;
+    minSuccessRate: number;
+    maxFirstResponseMs: number;
+    minTokensPerSecond: number;
+    available: boolean;
+    note: string | null;
+  };
 }
 
 export interface RecommendedAccount {
@@ -432,6 +702,143 @@ export interface RecommendationsSnapshot {
   items: RecommendedModel[];
   expiringAccounts: number;
   note: string;
+}
+
+export type MeshAccountStatus =
+  | "ok"
+  | "expiring"
+  | "idle"
+  | "empty"
+  | "disabled"
+  | "degraded"
+  | "throttled"
+  | "unknown";
+
+export interface MeshAccountRow {
+  id: string;
+  engine: "agent2api" | "magpie";
+  provider: string;
+  name: string;
+  enabled: boolean;
+  priority: number | null;
+  remaining: number | null;
+  soonestExpiry: number | null;
+  lastUsedAt: number | null;
+  requests: number;
+  errors: number;
+  credentialErrors: number;
+  capacityErrors: number;
+  successRate: number | null;
+  modelCount: number;
+  status: MeshAccountStatus;
+  flags: string[];
+}
+
+export interface MeshModelCell {
+  accountId: string;
+  name: string;
+  provider: string;
+  state: string;
+  blocked: boolean;
+  remaining: number | null;
+  expiry: number | null;
+}
+
+export interface MeshModelRow {
+  model: string;
+  available: number;
+  blocked: number;
+  accounts: MeshModelCell[];
+}
+
+export type MeshActionKind = "enable" | "disable" | "priority" | "checkin" | "refresh";
+
+export interface MeshAction {
+  id: string;
+  kind: MeshActionKind;
+  accountId: string;
+  accountName: string;
+  provider: string;
+  current: string;
+  proposed: string;
+  reason: string;
+  severity: "info" | "warn" | "critical";
+}
+
+export interface MeshSummary {
+  accounts: number;
+  enabled: number;
+  disabled: number;
+  expiring: number;
+  idle: number;
+  empty: number;
+  degraded: number;
+  models: number;
+  actions: number;
+}
+
+export interface MeshSnapshot {
+  generatedAt: number;
+  options: { usageDays: number; expiryWarnDays: number; idleDays: number; maxModels: number };
+  summary: MeshSummary;
+  accounts: MeshAccountRow[];
+  models: MeshModelRow[];
+  actions: MeshAction[];
+  notes: string[];
+}
+
+export interface MeshManufactureProvider {
+  id: string;
+  label: string;
+  accounts: number;
+  done: number;
+  pending: number;
+}
+
+export interface MeshManufacture {
+  generatedAt: number;
+  autoCheckin: boolean | null;
+  running: boolean | null;
+  providers: MeshManufactureProvider[];
+  todayDone: number;
+  todayEligible: number;
+  note: string;
+  unconnectedBenefits?: number | null;
+}
+
+/** 一轮模型目录同步的台账行（`catalog-sync.ts` 的 CatalogSyncProviderRow）。 */
+export interface CatalogSyncProviderRow {
+  provider: string;
+  label: string;
+  status: "refreshed" | "skipped" | "failed" | "unknown";
+  message: string;
+  count: number | null;
+  accountId: string | null;
+}
+
+/** 冷账号唤醒的一行结果。 */
+export interface CatalogSyncRevivalRow {
+  provider: string;
+  label: string;
+  accountId: string;
+  accountName: string;
+  outcome: "revived" | "reverted" | "no-candidate" | "no-model" | "unavailable";
+  model: string | null;
+  detail: string;
+  category?: "ok" | "credential" | "egress" | "upstream" | "unknown";
+}
+
+export interface CatalogSyncReport {
+  at: number;
+  durationMs: number;
+  refreshed: number;
+  skipped: number;
+  failed: number;
+  models: number;
+  providers: CatalogSyncProviderRow[];
+  gaps: string[];
+  revival: CatalogSyncRevivalRow[];
+  error: string | null;
 }
 
 export interface MagpieState {
@@ -476,6 +883,247 @@ export interface GatewayDebugEntry extends GatewayDebugListItem {
   responseBody: string;
 }
 
+/** 直连语音提供商（Rime）。密钥由控制面加密托管，不经过引擎。 */
+export interface VoiceKeyRecord {
+  id: string;
+  providerId: string;
+  label: string;
+  masked: string;
+  enabled: boolean;
+  createdAt: number;
+  lastUsedAt: number | null;
+  lastFailureAt: number | null;
+  uses: number;
+  failures: number;
+}
+
+export interface VoiceProviderRecord {
+  id: string;
+  name: string;
+  protocol: string;
+  enabled: boolean;
+  createdAt: number;
+  keyCount: number;
+  keys: VoiceKeyRecord[];
+}
+
+export interface VoiceProtocolModel {
+  id: string;
+  label: string;
+  languages: string[];
+  maxChars: number;
+}
+
+export interface VoiceProtocolDescriptor {
+  id: string;
+  label: string;
+  stt: boolean;
+  sttLanguages: string[];
+  models: VoiceProtocolModel[];
+}
+
+export interface VoiceCatalogSummary {
+  models: number;
+  voices: number;
+  languages: string[];
+}
+
+export interface VoiceProvidersResponse {
+  providers: VoiceProviderRecord[];
+  protocols: VoiceProtocolDescriptor[];
+  catalog: VoiceCatalogSummary | null;
+}
+
+export interface BiviaKeyRecord {
+  id: string;
+  label: string;
+  masked: string;
+  enabled: boolean;
+  createdAt: number;
+  lastUsedAt: number | null;
+  lastFailureAt: number | null;
+  uses: number;
+  failures: number;
+}
+
+export interface BiviaKeysResponse {
+  keys: BiviaKeyRecord[];
+  baseUrl: string;
+  endpoints: string[];
+}
+
+/** 工作看板的引擎口径。 */
+export type WorkBoardEngine = "agent2api" | "magpie";
+
+/** 看板统计窗口；today 使用本地日历日。 */
+export type WorkBoardWindow = 1 | 24 | 168 | "today";
+export type WorkBoardHistoryGrain = "hour" | "day" | "week" | "month" | "year";
+
+export interface WorkBoardHistoryPoint {
+  bucket: string;
+  requests: number;
+  successes: number;
+  errors: number;
+  inputTokens: number | null;
+  cacheReadTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
+  measuredUsageRequests: number;
+  missingUsageRequests: number;
+}
+
+export interface WorkBoardHistory {
+  grain: WorkBoardHistoryGrain;
+  from: string;
+  to: string;
+  generatedAt: number;
+  points: WorkBoardHistoryPoint[];
+  notes: string[];
+}
+
+/** 看板请求的状态筛选。 */
+export type WorkBoardStatusFilter = "all" | "success" | "error" | "active";
+
+/** 一条「账号 × 模型」供给关系。 */
+export interface WorkBoardSupply {
+  engine: WorkBoardEngine;
+  accountId: string;
+  accountName: string;
+  provider: string;
+  model: string;
+  enabled: boolean;
+  blocked: boolean;
+  state: string;
+  requests: number;
+  errors: number;
+  /** 0~1；无样本时为 null。 */
+  successRate: number | null;
+  avgMs: number | null;
+  /** 引擎上报的首个响应字节时间（TTFB），不是严格的 token 时间。 */
+  avgTtftMs: number | null;
+  tokensPerSecond: number | null;
+  outputTokens: number | null;
+  lastUsedAt: number | null;
+}
+
+/** 一条请求记录（不含 prompt / key / payload）。 */
+export interface WorkBoardRequest {
+  id: string | number;
+  source: "agent2api" | "gateway" | "live";
+  ts: number;
+  engine: "agent2api" | "magpie" | "unknown";
+  provider: string | null;
+  accountId: string | null;
+  accountName: string | null;
+  model: string;
+  upstreamModel: string | null;
+  status: number | null;
+  state: "active" | "success" | "error" | "unknown";
+  ms: number | null;
+  ttftMs: number | null;
+  inputTokens: number | null;
+  cacheReadTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
+  tokensPerSecond: number | null;
+  attempts: number | null;
+  error: string | null;
+  stream: boolean | null;
+}
+
+export interface WorkBoardSummary {
+  /** 接入账号总数（含窗口内零流量与停用账号）。 */
+  accounts: number;
+  /** 窗口内有供给的模型数。 */
+  models: number;
+  /** 窗口内产生过供给关系的账号数。 */
+  trafficAccounts: number;
+  requests: number;
+  errors: number;
+  /** 0~1；无样本时为 null。 */
+  successRate: number | null;
+  avgMs: number | null;
+  avgTtftMs: number | null;
+  tokensPerSecond: number | null;
+  inputTokens?: number | null;
+  cacheReadTokens?: number | null;
+  outputTokens?: number | null;
+  totalTokens?: number | null;
+  measuredUsageRequests?: number;
+  missingUsageRequests?: number;
+  successes?: number;
+  active: number;
+}
+
+export interface WorkBoardSnapshot {
+  generatedAt: number;
+  since: number;
+  until: number;
+  summary: WorkBoardSummary;
+  accounts: Array<MeshAccountRow & { lastUsedSource?: "agent2api" | "gateway" | null }>;
+  supplies: WorkBoardSupply[];
+  requests: { items: WorkBoardRequest[]; total: number; limit: number; offset: number };
+  notes: string[];
+}
+
+/** 手动添加网关模型时可选的账号目录。 */
+export interface WorkBoardCatalogModel {
+  id: string;
+  name?: string;
+  /** 该模型当前是否可被绑定。 */
+  available: boolean;
+  /** 不可绑定的原因（available=false 时说明）。 */
+  reason?: string;
+  /**
+   * 提供商自己的模型 id。带前缀的自定义提供商对外名不同（xiaotu-gpt-6.1-terra
+   * 对 gpt-6.1-terra）时才有；只有账号模型映射接口会填。
+   */
+  ownModel?: string;
+}
+
+export interface WorkBoardCatalogAccount {
+  id: string;
+  engine: WorkBoardEngine;
+  provider: string;
+  name: string;
+  enabled: boolean;
+  /**
+   * `account` = 可以精确绑定到该账号；
+   * `provider` = 只能落到该 provider 的 key 池（不是单 key 绑定）。
+   */
+  scope: "account" | "provider";
+  models: WorkBoardCatalogModel[];
+}
+
+export interface WorkBoardCatalog {
+  generatedAt: number;
+  accounts: WorkBoardCatalogAccount[];
+  notes: string[];
+}
+
+export interface WorkBoardGatewayCreateInput {
+  engine: WorkBoardEngine;
+  accountId: string;
+  /** 上游真实模型 id。 */
+  model: string;
+  /** 对外别名（客户端使用的名字）。 */
+  alias: string;
+}
+
+export interface WorkBoardGatewayCreateResult {
+  ok: boolean;
+  /** 最终对外暴露的 model id。 */
+  gatewayModel: string;
+  engine: WorkBoardEngine;
+  accountId: string;
+  model: string;
+  /** 实际生效的绑定语义，前端必须原样展示。 */
+  scope: "account" | "provider";
+  created: boolean;
+  message: string;
+  notes: string[];
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(path, {
     credentials: "same-origin",
@@ -487,6 +1135,49 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   return data;
 }
 
+/**
+ * Arena 走网关 Key 鉴权（Bearer / x-api-key），不是管理员登录 Cookie。
+ * 不复用 `request()`：不携带 same-origin cookie、不缓存凭据、不记录请求体。
+ * 只回显服务端安全错误文本，AbortSignal 交给调用方实现取消。
+ */
+async function arenaRequest<T>(path: string, platformToken: string, options: RequestInit = {}): Promise<T> {
+  const response = await fetch(path, {
+    credentials: "omit",
+    ...options,
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${platformToken}`,
+      "x-api-key": platformToken,
+      ...(options.headers ?? {}),
+    },
+  });
+  const data = (await response.json().catch(() => ({}))) as T;
+  if (!response.ok) throw new Error(arenaSafeError(data, response.status));
+  return data;
+}
+
+/** Arena 能力探测：仅由用户手动点击触发，需平台 Token；响应字段不强依赖。 */
+export function arenaCapabilities(platformToken: string, signal?: AbortSignal): Promise<unknown> {
+  return arenaRequest<unknown>("/gw/arena/capabilities", platformToken, signal ? { signal } : {});
+}
+
+/** Arena 双路评估：非流式，副作用必须经调用方每次显式授权。 */
+export function arenaEvaluate(body: Record<string, unknown>, platformToken: string, signal?: AbortSignal): Promise<unknown> {
+  return arenaRequest<unknown>("/gw/arena/evaluations", platformToken, {
+    method: "POST",
+    body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
+  });
+}
+
+/**
+ * Arena 浏览器中继状态：仅由用户手动点击触发，需同一个网关 Token。
+ * 返回体保持不透明；broker 契约为布尔字段 { connected, pending, submitted, expiresAt }。
+ */
+export function arenaBrowserRelayStatus(platformToken: string, signal?: AbortSignal): Promise<unknown> {
+  return arenaRequest<unknown>("/gw/arena/browser/status", platformToken, signal ? { signal } : {});
+}
+
 export const api = {
   login: (token: string) => request<{ ok: boolean }>("/api/login", { method: "POST", body: JSON.stringify({ token }) }),
   logout: () => request<{ ok: boolean }>("/api/logout", { method: "POST" }),
@@ -495,6 +1186,8 @@ export const api = {
   accounts: () => request<{ accounts: AccountRecord[] }>("/api/accounts"),
   quotas: () => request<{ magpie: QuotaSnapshot | null; agent2api: QuotaSnapshot | null }>("/api/quotas"),
   usage: () => request<{ daily: UsageDay[]; summaries: Record<string, unknown> }>("/api/usage"),
+  usageModels: (days: number, refresh = false) =>
+    request<ModelUsageSnapshot>(`/api/usage/models?days=${days}${refresh ? "&refresh=1" : ""}`),
   models: () => request<{ data: CatalogModel[] }>("/api/models"),
   tokens: () => request<{ tokens: TokenRecord[] }>("/api/tokens"),
   createToken: (name: string) =>
@@ -516,9 +1209,24 @@ export const api = {
   events: () => request<{ events: Array<{ ts: number; level: string; scope: string; message: string }> }>("/api/events"),
   routingPolicy: () => request<RoutingPolicySnapshot>("/api/routing-policy"),
   runRoutingPolicy: () => request<RoutingPolicySnapshot>("/api/routing-policy/run", { method: "POST" }),
+  /** 手动优先单个全局 Agent2API 账号（对其支持的模型优先）；null 取消优先、恢复自动策略。 */
+  preferRoutingAccount: (accountId: string | null) =>
+    request<RoutingPolicySnapshot>("/api/routing-policy/preferred-account", {
+      method: "POST",
+      body: JSON.stringify({ accountId }),
+    }),
   recommendations: () => request<RecommendationsSnapshot>("/api/recommendations"),
   refreshRecommendations: () =>
     request<RecommendationsSnapshot>("/api/recommendations/refresh", { method: "POST" }),
+  mesh: (refresh = false) => request<MeshSnapshot>(`/api/mesh${refresh ? "?refresh=1" : ""}`),
+  refreshMesh: () => request<MeshSnapshot>("/api/mesh/refresh", { method: "POST" }),
+  meshManufacture: (refresh = false) =>
+    request<MeshManufacture>(`/api/mesh/manufacture${refresh ? "?refresh=1" : ""}`),
+  applyMeshActions: (ids: string[]) =>
+    request<{ results: Array<{ id: string; ok: boolean; error?: string }> }>("/api/mesh/apply", {
+      method: "POST",
+      body: JSON.stringify({ ids }),
+    }),
 
   agent2apiProviders: () => request<{ providers: Agent2ApiProvider[] }>("/api/agent2api/providers"),
   customProviders: () => request<{ providers: CustomProvider[] }>("/api/agent2api/custom-providers"),
@@ -541,6 +1249,48 @@ export const api = {
     }),
   addCustomAccount: (input: { provider: string; apiKey: string; name?: string }) =>
     request("/api/agent2api/accounts", { method: "POST", body: JSON.stringify(input) }),
+  snowAccounts: () => request<{ accounts: SnowManagedAccount[] }>("/api/snow/accounts"),
+  migrateLegacySnowAccounts: () => request<{ migrated: number; sourceRemoved: boolean; encryptedBackupRetained: boolean }>("/api/snow/accounts/migrate-legacy", {
+    method: "POST", body: JSON.stringify({ confirm: true }),
+  }),
+  addSnowAccount: (input: { userId: number; label: string; accessToken?: string; inferenceApiKey: string }) =>
+    request<{ account: SnowManagedAccount; modelRestrictedTo: string }>("/api/snow/accounts", {
+      method: "POST", body: JSON.stringify(input),
+    }),
+  removeSnowAccount: (userId: number) =>
+    request<{ removed: boolean; userId: number }>(`/api/snow/accounts/${encodeURIComponent(userId)}`, { method: "DELETE" }),
+
+  voiceProviders: () => request<VoiceProvidersResponse>("/api/voice/providers"),
+  createVoiceProvider: (input: { name: string; protocol: string }) =>
+    request<{ provider: VoiceProviderRecord }>("/api/voice/providers", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  removeVoiceProvider: (id: string) =>
+    request("/api/voice/providers/remove", { method: "POST", body: JSON.stringify({ id }) }),
+  enableVoiceProvider: (id: string, enabled: boolean) =>
+    request("/api/voice/providers/enable", { method: "POST", body: JSON.stringify({ id, enabled }) }),
+  addVoiceKeys: (providerId: string, keys: string[]) =>
+    request<{ added: VoiceKeyRecord[] }>("/api/voice/keys", {
+      method: "POST",
+      body: JSON.stringify({ providerId, keys }),
+    }),
+  removeVoiceKey: (id: string) => request(`/api/voice/keys/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  enableVoiceKey: (id: string, enabled: boolean) =>
+    request("/api/voice/keys/enable", { method: "POST", body: JSON.stringify({ id, enabled }) }),
+  testVoiceKey: (input: { id?: string; key?: string; providerId?: string; model?: string }) =>
+    request<{ result: { ok: boolean; error?: string; format?: string; bytes?: number } }>(
+      "/api/voice/keys/test",
+      { method: "POST", body: JSON.stringify(input) },
+    ),
+  biviaKeys: () => request<BiviaKeysResponse>("/api/bivia/keys"),
+  addBiviaKeys: (keys: string[]) => request<{ added: BiviaKeyRecord[] }>("/api/bivia/keys", {
+    method: "POST", body: JSON.stringify({ keys }),
+  }),
+  enableBiviaKey: (id: string, enabled: boolean) => request("/api/bivia/keys/enable", {
+    method: "POST", body: JSON.stringify({ id, enabled }),
+  }),
+  removeBiviaKey: (id: string) => request(`/api/bivia/keys/${encodeURIComponent(id)}`, { method: "DELETE" }),
   agent2apiModelMappings: () => request<{ mappings: ModelMapping[] }>("/api/agent2api/model-mappings"),
   addAgent2ApiModelMapping: (input: { provider: string; target: string; alias: string }) =>
     request<{ ok: boolean }>("/api/agent2api/model-mappings", {
@@ -561,6 +1311,19 @@ export const api = {
       total: number;
       results: Array<{ provider: string; label: string; status: string; message: string }>;
     }>("/api/agent2api/models/refresh", { method: "POST" }),
+  /** 每日模型目录同步的台账：刷了哪些家、哪些家因为没有可用账号被跳过、冷账号唤醒结果。 */
+  catalogSyncState: () =>
+    request<{
+      state: CatalogSyncReport | null;
+      running: boolean;
+      nextIntervalMs: number;
+      enabled: boolean;
+    }>("/api/models/sync"),
+  runCatalogSync: (input: { revive?: boolean } = {}) =>
+    request<CatalogSyncReport & { ok: boolean }>("/api/models/sync", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
   createAgent2ApiAccount: (input: { provider: string; name?: string; fields?: Record<string, unknown> }) =>
     request<Record<string, unknown>>("/api/agent2api/accounts", {
       method: "POST",
@@ -582,16 +1345,75 @@ export const api = {
     request<OnboardOAuthStatus>(`/api/onboard/oauth/status?state=${encodeURIComponent(state)}`),
   removeOnboardAccount: (id: string) =>
     request<Record<string, unknown>>(`/api/onboard/accounts/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  quworkConfig: () => request<QuworkCaptchaConfig>("/api/onboard/quwork/config"),
+  quworkManaged: () => request<{ accounts: QuworkManagedRecord[] }>("/api/onboard/quwork/managed"),
+  quworkSendCode: (phone: string, aliyunCaptcha: string) =>
+    request<{ ok: boolean; cooldownSeconds: number }>("/api/onboard/quwork/sms/send", {
+      method: "POST", body: JSON.stringify({ phone, aliyunCaptcha }),
+    }),
+  quworkLogin: (phone: string, code: string, name?: string) =>
+    request<{ ok: boolean; account: QuworkManagedRecord }>("/api/onboard/quwork/login", {
+      method: "POST", body: JSON.stringify({ phone, code, ...(name?.trim() ? { name: name.trim() } : {}) }),
+    }),
+  quworkSetEnabled: (id: string, enabled: boolean) =>
+    request<{ ok: boolean; account: QuworkManagedRecord }>(`/api/onboard/quwork/managed/${encodeURIComponent(id)}`, {
+      method: "PATCH", body: JSON.stringify({ enabled }),
+    }),
+  onboardQuworkImport: (name?: string) =>
+    request<QuworkImportResult>("/api/onboard/quwork/import", {
+      method: "POST",
+      body: JSON.stringify(name?.trim() ? { name: name.trim() } : {}),
+    }),
   benefits: () => request<BenefitsSnapshot>("/api/benefits"),
   refreshBenefits: () =>
     request<{ ok: boolean; count: number; syncedAt: number | null }>("/api/benefits/refresh", { method: "POST" }),
-  connectBenefit: (input: { slug: string; token: string; name?: string }) =>
+  connectBenefit: (input: {
+    slug: string;
+    token: string;
+    name?: string;
+    engine?: "auto" | "magpie" | "agent2api";
+    mode?: "update" | "add";
+  }) =>
     request<{
-      mode: "native" | "custom" | "custom-existing";
+      mode: "native" | "custom" | "custom-existing" | "magpie" | "magpie-existing";
+      engine: "agent2api" | "magpie";
       provider: string;
       models?: number;
+      updated?: boolean;
+      added?: boolean;
+      reason: string;
       result: Record<string, unknown>;
     }>("/api/benefits/connect", { method: "POST", body: JSON.stringify(input) }),
+  connectBenefitRotate: (input: {
+    slug: string;
+    token: string;
+    name?: string;
+    engine?: "auto" | "magpie" | "agent2api";
+  }) =>
+    request<{
+      mode: "native" | "custom" | "custom-existing" | "magpie" | "magpie-existing";
+      engine: "agent2api" | "magpie";
+      provider: string;
+      models?: number;
+      added?: boolean;
+      reason: string;
+      result: Record<string, unknown>;
+    }>("/api/benefits/connect-rotate", { method: "POST", body: JSON.stringify(input) }),
+  connectAihotDeal: (input: {
+    provider: string;
+    baseUrl?: string;
+    token: string;
+    name?: string;
+    engine?: "auto" | "magpie" | "agent2api";
+  }) =>
+    request<{
+      mode: string;
+      engine: "agent2api" | "magpie";
+      provider: string;
+      models?: number;
+      reason: string;
+      result: Record<string, unknown>;
+    }>("/api/aihot/connect", { method: "POST", body: JSON.stringify(input) }),
   refreshBenefitModels: (slug: string) =>
     request<{ ok: boolean; provider: string; models: number }>("/api/benefits/refresh-models", {
       method: "POST",
@@ -610,11 +1432,21 @@ export const api = {
   dismissBenefit: (slug: string) =>
     request<{ ok: boolean }>("/api/benefits/dismiss", { method: "POST", body: JSON.stringify({ slug }) }),
   aihotDeals: () => request<AihotSnapshot>("/api/aihot/deals"),
+  deals: (source?: string) => request<DealsSnapshot>(`/api/deals${source ? `?source=${encodeURIComponent(source)}` : ""}`),
+  refreshDeals: () => request<{ ok: boolean; sources: DealSourceStatus[] }>("/api/deals/refresh", { method: "POST" }),
   refreshAihotDeals: () =>
     request<{ ok: boolean; count: number; syncedAt: number | null }>("/api/aihot/deals/refresh", { method: "POST" }),
   onboardCapabilities: () => request<{ capabilities: OnboardCapability[] }>("/api/onboard/capabilities"),
   onboardStart: (provider: string) =>
     request<OnboardStart>("/api/onboard/start", { method: "POST", body: JSON.stringify({ provider }) }),
+  loomySmsSend: (phone: string) => request<Record<string, unknown>>("/api/onboard/sms/send", { method: "POST", body: JSON.stringify({ phone }) }),
+  loomySmsVerify: (input: { phone: string; code: string; msgid?: string; name?: string }) => request<Record<string, unknown>>("/api/onboard/sms/verify", { method: "POST", body: JSON.stringify(input) }),
+  webLoginCapabilities: () => request<{ available: boolean; reason?: string; providers: Array<{ id: string; label: string }>; viewport: { width: number; height: number }; ttlMs: number }>("/api/onboard/browser/capabilities"),
+  webLoginStart: (provider: string) => request<WebLoginSession>("/api/onboard/browser/start", { method: "POST", body: JSON.stringify({ provider }) }),
+  webLoginStatus: (id: string) => request<WebLoginSession>(`/api/onboard/browser/${encodeURIComponent(id)}`),
+  webLoginInput: (id: string, input: Record<string, unknown>) => request<{ ok: boolean }>(`/api/onboard/browser/${encodeURIComponent(id)}/input`, { method: "POST", body: JSON.stringify(input) }),
+  webLoginComplete: (id: string) => request<WebLoginSession>(`/api/onboard/browser/${encodeURIComponent(id)}/complete`, { method: "POST", body: "{}" }),
+  webLoginCancel: (id: string) => request<WebLoginSession>(`/api/onboard/browser/${encodeURIComponent(id)}/cancel`, { method: "POST", body: "{}" }),
   onboardStatus: (state: string) =>
     request<OnboardStatus>(`/api/onboard/status?state=${encodeURIComponent(state)}`),
   onboardWithToken: (input: { provider: string; token: string; name?: string }) =>
@@ -647,7 +1479,52 @@ export const api = {
     request<Record<string, unknown>>(
       `/api/agent2api/accounts/${encodeURIComponent(accountId)}/onboarding/claim`,
       { method: "POST" },
-    ),  configureTravelSchedule: (input: { enabled?: boolean; times?: string[] }) =>
+    ),
+  // ── 生图 ──────────────────────────────────────────────────────────────
+  imageModels: () =>
+    request<{ items: Array<{ id: string; name?: string; ownedBy?: string }> }>("/api/image/models"),
+  generateImage: (input: { model: string; prompt: string; size?: string }) =>
+    request<ImageGenResult>("/api/image/generate", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  // ── AI Horde（`aihorde/` 前缀模型走同端点异步应答：HTTP 202 {ok, job}） ──
+  hordeConfig: () => request<HordeConfig>("/api/image/horde/config"),
+  saveHordeKey: (apiKey: string) =>
+    request<HordeConfig>("/api/image/horde/config", {
+      method: "POST",
+      body: JSON.stringify({ apiKey }),
+    }),
+  // ── Hexide 直连生图（密钥托管在平台，直连 gateway.hexide.fun） ──
+  hexideConfig: () => request<HordeConfig>("/api/image/hexide/config"),
+  saveHexideKey: (apiKey: string) =>
+    request<HordeConfig>("/api/image/hexide/config", {
+      method: "POST",
+      body: JSON.stringify({ apiKey }),
+    }),
+  /** Horde 提交：走 `/api/image/generate`，202 应答里带任务快照，这里拆出 job。 */
+  createHordeJob: async (input: { model: string; prompt: string; size?: string }) => {
+    const payload = await request<{ ok: boolean; job: HordeJobSnapshot }>("/api/image/generate", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+    return payload.job;
+  },
+  hordeJob: async (id: string) => {
+    const payload = await request<{ job: HordeJobSnapshot }>(
+      `/api/image/jobs/${encodeURIComponent(id)}`,
+    );
+    return payload.job;
+  },
+  /** 取消 Horde 任务，返回取消后的快照。 */
+  cancelHordeJob: async (id: string) => {
+    const payload = await request<{ job: HordeJobSnapshot }>(
+      `/api/image/jobs/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    );
+    return payload.job;
+  },
+  configureTravelSchedule: (input: { enabled?: boolean; times?: string[] }) =>
     request<Record<string, unknown>>("/api/agent2api/travel-schedule", {
       method: "POST",
       body: JSON.stringify(input),
@@ -791,4 +1668,73 @@ export const api = {
     }),
   gatewayDebugEntry: (id: number) => request<{ entry: GatewayDebugEntry }>(`/api/gateway-debug/${id}`),
   clearGatewayDebug: () => request<{ ok: boolean }>("/api/gateway-debug", { method: "DELETE" }),
+
+  // ── 工作看板 ────────────────────────────────────────────────────────────
+  /** 账号×模型供给看板快照。 */
+  workBoardHistory: (params: {
+    grain: WorkBoardHistoryGrain;
+    from?: string;
+    to?: string;
+    engine?: "all" | WorkBoardEngine;
+    model?: string;
+    signal?: AbortSignal;
+  }) => {
+    const query = new URLSearchParams({ grain: params.grain });
+    if (params.from) query.set("from", params.from);
+    if (params.to) query.set("to", params.to);
+    if (params.engine) query.set("engine", params.engine);
+    if (params.model) query.set("model", params.model);
+    return request<WorkBoardHistory>(`/api/workboard/history?${query.toString()}`, params.signal ? { signal: params.signal } : {});
+  },
+  workBoard: (params: {
+    hours?: WorkBoardWindow;
+    engine?: "all" | WorkBoardEngine;
+    accountId?: string;
+    model?: string;
+    status?: WorkBoardStatusFilter;
+    limit?: number;
+    offset?: number;
+    /** 取消过期的筛选请求（由 LatestRequestGate 管理）。 */
+    signal?: AbortSignal;
+  } = {}) => {
+    const query = new URLSearchParams();
+    if (params.hours !== undefined) query.set("hours", String(params.hours));
+    if (params.engine) query.set("engine", params.engine);
+    if (params.accountId) query.set("accountId", params.accountId);
+    if (params.model) query.set("model", params.model);
+    if (params.status) query.set("status", params.status);
+    if (params.limit !== undefined) query.set("limit", String(params.limit));
+    if (params.offset !== undefined) query.set("offset", String(params.offset));
+    const suffix = query.toString();
+    return request<WorkBoardSnapshot>(`/api/workboard${suffix ? `?${suffix}` : ""}`, {
+      ...(params.signal ? { signal: params.signal } : {}),
+    });
+  },
+  /** 手动添加网关模型时可选的账号目录。 */
+  workBoardCatalog: (signal?: AbortSignal, refresh = false) =>
+    request<WorkBoardCatalog>(`/api/workboard/catalog${refresh ? "?refresh=1" : ""}`, signal ? { signal } : {}),
+  /** 手动添加网关模型（服务端校验账号/模型可供给关系）。 */
+  createWorkBoardGatewayModel: (input: WorkBoardGatewayCreateInput) =>
+    request<WorkBoardGatewayCreateResult>("/api/workboard/gateway-models", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  // ── CCode 官方 CLI 托管终端 ────────────────────────────────────────────
+  /** 官方 CLI 与托管账号就绪状态 + 当前用户会话列表。 */
+  ccodeStatus: () => request<CCodeStatus>("/api/ccode/status"),
+  /** 显式连接托管账号（官方 UI 专用；服务端要求空 JSON 对象）。 */
+  ccodeConnect: () => request<{ ok: true }>("/api/ccode/connect", { method: "POST", body: "{}" }),
+  /** 创建官方 CLI 会话；服务端直接返回会话对象（非 {session} 包装）。 */
+  ccodeCreateSession: (input: { title?: string; cols?: number; rows?: number; mode?: "open" | "connect" }) =>
+    request<CCodeSessionSummary>("/api/ccode/sessions", { method: "POST", body: JSON.stringify(input) }),
+  /** 单次升级票据（30 秒有效，与登录会话绑定），供终端 WebSocket 使用。 */
+  ccodeTicket: (id: string) =>
+    request<{ ticket: string; expiresAt: number }>(`/api/ccode/sessions/${encodeURIComponent(id)}/ticket`, {
+      method: "POST",
+      body: "{}",
+    }),
+  /** 结束运行中的会话（已退出会话为幂等操作）。 */
+  ccodeStopSession: (id: string) =>
+    request<{ ok: true }>(`/api/ccode/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
 };

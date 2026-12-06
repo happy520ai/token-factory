@@ -20,6 +20,12 @@ export interface EngineModel {
   reasoningLevels?: string[];
   /** Provenance of `reasoningLevels` (modelsdev / plugin catalog / …). */
   reasoningSource?: string;
+  /** What the model consumes / emits: `text` / `image` / `audio` / `video`. */
+  kind?: string;
+  inputModalities?: string[];
+  outputModalities?: string[];
+  supportsImageGeneration?: boolean;
+  supportsImageEditing?: boolean;
 }
 
 /**
@@ -37,6 +43,60 @@ export function normaliseReasoningLevels(...lists: Array<unknown>): string[] | u
     }
   }
   return levels.size > 0 ? [...levels] : undefined;
+}
+
+/**
+ * Normalise a modality list to a de-duplicated string array.
+ * Engines send `["text","image"]`, some send `[{type:"image"}]`, and many omit
+ * the field entirely — undefined means "the engine never declared it", which is
+ * not the same as "text only".
+ */
+export function normaliseModalities(input: unknown): string[] | undefined {
+  if (!Array.isArray(input)) return undefined;
+  const modalities = new Set<string>();
+  for (const entry of input) {
+    const value =
+      typeof entry === "string"
+        ? entry
+        : (entry as { type?: unknown; modality?: unknown })?.type ??
+          (entry as { modality?: unknown })?.modality;
+    if (typeof value === "string" && value.trim()) modalities.add(value.trim().toLowerCase());
+  }
+  return modalities.size > 0 ? [...modalities] : undefined;
+}
+
+/** Window a usage report covers; `days` is rounded by the adapters. */
+export interface UsageWindow {
+  days: number;
+}
+
+/** Per-model token totals, split so that input + cache + output = total. */
+export interface EngineModelUsage {
+  model: string;
+  calls: number;
+  errors: number;
+  inputTokens: number;
+  cacheReadTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+}
+
+/**
+ * Model-level usage across a window. `note` explains a degraded report (the
+ * adapter could not read the engine's request log, so only totals survived).
+ */
+export interface EngineModelUsageReport {
+  models: EngineModelUsage[];
+  daily: Array<{
+    date: string;
+    /** 引擎标识；控制面 UsageDailyRecord 用 EngineId，两个实现分别填 magpie / agent2api */
+    engine: "magpie" | "agent2api";
+    requests: number;
+    successes: number;
+    tokens: number;
+    cacheHitTokens: number;
+  }>;
+  note?: string;
 }
 
 export interface EngineAccountSummary {

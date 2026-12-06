@@ -17,6 +17,7 @@ import { useWorkBoardLiveStream } from "./workboard-live-stream.js";
 import "./workboard-cockpit.css";
 
 const WINDOWS: Array<{ hours: WorkBoardWindow; label: string }> = [
+  { hours: "today", label: "今天（本地日）" },
   { hours: 1, label: "1 小时" },
   { hours: 24, label: "24 小时" },
   { hours: 168, label: "7 天" },
@@ -116,7 +117,7 @@ export default function WorkBoardPanel() {
   const [autoRefresh, setAutoRefresh] = useState(true);
 
   // 看板筛选（服务端过滤）
-  const [hours, setHours] = useState<WorkBoardWindow>(24);
+  const [hours, setHours] = useState<WorkBoardWindow>("today");
   const [engine, setEngine] = useState<"all" | WorkBoardEngine>("all");
   const [accountId, setAccountId] = useState("");
   const [modelInput, setModelInput] = useState("");
@@ -197,7 +198,6 @@ export default function WorkBoardPanel() {
     });
   }
   const gate = gateRef.current;
-  const streamState = useWorkBoardLiveStream(setSnapshot, { engine, model: modelFilter, accountId, status }, autoRefresh);
 
   const load = useCallback(
     (overrideKey?: string) => {
@@ -231,6 +231,15 @@ export default function WorkBoardPanel() {
   // load 的 ref：保存成功后调用，保证用的是最新筛选而非提交时的闭包。
   const loadRef = useRef(load);
   loadRef.current = load;
+  const refreshAfterLiveFinish = useCallback(() => {
+    window.setTimeout(() => void loadRef.current(), 250);
+  }, []);
+  const streamState = useWorkBoardLiveStream(
+    setSnapshot,
+    { engine, model: modelFilter, accountId, status },
+    autoRefresh,
+    refreshAfterLiveFinish,
+  );
 
   const catalogGateRef = useRef<LatestRequestGate<WorkBoardCatalog> | null>(null);
   if (catalogGateRef.current === null) {
@@ -553,7 +562,7 @@ export default function WorkBoardPanel() {
         </div>
       </div>
 
-      <WorkBoardCockpit snapshot={snapshot} loading={loading} stale={resultIsStale} modelFilter={modelFilter} streamState={streamState} />
+      <WorkBoardCockpit snapshot={snapshot} loading={loading} stale={resultIsStale} modelFilter={modelFilter} engine={engine} streamState={streamState} />
 
       <WorkBoardAccounts
         accounts={snapshot?.accounts ?? []}

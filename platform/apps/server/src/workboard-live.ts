@@ -1,4 +1,5 @@
 import type { EngineId } from "./engine-catalog.js";
+import type { GatewayTokenUsage } from "./gateway-usage.js";
 
 export interface LiveGatewayRequest {
   id: string;
@@ -14,9 +15,10 @@ export interface LiveGatewayRequest {
   state: "active" | "success" | "error" | "unknown";
   ms: number;
   ttftMs: null;
-  inputTokens: null;
-  outputTokens: null;
-  totalTokens: null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
+  cacheReadTokens: number | null;
   tokensPerSecond: null;
   attempts: null;
   error: null;
@@ -67,7 +69,7 @@ export function beginLiveGatewayRequest(
   owner: object,
   response: ResponseEvents,
   input: { model: string; stream: boolean; ts?: number },
-): { update(engine: EngineId, upstreamModel: string): void } {
+): { update(engine: EngineId, upstreamModel: string): void; usage(value: GatewayTokenUsage): void } {
   let live = liveByOwner.get(owner);
   if (!live) {
     live = new Map();
@@ -89,6 +91,7 @@ export function beginLiveGatewayRequest(
     ms: 0,
     ttftMs: null,
     inputTokens: null,
+    cacheReadTokens: null,
     outputTokens: null,
     totalTokens: null,
     tokensPerSecond: null,
@@ -97,10 +100,13 @@ export function beginLiveGatewayRequest(
     stream: input.stream,
   };
   // Keep memory bounded even if clients leave long-lived streams open.
-  if (live.size >= MAX_LIVE_REQUESTS) return { update() {} };
+  if (live.size >= MAX_LIVE_REQUESTS) return { update() {}, usage() {} };
   live.set(id, row);
   publish(owner, "started", row);
+  let completed = false;
   const done = (): void => {
+    if (completed) return;
+    completed = true;
     row.ms = Math.max(0, Date.now() - row.ts);
     row.status = typeof response.statusCode === "number" ? response.statusCode : null;
     row.state = row.status === null ? "unknown" : row.status >= 400 ? "error" : "success";
@@ -115,6 +121,13 @@ export function beginLiveGatewayRequest(
     update(engine, upstreamModel) {
       row.engine = engine;
       row.upstreamModel = upstreamModel.slice(0, 256);
+      publish(owner, "updated", row);
+    },
+    usage(value) {
+      row.inputTokens = value.inputTokens;
+      row.cacheReadTokens = value.cacheReadTokens;
+      row.outputTokens = value.outputTokens;
+      row.totalTokens = value.totalTokens;
       publish(owner, "updated", row);
     },
   };

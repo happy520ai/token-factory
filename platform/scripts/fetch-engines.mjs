@@ -14,8 +14,8 @@ import { spawnSync } from "node:child_process";
 const platformRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const enginesRoot = join(platformRoot, "engines");
 const CHUNK = 2 * 1024 * 1024;
-const MAGPIE_VERSION = "v0.1.3711";
-const AGENT2API_VERSION = "v3.4.2";
+const MAGPIE_VERSION = "v0.1.4848";
+const AGENT2API_VERSION = "v3.5.1";
 const MAGPIE_CHECKSUMS =
   "https://github.com/yetone/magpie-releases/releases/download/" + MAGPIE_VERSION + "/SHA256SUMS";
 
@@ -31,8 +31,8 @@ const assets = {
     version: MAGPIE_VERSION,
     asset: "magpie-cli-windows-amd64.exe",
     url: `https://github.com/yetone/magpie-releases/releases/download/${MAGPIE_VERSION}/magpie-cli-windows-amd64.exe`,
-    size: 74_564_096,
-    sha256: "fc2881ab5dc608c71a2ce0080dda19b729cae280c24f84123284cc51e2636c11",
+    size: 106_348_032,
+    sha256: "142da18378e79bf58b75a5fe1aa96d8d077e9b9a8ec4498b3a69db7cccc02941",
     checksumUrl: MAGPIE_CHECKSUMS,
     dir: join(enginesRoot, "magpie"),
   },
@@ -42,8 +42,8 @@ const assets = {
     version: MAGPIE_VERSION,
     asset: "magpie-cli-linux-amd64",
     url: `https://github.com/yetone/magpie-releases/releases/download/${MAGPIE_VERSION}/magpie-cli-linux-amd64`,
-    size: 73_900_194,
-    sha256: "23f314d042469328f9888b7bc11a79fa88c4f3f6991d5889b36e6e61a0152034",
+    size: 103_940_258,
+    sha256: "3645a4679c37f45d2a9ae74003fba88a71a766a1dcd33b4e1aa0333f6faa679d",
     checksumUrl: MAGPIE_CHECKSUMS,
     dir: join(enginesRoot, "magpie"),
   },
@@ -52,9 +52,10 @@ const assets = {
     project: "agent2api",
     version: AGENT2API_VERSION,
     asset: "agent2api-server-windows-amd64.zip",
-    url: `https://github.com/aimod-cc/Agent2API/releases/download/${AGENT2API_VERSION}/agent2api-server-windows-amd64.zip`,
-    size: 14_217_013,
-    checksumUrl: `https://github.com/aimod-cc/Agent2API/releases/download/${AGENT2API_VERSION}/agent2api-server-windows-amd64.zip.sha256`,
+    url: `https://github.com/Agent2Builder/agent2api-releases/releases/download/${AGENT2API_VERSION}/agent2api-server-windows-amd64.zip`,
+    size: 20_901_813,
+    sha256: "d37abf5a3a0ae9a04576397192448723a4338a9f4c82239dadb009f1f381f5f3",
+    checksumUrl: `https://github.com/Agent2Builder/agent2api-releases/releases/download/${AGENT2API_VERSION}/agent2api-server-windows-amd64.zip.sha256`,
     dir: join(enginesRoot, "agent2api", "win32"),
   },
   "agent2api-linux": {
@@ -62,9 +63,10 @@ const assets = {
     project: "agent2api",
     version: AGENT2API_VERSION,
     asset: "agent2api-server-linux-amd64.tar.gz",
-    url: `https://github.com/aimod-cc/Agent2API/releases/download/${AGENT2API_VERSION}/agent2api-server-linux-amd64.tar.gz`,
-    size: 14_327_653,
-    checksumUrl: `https://github.com/aimod-cc/Agent2API/releases/download/${AGENT2API_VERSION}/agent2api-server-linux-amd64.tar.gz.sha256`,
+    url: `https://github.com/Agent2Builder/agent2api-releases/releases/download/${AGENT2API_VERSION}/agent2api-server-linux-amd64.tar.gz`,
+    size: 22_363_484,
+    sha256: "1db08fb0345499a34d08e36d90135bf050c3c06d3378d02e5b3932c4eb1d9273",
+    checksumUrl: `https://github.com/Agent2Builder/agent2api-releases/releases/download/${AGENT2API_VERSION}/agent2api-server-linux-amd64.tar.gz.sha256`,
     dir: join(enginesRoot, "agent2api", "linux"),
   },
 };

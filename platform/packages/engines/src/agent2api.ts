@@ -7,12 +7,16 @@ import type {
   EngineAdapter,
   EngineHealth,
   EngineModel,
+  EngineModelUsage,
+  EngineModelUsageReport,
   EngineQuota,
   EngineQuotaWindow,
   EngineUsageSummary,
   UsageChangeItem,
+  UsageWindow,
 } from "./types.js";
-import { normaliseReasoningLevels, num, toEpoch } from "./types.js";
+import { normaliseModalities, normaliseReasoningLevels, num, toEpoch } from "./types.js";
+import { DatabaseSync } from "node:sqlite";
 
 interface AccountItem {
   id?: string;
@@ -29,6 +33,21 @@ interface AccountItem {
   rateLimits?: unknown;
 }
 
+/** Traffic actually served by one account, read from the engine's request log. */
+export interface AccountUsageRow {
+  id: string;
+  name: string;
+  provider: string;
+  requests: number;
+  errors: number;
+  /** 401/402/403：凭证、余额、权限——账号本身不可用的信号。 */
+  credentialErrors: number;
+  /** 429/502/503：容量与限流——上游挤兑，不是账号坏。 */
+  capacityErrors: number;
+  /** Epoch ms of the newest request, or null when the account never answered. */
+  lastUsedAt: number | null;
+}
+
 /**
  * Agent2API headless sidecar.
  *
@@ -37,6 +56,81 @@ interface AccountItem {
  * the engine as the only writer and avoids coupling the control plane to its
  * AGPL implementation.
  */
+/**
+ * One member of a routing group: a provider model plus the exact accounts
+ * allowed to serve it. `accounts` is the whitelist the engine enforces when
+ * it projects the group onto live accounts.
+ */
+export interface Agent2ApiRoutingMember {
+  id: string;
+  provider: string;
+  model: string;
+  included: boolean;
+  accounts: string[];
+}
+
+/**
+ * A routing group is an independent public model name: the engine rewrites
+ * requests for `model` to the members' provider models and only ever uses the
+ * accounts each member lists. It does not borrow a model mapping, so a group
+ * never rewrites an existing profile.
+ */
+export interface Agent2ApiRoutingGroup {
+  id: string;
+  name: string;
+  model: string;
+  description: string;
+  strategy: string;
+  sticky: string;
+  members: Agent2ApiRoutingMember[];
+}
+
+/** One entry of the provider-level model catalog the engine offers for groups. */
+export interface Agent2ApiRoutingCatalogEntry {
+  provider: string;
+  providerLabel?: string;
+  model: string;
+  name?: string;
+  accountCount?: number;
+  capabilities?: Record<string, boolean>;
+}
+
+/**
+ * The engine's routing-group workspace: the saved groups (each with the
+ * optimistic-lock revision it was saved under), the revision a *new* group
+ * must be written with, and the provider-level model catalog a group member
+ * can point at.
+ */
+export interface Agent2ApiRoutingGroupsSnapshot {
+  groups: Array<{ group: Agent2ApiRoutingGroup; revision: string }>;
+  newRevision: string;
+  catalog: Agent2ApiRoutingCatalogEntry[];
+}
+
+/**
+ * An engine error that keeps the HTTP status. The routing-group API answers
+ * 409 when the optimistic lock rejects a write, and that difference decides
+ * between "retry after a refresh" and "the request itself was wrong".
+ */
+export class Agent2ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = "Agent2ApiError";
+  }
+}
+
+/** How long a cached routing-group workspace answers reads before it is refreshed in the background. */
+const ROUTING_GROUPS_TTL_MS = 5 * 60_000;
+/** The engine rebuilds the whole provider×model catalog per routing-group call (56 s measured at 427 accounts). */
+const ROUTING_GROUPS_CALL_MS = 150_000;
+
+export interface RoutingGroupsReadOptions {
+  /** Longest wait when no snapshot is cached yet; `0` answers from cache only. Defaults to 150 s. */
+  waitMs?: number;
+  /** Skip the cache and wait for a new engine read (a writer re-reading after a 409). */
+  fresh?: boolean;
+}
+
 export class Agent2ApiAdapter implements EngineAdapter {
   readonly id = "agent2api" as const;
   readonly label = "Agent2API";
@@ -44,7 +138,17 @@ export class Agent2ApiAdapter implements EngineAdapter {
   constructor(
     readonly gatewayBase: string,
     private readonly apiKey: string,
+    /**
+     * Path to the engine's SQLite file. Only ever opened `readOnly`; see
+     * `modelUsage` for why the split needs it at all.
+     */
+    private readonly dbPath?: string,
   ) {}
+
+  private groupsCache: { at: number; value: Agent2ApiRoutingGroupsSnapshot } | null = null;
+  private groupsInFlight: Promise<Agent2ApiRoutingGroupsSnapshot> | null = null;
+  /** Bumped by every write so a read that started earlier cannot replace the post-write snapshot. */
+  private groupsGeneration = 0;
 
   private headers(): Record<string, string> {
     return { Authorization: `Bearer ${this.apiKey}`, "x-api-key": this.apiKey };
@@ -89,7 +193,9 @@ export class Agent2ApiAdapter implements EngineAdapter {
 
   async health(): Promise<EngineHealth> {
     try {
-      const response = await fetch(`${this.gatewayBase}/health`, { signal: AbortSignal.timeout(3000) });
+      // 2026-11-27: /health answers in ~25 ms idle but queues behind the slow
+      // accounts/usage endpoints when the engine is busy; 3 s mislabelled it.
+      const response = await fetch(`${this.gatewayBase}/health`, { signal: AbortSignal.timeout(15_000) });
       return { ok: response.ok, detail: response.ok ? "agent2api" : `HTTP ${response.status}` };
     } catch {
       return { ok: false };
@@ -102,6 +208,11 @@ export class Agent2ApiAdapter implements EngineAdapter {
       return (data.data ?? [])
         .map((item) => {
           const reasoningLevels = normaliseReasoningLevels(item.reasoning_efforts, item.reasoning_levels);
+          // `output_modalities` is only present when the engine knows the model
+          // produces media; image models without it still declare `kind:"image"`.
+          const inputModalities = normaliseModalities(item.input_modalities);
+          const outputModalities = normaliseModalities(item.output_modalities);
+          const imageGeneration = item.supports_image_generation === true;
           return {
             id: String(item.id ?? ""),
             name: item.display_name ? String(item.display_name) : undefined,
@@ -110,6 +221,12 @@ export class Agent2ApiAdapter implements EngineAdapter {
               item.supports_reasoning === true || (reasoningLevels?.length ?? 0) > 0,
             reasoningLevels,
             reasoningSource: item.reasoning_source ? String(item.reasoning_source) : undefined,
+            // The engine names the model class itself; trust it over inference.
+            kind: item.kind ? String(item.kind) : imageGeneration ? "image" : "chat",
+            inputModalities,
+            outputModalities: outputModalities ?? (imageGeneration ? ["image"] : undefined),
+            supportsImageGeneration: imageGeneration,
+            supportsImageEditing: item.supports_image_editing === true,
           };
         })
         .filter((item) => item.id);
@@ -124,11 +241,22 @@ export class Agent2ApiAdapter implements EngineAdapter {
    * 对应引擎的 `POST /api/models/refresh`：插件用已登录账号实拉上游清单，
    * 新模型随后就会出现在 `/v1/models` 里。耗时与 provider 数量成正比
    * （实测 32 家约 17 秒），所以超时给足。
+   *
+   * 两个可选参数对应引擎的同名 body 字段（`server/api/models.rs`）：
+   * `providers` 收窄到名单内的家（名单外不打网络也不进结果），
+   * `accounts` 点名每家「用哪个账号去打目录接口」——被点名的账号必须已启用，
+   * 取不到时该家如实报失败，不回落队首。
    */
-  async refreshModels(): Promise<Record<string, unknown>> {
+  async refreshModels(options: {
+    providers?: string[];
+    accounts?: Record<string, string>;
+  } = {}): Promise<Record<string, unknown>> {
+    const body: Record<string, unknown> = {};
+    if (options.providers?.length) body.providers = options.providers;
+    if (options.accounts && Object.keys(options.accounts).length) body.accounts = options.accounts;
     return this.call<Record<string, unknown>>(
       "/api/models/refresh",
-      { method: "POST", body: JSON.stringify({}) },
+      { method: "POST", body: JSON.stringify(body) },
       120_000,
     );
   }
@@ -180,10 +308,160 @@ export class Agent2ApiAdapter implements EngineAdapter {
     }
   }
 
+  /**
+   * Per-model accounting for one window.
+   *
+   * `/api/stats/summary` only reports `totalTokens` per model, which cannot
+   * show how much of a bill was cached input. Splitting it through
+   * `/api/stats/requests` is not an option: one page is 500 rows / 2.6 MB and
+   * takes ~8 s, so a 7-day window needs ~17 requests and over two minutes.
+   * Reading the engine's own `requests` table `readOnly` gives the same numbers
+   * in ~25 ms and never writes, so the engine stays the only writer.
+   *
+   * When the database is unreachable (remote engine, file moved, lock), the
+   * report degrades to summary totals and says so in `note` instead of failing
+   * the whole page.
+   */
+  async modelUsage(window: UsageWindow): Promise<EngineModelUsageReport | null> {
+    const days = Math.max(1, Math.round(window.days));
+    // The engine rejects anything outside its own enum, and `today` is the only
+    // way to ask for a single day.
+    const range = days <= 1 ? "today" : days <= 7 ? "7" : days <= 30 ? "30" : "all";
+    let summary: Record<string, unknown>;
+    try {
+      summary = await this.call<Record<string, unknown>>(`/api/stats/summary?range=${range}`, {}, 30_000);
+    } catch {
+      return null;
+    }
+
+    const daily = asRows(summary.dailyTrend).map((row) => {
+      const requests = num(row.requests);
+      return {
+        date: String(row.date ?? "").slice(0, 10),
+        engine: "agent2api" as const,
+        requests,
+        successes: requests,
+        tokens: num(row.tokens),
+        cacheHitTokens: 0,
+      };
+    });
+
+    const fromDb = this.readModelUsageFromDb(days);
+    if (fromDb) {
+      // Cache hits come from the same rows as the totals, so the day table can
+      // carry them too; the HTTP summary does not expose that split.
+      const cacheByDay = this.readCacheByDay(days);
+      for (const row of daily) row.cacheHitTokens = cacheByDay.get(row.date) ?? 0;
+      return { models: fromDb, daily: daily.filter((row) => row.date) };
+    }
+
+    // Fallback: totals only. `inputTokens` carries the whole prompt because the
+    // split is unknown, and `cacheReadTokens` stays 0 rather than guessing.
+    const models = asRows(summary.models).map((row) => {
+      const totalTokens = num(row.totalTokens);
+      return {
+        model: String(row.model ?? row.label ?? ""),
+        calls: num(row.requests),
+        errors: 0,
+        inputTokens: totalTokens,
+        cacheReadTokens: 0,
+        outputTokens: 0,
+        totalTokens,
+      } satisfies EngineModelUsage;
+    });
+    return {
+      models: models.filter((row) => row.model),
+      daily: daily.filter((row) => row.date),
+      note: "读不到 Agent2API 的数据库，只有总 token 数，输入/输出/缓存拆分缺失",
+    };
+  }
+
+  /** Split totals straight out of the engine's request log (readOnly). */
+  private readModelUsageFromDb(days: number): EngineModelUsage[] | null {
+    if (!this.dbPath) return null;
+    let db: DatabaseSync | null = null;
+    try {
+      db = new DatabaseSync(this.dbPath, { readOnly: true });
+      const since = Date.now() - days * 24 * 60 * 60 * 1000;
+      // `is_test` rows are the engine's own connectivity probes; they inflate
+      // call counts without being real traffic.
+      const rows = db
+        .prepare(
+          "SELECT model, COUNT(*) AS calls, " +
+            "SUM(CASE WHEN status >= 400 THEN 1 ELSE 0 END) AS errors, " +
+            "SUM(prompt_tokens) AS prompt, SUM(completion_tokens) AS completion, " +
+            "SUM(cache_read_tokens) AS cache, SUM(total_tokens) AS total " +
+            "FROM requests WHERE ts >= ? AND is_test = 0 GROUP BY model ORDER BY total DESC",
+        )
+        .all(since) as Array<Record<string, unknown>>;
+      return rows
+        .map((row) => {
+          const prompt = num(row.prompt);
+          const cache = num(row.cache);
+          const completion = num(row.completion);
+          return {
+            model: String(row.model ?? ""),
+            calls: num(row.calls),
+            errors: num(row.errors),
+            // Agent2API counts cache hits *inside* prompt_tokens; subtracting
+            // keeps `input + cache + output = total` true and cacheRate sane.
+            inputTokens: Math.max(0, prompt - cache),
+            cacheReadTokens: cache,
+            outputTokens: completion,
+            totalTokens: num(row.total) || prompt + completion,
+          } satisfies EngineModelUsage;
+        })
+        .filter((row) => row.model);
+    } catch {
+      return null;
+    } finally {
+      try {
+        db?.close();
+      } catch {
+        // Closing a read-only handle cannot fail in a way that matters here.
+      }
+    }
+  }
+
+  private readCacheByDay(days: number): Map<string, number> {
+    const out = new Map<string, number>();
+    if (!this.dbPath) return out;
+    let db: DatabaseSync | null = null;
+    try {
+      db = new DatabaseSync(this.dbPath, { readOnly: true });
+      const since = Date.now() - days * 24 * 60 * 60 * 1000;
+      // Local time, because the engine buckets its own reports by local day.
+      const rows = db
+        .prepare(
+          "SELECT date(ts / 1000, 'unixepoch', 'localtime') AS day, SUM(cache_read_tokens) AS cache " +
+            "FROM requests WHERE ts >= ? AND is_test = 0 GROUP BY day",
+        )
+        .all(since) as Array<Record<string, unknown>>;
+      for (const row of rows) {
+        const day = String(row.day ?? "");
+        if (day) out.set(day, num(row.cache));
+      }
+    } catch {
+      // Same degradation as the model split: no cache column, everything else
+      // still renders.
+    } finally {
+      try {
+        db?.close();
+      } catch {
+        // ignore
+      }
+    }
+    return out;
+  }
+
   async quotas(): Promise<EngineQuota[]> {
+    // 2026-11-27 measured: snapshot 11.0 s, accounts 8.1 s with 129 accounts.
+    // The old 15 s budget aborted both whenever upstreams lagged, and an
+    // aborted request kept computing inside the engine (CPU pile-up). Leave
+    // generous headroom so a slow-but-alive engine still answers.
     const [snapshot, accountData] = await Promise.all([
-      this.call<Record<string, unknown>>("/api/accounts/usage/snapshot", {}, 15_000),
-      this.call<Record<string, unknown>>("/api/accounts").catch(() => ({})),
+      this.call<Record<string, unknown>>("/api/accounts/usage/snapshot", {}, 60_000),
+      this.call<Record<string, unknown>>("/api/accounts", {}, 30_000).catch(() => ({})),
     ]);
     const providers = new Map<string, string>();
     for (const account of extractList(accountData)) {
@@ -215,23 +493,79 @@ export class Agent2ApiAdapter implements EngineAdapter {
 
   /** Raw account records (public shape), including limiter/priority fields. */
   async accountRecords(): Promise<Record<string, unknown>[]> {
-    const data = await this.call<Record<string, unknown>>("/api/accounts", {}, 15_000);
+    // 2026-11-27: 8.1 s measured at 129 accounts; 15 s aborted under load.
+    const data = await this.call<Record<string, unknown>>("/api/accounts", {}, 30_000);
     return extractList(data) as unknown as Record<string, unknown>[];
   }
 
   /** Raw usage snapshot rows (per-account credit packs with `expireAt`). */
   async usageResults(): Promise<Record<string, unknown>[]> {
-    const data = await this.call<Record<string, unknown>>("/api/accounts/usage/snapshot", {}, 20_000);
+    // 2026-11-27: 11.0 s measured at 129 accounts; 20 s aborted under load.
+    const data = await this.call<Record<string, unknown>>("/api/accounts/usage/snapshot", {}, 60_000);
     const results = Array.isArray(data.results) ? data.results : [];
     return results.filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object");
   }
 
+  /**
+   * Per-account traffic statistics from the engine's own request log.
+   *
+   * The HTTP API exposes credits but not "who answered how many requests and
+   * when" — that lives in the `requests` table. Read it `readOnly`, same as
+   * `modelUsage`, and key by `account_id` so the mesh can flag idle accounts
+   * (balance left but no traffic) and failure streaks (401/429/5xx).
+   */
+  async accountUsage(days: number): Promise<AccountUsageRow[]> {
+    if (!this.dbPath) return [];
+    let db: DatabaseSync | null = null;
+    try {
+      db = new DatabaseSync(this.dbPath, { readOnly: true });
+      const since = Date.now() - Math.max(1, days) * 24 * 60 * 60 * 1000;
+      // `is_test` rows are the engine's own probes; counting them would make an
+      // untouched account look alive. Errors are split by kind because a 429/503
+      // flood is upstream capacity, while 401/402/403 means the account itself
+      // is dead — treating them alike flagged healthy accounts for disabling.
+      const rows = db
+        .prepare(
+          "SELECT account_id AS id, MAX(account_name) AS name, MAX(provider) AS provider, " +
+            "COUNT(*) AS requests, SUM(CASE WHEN status >= 400 THEN 1 ELSE 0 END) AS errors, " +
+            "SUM(CASE WHEN status IN (401, 402, 403) THEN 1 ELSE 0 END) AS cred, " +
+            "SUM(CASE WHEN status IN (429, 502, 503) THEN 1 ELSE 0 END) AS cap, " +
+            "MAX(ts) AS last_ts FROM requests " +
+            "WHERE ts >= ? AND is_test = 0 AND account_id IS NOT NULL AND account_id != '' " +
+            "GROUP BY account_id",
+        )
+        .all(since) as Array<Record<string, unknown>>;
+      return rows
+        .map((row) => ({
+          id: String(row.id ?? ""),
+          name: String(row.name ?? ""),
+          provider: String(row.provider ?? ""),
+          requests: num(row.requests),
+          errors: num(row.errors),
+          credentialErrors: num(row.cred),
+          capacityErrors: num(row.cap),
+          lastUsedAt: num(row.last_ts) || null,
+        }))
+        .filter((row) => row.id);
+    } catch {
+      return [];
+    } finally {
+      try {
+        db?.close();
+      } catch {
+        // Closing a read-only handle cannot fail in a way that matters here.
+      }
+    }
+  }
+
   /** The engine's own candidate queue for a model (same ordering as forwarding). */
   async routingQueue(model: string): Promise<Record<string, unknown>> {
+    // The queue evaluates every account that offers the model: ~150 ms for a
+    // handful of accounts, 10-17 s measured for a 280-account pool (2026-12-05).
     return this.call<Record<string, unknown>>(
       `/api/routing/queue?model=${encodeURIComponent(model)}`,
       {},
-      10_000,
+      30_000,
     );
   }
 
@@ -288,6 +622,24 @@ export class Agent2ApiAdapter implements EngineAdapter {
     return this.call<Record<string, unknown>>(
       `/api/session/login/wait?state=${encodeURIComponent(state)}`,
       {},
+      15_000,
+    );
+  }
+
+  /** 提交网页登录回调；Cookie JSON 字符串按原样交给提供商处理。 */
+  async completeLogin(state: string, callbackUrl: string): Promise<Record<string, unknown>> {
+    return this.call<Record<string, unknown>>(
+      "/api/session/login/callback",
+      { method: "POST", body: JSON.stringify({ state, callbackUrl }) },
+      30_000,
+    );
+  }
+
+  /** 取消进行中的登录任务。 */
+  async cancelLogin(state: string): Promise<Record<string, unknown>> {
+    return this.call<Record<string, unknown>>(
+      "/api/session/login/cancel",
+      { method: "POST", body: JSON.stringify({ state }) },
       15_000,
     );
   }
@@ -395,6 +747,58 @@ export class Agent2ApiAdapter implements EngineAdapter {
       },
       30_000,
     );
+  }
+
+  /**
+   * One real non-stream request through a published routing-group name.
+   *
+   * `/api/models/test` bypasses the engine's limiter and routing (measured
+   * 2026-12-05: a limiter-blocked account passed the test and the published
+   * name then answered 503), so this is the only proof that the name answers
+   * right now. A 200 with a `choices` array counts: a reasoning model may
+   * spend its whole output budget before any visible text.
+   */
+  async forwardCheck(
+    model: string,
+    prompt: string,
+  ): Promise<{ ok: boolean; status: number | null; message: string; preview?: string }> {
+    let status: number | null = null;
+    try {
+      const response = await fetch(`${this.gatewayBase}/v1/chat/completions`, {
+        method: "POST",
+        headers: { ...this.headers(), "content-type": "application/json" },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: "user", content: prompt }],
+          max_tokens: 1024,
+          stream: false,
+        }),
+        signal: AbortSignal.timeout(120_000),
+      });
+      status = response.status;
+      const text = await response.text();
+      let payload: Record<string, unknown> | null = null;
+      try {
+        payload = text ? (JSON.parse(text) as Record<string, unknown>) : null;
+      } catch {
+        payload = null;
+      }
+      if (!response.ok) return { ok: false, status, message: engineErrorMessage(payload, status, text) };
+      const choices = payload?.choices;
+      if (!Array.isArray(choices) || choices.length === 0) {
+        return { ok: false, status, message: "引擎返回 200 但没有 choices（请求没有被真正服务）" };
+      }
+      const message = (choices[0] as Record<string, unknown> | undefined)?.message as Record<string, unknown> | undefined;
+      const content = typeof message?.content === "string" ? message.content.trim() : "";
+      return {
+        ok: true,
+        status,
+        message: "真实转发验证通过",
+        ...(content ? { preview: content.slice(0, 120) } : {}),
+      };
+    } catch (error) {
+      return { ok: false, status, message: error instanceof Error ? error.message : String(error) };
+    }
   }
 
   /** 真实调用一次模型（用于验证接入是否可用）。 */
@@ -758,10 +1162,184 @@ export class Agent2ApiAdapter implements EngineAdapter {
       : (data as unknown as Agent2ApiPluginOperation);
     return operation?.id ? operation : null;
   }
+  // ── routing groups (independent public model names) ──────────────────
+
+  /**
+   * Routing-group API call that keeps the HTTP status.
+   *
+   * The generic `call` throws a plain `Error`, which loses the difference
+   * between a rejected write (409, optimistic lock) and a malformed request
+   * (400). The group API needs that distinction: a 409 must never be retried
+   * over another editor's change.
+   */
+  private async groupCall<T>(
+    path: string,
+    init: RequestInit = {},
+    timeoutMs = 20_000,
+  ): Promise<T> {
+    const headers = new Headers(this.headers());
+    if (init.body !== undefined) headers.set("content-type", "application/json");
+    const response = await fetch(`${this.gatewayBase}${path}`, {
+      ...init,
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const text = await response.text();
+    let payload: unknown = null;
+    if (text) {
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = null;
+      }
+    }
+    if (!response.ok) {
+      throw new Agent2ApiError(engineErrorMessage(payload, response.status, text), response.status);
+    }
+    if (payload && typeof payload === "object" && (payload as { success?: unknown }).success === false) {
+      throw new Agent2ApiError(engineErrorMessage(payload, response.status, text), response.status);
+    }
+    if (
+      payload &&
+      typeof payload === "object" &&
+      (payload as { success?: unknown }).success === true &&
+      "data" in payload
+    ) {
+      return (payload as { data: T }).data;
+    }
+    return payload as T;
+  }
+
+  /**
+   * Read the routing-group workspace: saved groups, revisions, catalog.
+   *
+   * The engine rebuilds the whole provider×model catalog on every call
+   * (measured 56 s at 427 accounts, 2026-12-04), so a cached snapshot answers
+   * reads and an expired one is refreshed in the background. Only a reader
+   * with no snapshot at all waits for the engine, and never past `waitMs`.
+   */
+  async routingGroups(options: RoutingGroupsReadOptions = {}): Promise<Agent2ApiRoutingGroupsSnapshot> {
+    const cached = this.groupsCache;
+    if (cached && !options.fresh) {
+      if (Date.now() - cached.at >= ROUTING_GROUPS_TTL_MS) {
+        void (this.groupsInFlight ?? this.fetchGroups()).catch(() => undefined);
+      }
+      return cached.value;
+    }
+    // `fresh` never joins an older read: it may have started before the change
+    // that made the caller ask for the current state.
+    const pending = options.fresh ? this.fetchGroups() : (this.groupsInFlight ?? this.fetchGroups());
+    const waitMs = options.waitMs ?? ROUTING_GROUPS_CALL_MS;
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(
+        () => reject(new Agent2ApiError(`Agent2API 路由目录仍在加载（引擎约需 1 分钟，已等待 ${Math.round(waitMs / 1000)} 秒）`, 504)),
+        waitMs,
+      );
+    });
+    return Promise.race([pending, timeout]).finally(() => clearTimeout(timer));
+  }
+
+  /** Start the slow first catalog read before anybody needs it; no-op once cached or loading. */
+  warmRoutingGroups(): void {
+    if (!this.groupsCache) void (this.groupsInFlight ?? this.fetchGroups()).catch(() => undefined);
+  }
+
+  private fetchGroups(): Promise<Agent2ApiRoutingGroupsSnapshot> {
+    const generation = this.groupsGeneration;
+    const pending = this.groupCall<Record<string, unknown>>("/api/routing/groups", {}, ROUTING_GROUPS_CALL_MS)
+      .then((data) => {
+        const value = parseRoutingGroups(data);
+        // A read that began before a write must not replace the post-write snapshot.
+        if (generation === this.groupsGeneration) this.groupsCache = { at: Date.now(), value };
+        return value;
+      })
+      .finally(() => {
+        if (this.groupsInFlight === pending) this.groupsInFlight = null;
+      });
+    this.groupsInFlight = pending;
+    return pending;
+  }
+
+  /**
+   * Write a routing group.
+   *
+   * `revision` is the optimistic lock: the engine refuses the write when the
+   * stored revision moved on, and answers 409. The group is written whole,
+   * so a refused write leaves the engine's configuration exactly as it was.
+   * The engine answers with the rebuilt workspace, which becomes the cache.
+   */
+  async saveRoutingGroup(
+    id: string,
+    group: Agent2ApiRoutingGroup | null,
+    revision: string,
+  ): Promise<Agent2ApiRoutingGroupsSnapshot> {
+    this.groupsGeneration += 1;
+    const data = await this.groupCall<Record<string, unknown>>(
+      "/api/routing/groups",
+      { method: "PUT", body: JSON.stringify({ id, group, revision }) },
+      ROUTING_GROUPS_CALL_MS,
+    );
+    const value = parseRoutingGroups(data);
+    this.groupsCache = { at: Date.now(), value };
+    return value;
+  }
 }
 
-function engineErrorMessage(payload: unknown, status: number, fallback: string): string {
-  const body = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
+/** How the engine's routing-group workspace is parsed; shared by the read and write paths. */
+function parseRoutingGroups(data: Record<string, unknown>): Agent2ApiRoutingGroupsSnapshot {
+  const groups = asRows(data.groups)
+    .map((row) => ({ group: normalizeRoutingGroup(row.group), revision: String(row.revision ?? "") }))
+    .filter((row): row is { group: Agent2ApiRoutingGroup; revision: string } => Boolean(row.group));
+  const catalog = asRows(data.catalog).map((row) => ({
+    provider: String(row.provider ?? ""),
+    providerLabel: row.providerLabel ? String(row.providerLabel) : undefined,
+    model: String(row.model ?? ""),
+    name: row.name ? String(row.name) : undefined,
+    accountCount: typeof row.accountCount === "number" ? row.accountCount : undefined,
+    capabilities: (row.capabilities ?? undefined) as Record<string, boolean> | undefined,
+  })).filter((row) => row.provider && row.model);
+  return { groups, newRevision: String(data.newRevision ?? ""), catalog };
+}
+
+/** Narrow an engine payload array to plain object rows. */
+function asRows(value: unknown): Array<Record<string, unknown>> {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object");
+}
+
+/**
+ * Normalise one group the engine returned.
+ *
+ * The engine's own shape is trusted but not assumed: a group missing its id
+ * or model is dropped rather than half-accepted, because a group without an
+ * id cannot be written back and one without a model has no public entry.
+ */
+function normalizeRoutingGroup(raw: unknown): Agent2ApiRoutingGroup | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const row = raw as Record<string, unknown>;
+  const id = String(row.id ?? "");
+  const model = String(row.model ?? "");
+  if (!id || !model) return null;
+  const members = asRows(row.members).map((member) => ({
+    id: String(member.id ?? ""),
+    provider: String(member.provider ?? ""),
+    model: String(member.model ?? ""),
+    included: member.included !== false,
+    accounts: Array.isArray(member.accounts) ? member.accounts.map((id) => String(id)) : [],
+  })).filter((member) => member.id && member.provider && member.model);
+  return {
+    id,
+    name: String(row.name ?? id),
+    model,
+    description: String(row.description ?? ""),
+    strategy: String(row.strategy ?? "order"),
+    sticky: String(row.sticky ?? "auto"),
+    members,
+  };
+}
+
+function engineErrorMessage(payload: unknown, status: number, fallback: string): string {  const body = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
   const raw = body?.error ?? body?.message;
   if (typeof raw === "string" && raw.trim()) return raw;
   if (raw && typeof raw === "object") {

@@ -2,12 +2,42 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { Aggregator, Logger, SecretBox, Store, Supervisor, type EngineSpec } from "@coding-hub/core";
-import { Agent2ApiAdapter, MagpieAdapter, type EngineAdapter, type EngineModel } from "@coding-hub/engines";
+import { Agent2ApiAdapter, ArenaClient, MagpieAdapter, MaiaSessionStore, MAIA_MODELS, type EngineAdapter, type EngineModel } from "@coding-hub/engines";
+import { mergeModelUsage, type ModelUsageDay, type ModelUsageRow, type ModelUsageTotals } from "./usage-board.js";
 import type { RuntimeConfig } from "./config.js";
 import { syncBenefits } from "./benefits.js";
 import { syncAihotDeals } from "./aihot-deals.js";
-import { RoutingPolicy, type RoutingPolicyOptions } from "./routing-policy.js";
+import { syncDealFeed } from "./deal-sources.js";
+import { lastCatalogSync, runCatalogSync, type CatalogSyncReport } from "./catalog-sync.js";
+import { DEFAULT_EXPIRY_PRIORITY_DAYS, DEFAULT_ROUTING_PERFORMANCE, RoutingPolicy, type RoutingPolicyOptions } from "./routing-policy.js";
+import { readRoutingObservations, type RoutingObservationsSnapshot } from "./routing-observations.js";
+import { readMagpieObservations } from "./magpie-observations.js";
+import { pruneSessionPins } from "./gateway.js";
+import { MODEL_FALLBACK_WINDOW_MS, SAME_RELEASE_EVIDENCE_MS, selectModelFallbacks, selectSameReleaseFallbacks, type ModelFallbackCandidate, type SmartRouteTier } from "./model-fallback.js";
+import { SMART_ROUTE_ALIASES, SMART_ROUTE_RELIABILITY, selectSmartRouteCandidates } from "./smart-route.js";
+import { modelReleaseKey } from "./model-performance.js";
 import { RecommendationEngine, type RecommendationOptions } from "./recommendations.js";
+import { MeshEngine } from "./mesh.js";
+import { VOICE_PROTOCOLS, VoicePool } from "./voice.js";
+import { QuworkApi } from "./quwork-api.js";
+import { QuworkManagedManager } from "./quwork-managed.js";
+import { createQuworkPoolSync } from "./quwork-pool.js";
+import { getQuworkClientVersion, getQuworkDeviceInfo } from "./quwork-local.js";
+import { VibeClient } from "./vibe.js";
+import { MaiaAuthManager } from "./maia-auth.js";
+import { BiviaClient } from "./bivia.js";
+import { HordeImages } from "./image-horde.js";
+import { HexideImages } from "./image-hexide.js";
+import { SnowCheckinManaged } from "./snow-checkin-managed.js";
+import {
+  isAccountModelInternalId,
+  mappedAccountModels,
+  publishedAccountModels,
+  readAccountModelState,
+  reconcileMappingGroups,
+  resolveAccountModel,
+} from "./account-models.js";
+
 import {
   catalogName,
   modelKey,
@@ -21,12 +51,50 @@ export interface PlatformSecrets {
   agent2apiApiKey: string;
 }
 
+/**
+ * Builds a NO_PROXY list that keeps whatever the host already exempts and adds
+ * the given hosts. Node/Bun match these entries case-insensitively and accept a
+ * leading dot for subdomains; duplicates are harmless but kept out anyway.
+ */
+function noProxyWith(...hosts: string[]): string {
+  const base = (process.env.NO_PROXY ?? process.env.no_proxy ?? "localhost,127.0.0.1,::1")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  for (const host of hosts) if (!base.includes(host)) base.push(host);
+  return base.join(",");
+}
+
+/** One row of the per-model usage board (merged across engines by model name). */
+export type { ModelUsageRow } from "./usage-board.js";
+
+export interface ModelUsageSnapshot {
+  windowDays: number;
+  generatedAt: number;
+  totals: ModelUsageTotals;
+  rows: ModelUsageRow[];
+  /** Engine-level per-day totals; Magpie does not split its days by model. */
+  daily: ModelUsageDay[];
+  /** Degradations the console must show rather than hide. */
+  notes: string[];
+}
+
 export class PlatformService {
   readonly store: Store;
   readonly logger: Logger;
   readonly supervisor: Supervisor;
   readonly secrets: SecretBox;
   readonly adapters: { magpie: MagpieAdapter; agent2api: Agent2ApiAdapter };
+  /** Direct Arena evaluation client. Not an engine: no supervisor, keys or failover. */
+  readonly arenaClient: ArenaClient;
+  /** MAIA account login + encrypted refresh-token persistence. */
+  readonly maiaAuth: MaiaAuthManager;
+  /** Live access-token clients exposed to the MAIA gateway. */
+  readonly maiaSessions: MaiaSessionStore;
+  readonly vibeClient: VibeClient | null;
+  readonly hordeImages: HordeImages;
+  /** Direct image provider (Hexide): not an engine, no supervisor, no failover. */
+  readonly hexideImages: HexideImages;
   readonly aggregator: Aggregator;
   readonly engineKeys: PlatformSecrets;
   readonly sessionSecret: string;
@@ -35,11 +103,24 @@ export class PlatformService {
   readonly readiness: Record<"magpie" | "agent2api", string | null>;
   readonly routingPolicy: RoutingPolicy;
   readonly recommendationEngine: RecommendationEngine;
+  readonly mesh: MeshEngine;
+  readonly quworkApi: QuworkApi;
+  readonly quworkManaged: QuworkManagedManager;
+  readonly snowCheckinManaged: SnowCheckinManaged;
   private started = false;
   private debugPruneTimer: NodeJS.Timeout | null = null;
   private benefitsTimer: NodeJS.Timeout | null = null;
+  /** Daily catalog sync round: interval timer plus the one-shot boot check. */
+  private catalogSyncTimer: NodeJS.Timeout | null = null;
+  private catalogSyncBootTimer: NodeJS.Timeout | null = null;
+  private catalogSyncRunning = false;
   /** Normalised model catalog across both engines, refreshed lazily. */
-  private catalogCache: { at: number; entries: Map<string, EngineCandidate[]> } | null = null;
+  private catalogCache: { at: number; entries: Map<string, EngineCandidate[]>; releases: Map<string, EngineCandidate[]> } | null = null;
+  /** Per-model usage board; see `modelUsage`. */
+  private usageCache: { days: number; at: number; snapshot: ModelUsageSnapshot } | null = null;
+  /** Share passive model speeds across recommendation and failure bursts. */
+  private modelSpeedCache: { at: number; windowMs: number; snapshot: RoutingObservationsSnapshot } | null = null;
+  private magpieSpeedCache: { at: number; snapshot: RoutingObservationsSnapshot } | null = null;
   /** Requests that had to be retried on the other engine. */
   private failovers = 0;
   /**
@@ -92,6 +173,10 @@ export class PlatformService {
     secretBox: SecretBox,
     supervisor: Supervisor,
     adapters: { magpie: MagpieAdapter; agent2api: Agent2ApiAdapter },
+    arenaClient: ArenaClient,
+    maiaAuth: MaiaAuthManager,
+    maiaSessions: MaiaSessionStore,
+    vibeClient: VibeClient | null,
     engineKeys: PlatformSecrets,
     sessionSecret: string,
     adminToken: string,
@@ -105,9 +190,37 @@ export class PlatformService {
     this.secrets = secretBox;
     this.supervisor = supervisor;
     this.adapters = adapters;
+    this.snowCheckinManaged = new SnowCheckinManaged(store, secretBox, join(config.dataDir, "snow-checkin.lock"));
+    this.arenaClient = arenaClient;
+    this.maiaAuth = maiaAuth;
+    this.maiaSessions = maiaSessions;
+    this.vibeClient = vibeClient;
+    this.hordeImages = new HordeImages({ store, secrets: secretBox, dataDir: config.dataDir,
+      onTerminal: (job) => store.recordGatewayRequest({ ...job, engine: "direct", stream: false }),
+    });
+    this.hexideImages = new HexideImages({ store, secrets: secretBox, dataDir: config.dataDir });
     this.engineKeys = engineKeys;
     this.sessionSecret = sessionSecret;
     this.aggregator = new Aggregator(store, [adapters.magpie, adapters.agent2api], logger);
+    this.quworkApi = new QuworkApi({ device: getQuworkDeviceInfo, version: getQuworkClientVersion });
+    const syncQuwork = createQuworkPoolSync({
+      baseUrl: adapters.agent2api.gatewayBase,
+      apiKey: engineKeys.agent2apiApiKey,
+    });
+    this.quworkManaged = new QuworkManagedManager({
+      store,
+      secrets: secretBox,
+      refresh: (session, signal) => this.quworkApi.refresh(session, signal),
+      dailyCheckin: (session, signal) => this.quworkApi.dailyCheckin(session, signal),
+      sync: async (session, name) => {
+        const result = await syncQuwork(session, name);
+        this.refreshEngineCatalog();
+        // 池已落库后，快照失败不能令成功的账号被判为续期失败。
+        try { await this.aggregator.tick(); } catch { logger.warn("quwork", "account_synced_snapshot_pending"); }
+        return result;
+      },
+      log: (message) => logger.warn("quwork", message),
+    });
     this.adminTokenPath = join(config.dataDir, "admin-token.txt");
     this.adminToken = adminToken;
     this.readiness = readiness;
@@ -120,10 +233,15 @@ export class PlatformService {
       },
       {
         ...routingPolicyOptions,
+        preferredAccountId: store.kvGetJson<string | null>("routing:preferredAccountId", null),
+        savePreferredAccount: (accountId) => store.kvSetJson("routing:preferredAccountId", accountId),
         // Scope the sweep to what the client actually calls. The engine exposes
         // ~880 models but accepts only 500 per-model profiles; without a bound
         // the sweep retried the overflow on every tick.
         trackedModels: () => store.modelsWithTraffic("agent2api", 30 * 24 * 60 * 60 * 1000, 400),
+        observations: (windowMs) => readRoutingObservations(
+          join(config.dataDir, "engines", "agent2api", "agent2api.db"), windowMs,
+        ),
       },
     );
     this.recommendationEngine = new RecommendationEngine(
@@ -133,11 +251,26 @@ export class PlatformService {
         if (level === "warn") logger.warn("recommendations", message);
         else logger.info("recommendations", message);
       },
-      { ...recommendationOptions, trackedModels: () => store.modelsWithTraffic("agent2api", 30 * 24 * 60 * 60 * 1000, 400) },
+      {
+        ...recommendationOptions,
+        trackedModels: () => store.modelsWithTraffic("agent2api", 30 * 24 * 60 * 60 * 1000, 400),
+        observations: (windowMs) => this.modelSpeedObservations(Date.now(), windowMs),
+      },
+    );
+    this.mesh = new MeshEngine(
+      adapters.agent2api,
+      adapters.magpie,
+      (level, message) => {
+        store.addEvent(level, "mesh", message);
+        if (level === "warn") logger.warn("mesh", message);
+        else logger.info("mesh", message);
+      },
+      { trackedModels: () => store.modelsWithTraffic("agent2api", 30 * 24 * 60 * 60 * 1000, 400) },
     );
   }
 
   static create(config: RuntimeConfig, env: NodeJS.ProcessEnv = process.env): PlatformService {
+    const vibeClient = VibeClient.fromEnv(env);
     mkdirSync(config.dataDir, { recursive: true });
     mkdirSync(config.logsDir, { recursive: true });
     const logger = new Logger(join(config.logsDir, "platform.log"));
@@ -161,10 +294,29 @@ export class PlatformService {
       `http://127.0.0.1:${config.magpie.webPort}`,
       magpieWebKey,
     );
-    const agent2api = new Agent2ApiAdapter(`http://127.0.0.1:${config.agent2api.port}`, agent2apiApiKey);
+    const engineData = join(config.dataDir, "engines");
+    const agent2api = new Agent2ApiAdapter(
+      `http://127.0.0.1:${config.agent2api.port}`,
+      agent2apiApiKey,
+      // Per-model input/output/cache split is not exposed over HTTP (the only
+      // endpoint that carries it pages 500 rows at a time, ~8 s per page), so
+      // the adapter reads this file `readOnly` for the usage board.
+      join(engineData, "agent2api", "agent2api.db"),
+    );
+    // Arena is a direct upstream, not a supervised engine. Session materials
+    // (cookie/cx/recaptcha) are never stored here — the caller sends them per
+    // request. Only non-secret transport limits come from config.
+    const arenaClient = new ArenaClient({
+      ...(config.arena.baseUrl ? { baseUrl: config.arena.baseUrl } : {}),
+      ...(config.arena.timeoutMs !== undefined ? { timeoutMs: config.arena.timeoutMs } : {}),
+      ...(config.arena.maxResponseBytes !== undefined ? { maxResponseBytes: config.arena.maxResponseBytes } : {}),
+      ...(config.arena.maxLineLength !== undefined ? { maxLineLength: config.arena.maxLineLength } : {}),
+    });
+    const maiaSessions = new MaiaSessionStore();
+    const maiaAuth = new MaiaAuthManager(store, secretBox, maiaSessions);
     logger.info(
       "platform",
-      `engines loopback ports: magpie ${config.magpie.gatewayPort}/${config.magpie.webPort}, agent2api ${config.agent2api.port}`,
+      `engines loopback ports: magpie ${config.magpie.gatewayPort}/${config.magpie.webPort}, agent2api ${config.agent2api.port}; arena ${arenaClient.baseUrl}`,
     );
 
     const supervisor = new Supervisor(config.logsDir, (level, scope, message) => {
@@ -182,7 +334,6 @@ export class PlatformService {
       "server",
       win ? "agent2api-server.exe" : "agent2api-server",
     );
-    const engineData = join(config.dataDir, "engines");
 
     const magpieSpec: EngineSpec = {
       id: "magpie",
@@ -194,9 +345,20 @@ export class PlatformService {
         MAGPIE_WEB_KEY: magpieWebKey,
         XDG_CONFIG_HOME: join(engineData, "magpie", "config"),
         XDG_CACHE_HOME: join(engineData, "magpie", "cache"),
+        // 星驰 must not ride the host's v2rayN proxy: its node cuts long HTTP/2
+        // streams after ~20 s (measured 2026-11-26 — proxied streams died with
+        // "Upstream HTTP/2 stream failed" at 21 s, while direct ones completed
+        // 132–150 s / ~850 KB). Everything else keeps the host proxy, so the
+        // overseas fetches that need it are unaffected.
+        NO_PROXY: noProxyWith("xingchiapi.com", ".xingchiapi.com"),
+        no_proxy: noProxyWith("xingchiapi.com", ".xingchiapi.com"),
       },
       healthUrl: `http://127.0.0.1:${config.magpie.gatewayPort}/api/hello`,
-      healthTimeoutMs: 4000,
+      // Magpie stalls 30–40 s per request when its catalog filelock contends
+      // (measured 2026-11-26 19:20: requests "held 40 s before routing"), and a
+      // 4 s probe then killed a busy-but-alive engine, which is what turned
+      // routine stalls into `fetch failed` windows for every in-flight turn.
+      healthTimeoutMs: 15_000,
       guardPorts: [config.magpie.gatewayPort, config.magpie.webPort],
     };
     const a2aUiDir = join(config.enginesDir, "agent2api", win ? "win32" : "linux", "server", "ui");
@@ -214,7 +376,11 @@ export class PlatformService {
         ...(existsSync(a2aUiDir) ? { AGENT2API_UI_DIR: a2aUiDir } : {}),
       },
       healthUrl: `http://127.0.0.1:${config.agent2api.port}/health`,
-      healthTimeoutMs: 4000,
+      // Same lesson as magpie above: this engine legitimately needs 8-11 s on
+      // its accounts/usage endpoints (129 accounts), and a 4 s probe failed every
+      // cycle while it was busy — the log is full of `health probe failed`.
+      // Probe patience must exceed the engine's worst honest response time.
+      healthTimeoutMs: 15_000,
       guardPorts: [config.agent2api.port],
     };
     supervisor.register(magpieSpec);
@@ -237,7 +403,7 @@ export class PlatformService {
     };
 
     const routingPolicyEnabled = (env.PLATFORM_ROUTING_POLICY ?? "on").trim().toLowerCase() !== "off";
-    const expiryDays = Math.max(1, Number(env.PLATFORM_EXPIRY_PRIORITY_DAYS ?? 3) || 3);
+    const expiryDays = Math.max(1, Number(env.PLATFORM_EXPIRY_PRIORITY_DAYS ?? DEFAULT_EXPIRY_PRIORITY_DAYS) || DEFAULT_EXPIRY_PRIORITY_DAYS);
     const intervalMs = Math.max(15_000, Number(env.PLATFORM_ROUTING_POLICY_INTERVAL_MS ?? 30_000) || 30_000);
     // `rotate` shares each model across every account that can serve it, so no
     // account sits idle; `spreadSticky=session` keeps one conversation on one
@@ -256,7 +422,7 @@ export class PlatformService {
     // 每日推荐：默认给 5 个候选（前端至少展示 3 个），模型评估范围设上限以控制引擎压力。
     const recommendLimit = Math.max(1, Number(env.PLATFORM_RECOMMEND_LIMIT ?? 5) || 5);
     const recommendMaxModels = Math.max(1, Number(env.PLATFORM_RECOMMEND_MAX_MODELS ?? 200) || 200);
-    // 推荐窗口独立于路由策略的 3 天应急窗口：太短会让大部分日子没有可烧的临期积分。
+    // 推荐窗口独立于路由策略的 7 天优先窗口：太短会让大部分日子没有可烧的临期积分。
     const recommendWindowDays = Math.max(1, Number(env.PLATFORM_RECOMMEND_WINDOW_DAYS ?? 30) || 30);
 
     return new PlatformService(
@@ -267,11 +433,26 @@ export class PlatformService {
       secretBox,
       supervisor,
       { magpie, agent2api },
+      arenaClient,
+      maiaAuth,
+      maiaSessions,
+      vibeClient,
       { magpieWebKey, agent2apiApiKey },
       sessionSecret,
       adminToken,
       readiness,
-      { enabled: routingPolicyEnabled, expiryDays, intervalMs, spreadStrategy, spreadSticky },
+      {
+        enabled: routingPolicyEnabled, expiryDays, intervalMs, spreadStrategy, spreadSticky,
+        creditMaxAgeMs: Number(env.PLATFORM_ROUTING_CREDIT_MAX_AGE_HOURS ?? 24) * 60 * 60 * 1000,
+        queueConcurrency: Number(env.PLATFORM_ROUTING_QUEUE_CONCURRENCY ?? 4),
+        performance: {
+          windowMs: Number(env.PLATFORM_ROUTING_PERFORMANCE_WINDOW_HOURS ?? 24) * 60 * 60 * 1000,
+          minSamples: Number(env.PLATFORM_ROUTING_MIN_SAMPLES ?? 5),
+          minSuccessRate: Number(env.PLATFORM_ROUTING_MIN_SUCCESS_RATE ?? 0.8),
+          maxFirstResponseMs: Number(env.PLATFORM_ROUTING_MAX_FIRST_RESPONSE_MS ?? 15_000),
+          minTokensPerSecond: Number(env.PLATFORM_ROUTING_MIN_TOKENS_PER_SECOND ?? DEFAULT_ROUTING_PERFORMANCE.minTokensPerSecond),
+        },
+      },
       { expiryDays: recommendWindowDays, limit: recommendLimit, maxModels: recommendMaxModels },
     );
   }
@@ -281,13 +462,43 @@ export class PlatformService {
     this.started = true;
     this.logger.info("platform", `data=${this.config.dataDir}`);
     this.store.addEvent("info", "platform", "control plane started");
+    // The engine needs about a minute to answer the first routing-group read
+    // (account-model catalog); start it now, and again in case the engine was
+    // not listening yet, so the first page does not wait for it.
+    this.adapters.agent2api.warmRoutingGroups();
+    for (const delay of [45_000, 150_000]) {
+      setTimeout(() => this.adapters.agent2api.warmRoutingGroups(), delay).unref?.();
+    }
+    // 引擎里的映射组与登记对账（兜住「写到一半中断」留下的不一致）：等第一次
+    // 目录读回来再做；成员没变时不会写引擎。
+    setTimeout(() => {
+      reconcileMappingGroups(this)
+        .then((result) => {
+          if (result.failed.length > 0) {
+            this.logger.warn("account-models", `映射组对账：${result.checked} 个模型里 ${result.failed.length} 个没对齐（下次启动再试）：${result.failed.join("；")}`);
+            return;
+          }
+          this.logger.info("account-models", `映射组对账完成：${result.checked} 个模型`);
+        })
+        .catch((error) => this.logger.warn("account-models", `映射组对账失败：${(error as Error).message}`));
+    }, 20_000).unref?.();
+    await this.maiaAuth.initialize();
     this.store.pruneGatewayDebug();
+    const prunePins = (): void => {
+      try {
+        pruneSessionPins(this.store.db);
+      } catch (error) {
+        this.logger.warn("gateway", `smart-route pin prune failed: ${(error as Error).message}`);
+      }
+    };
+    prunePins();
     this.debugPruneTimer = setInterval(() => {
       try {
         this.store.pruneGatewayDebug();
       } catch (error) {
         this.logger.warn("gateway", `debug log prune failed: ${(error as Error).message}`);
       }
+      prunePins();
     }, 60 * 60 * 1000);
     this.debugPruneTimer.unref();
     // 免费额度/福利监控：启动即同步一次（失败不阻塞启动），之后每天一次
@@ -299,16 +510,32 @@ export class PlatformService {
       if (level === "warn") this.logger.warn("aihot", message);
       else this.logger.info("aihot", message);
     }).catch((error: Error) => this.logger.warn("aihot", `首次同步失败：${error.message}`));
+    // 多源聚合：启动即拉一次（失败不阻塞），之后随 1 小时定时器刷新。
+    void syncDealFeed(this.store, (level, message) => {
+      if (level === "warn") this.logger.warn("deals", message);
+      else this.logger.info("deals", message);
+    }).catch((error: Error) => this.logger.warn("deals", `首次聚合失败：${error.message}`));
+    // 活动/福利变化快，1 小时一次；失败会记进 kv，页面能看到「上次失败原因」。
     this.benefitsTimer = setInterval(() => {
       void syncBenefits(this.store, (level, message) => {
         if (level === "warn") this.logger.warn("benefits", message);
         else this.logger.info("benefits", message);
-      }).catch((error: Error) => this.logger.warn("benefits", `同步失败：${error.message}`));
+      }).catch((error: Error) => {
+        this.logger.warn("benefits", `同步失败：${error.message}`);
+        this.store.kvSet("benefits_sync_error", error.message);
+      });
       void syncAihotDeals(this.store, (level, message) => {
         if (level === "warn") this.logger.warn("aihot", message);
         else this.logger.info("aihot", message);
-      }).catch((error: Error) => this.logger.warn("aihot", `同步失败：${error.message}`));
-    }, 24 * 60 * 60 * 1000);
+      }).catch((error: Error) => {
+        this.logger.warn("aihot", `同步失败：${error.message}`);
+        this.store.kvSet("aihot_sync_error", error.message);
+      });
+      void syncDealFeed(this.store, (level, message) => {
+        if (level === "warn") this.logger.warn("deals", message);
+        else this.logger.info("deals", message);
+      }).catch((error: Error) => this.logger.warn("deals", `聚合失败：${error.message}`));
+    }, 60 * 60 * 1000);
     this.benefitsTimer.unref();
     for (const engine of this.supervisor.list()) {
       const problem = this.readiness[engine.id];
@@ -316,7 +543,9 @@ export class PlatformService {
       else void this.supervisor.start(engine.id).catch((error: Error) => this.logger.error(engine.id, error.message));
     }
     this.aggregator.start();
+    this.quworkManaged.start();
     this.routingPolicy.start();
+    this.startCatalogSyncLoop();
     this.supervisor.onState((state) => {
       // This listener runs inside the supervisor's health interval. Persisting
       // engine state must never be able to take the control plane down: an
@@ -348,11 +577,18 @@ export class PlatformService {
   }
 
   async stop(): Promise<void> {
+    this.vibeClient?.close();
+    this.maiaAuth.close();
     if (this.debugPruneTimer) clearInterval(this.debugPruneTimer);
     this.debugPruneTimer = null;
     if (this.benefitsTimer) clearInterval(this.benefitsTimer);
     this.benefitsTimer = null;
+    if (this.catalogSyncTimer) clearInterval(this.catalogSyncTimer);
+    this.catalogSyncTimer = null;
+    if (this.catalogSyncBootTimer) clearTimeout(this.catalogSyncBootTimer);
+    this.catalogSyncBootTimer = null;
     this.routingPolicy.stop();
+    await this.quworkManaged.stop();
     this.aggregator.stop();
     await this.supervisor.shutdown();
     this.store.addEvent("info", "platform", "control plane stopped");
@@ -372,14 +608,203 @@ export class PlatformService {
    * a model; the ordering favours the side with more enabled accounts.
    */
   async engineCandidates(model: string): Promise<EngineCandidate[]> {
-    const entries = await this.engineCatalog();
-    const exact = entries.get(modelKey(model)) ?? [];
+    const publication = resolveAccountModel(this.store, model);
+    if (publication) {
+      if (!publication.enabled) return [];
+      return [{ engine: publication.engine, model: publication.engine === "agent2api" ? publication.alias : publication.model }];
+    }
+    await this.engineCatalog();
+    const catalog = this.catalogCache!;
+    // The exact name wins on each engine: a client asking for
+    // `casa-gpt-6.2-sol` must reach that relay, not another relay of the same
+    // release. Only an engine without an exact entry falls back to the first
+    // same-release entry (`zcode/gpt-6.2-sol` for `casa-gpt-6.2-sol`).
+    const exact = [...(catalog.entries.get(modelKey(model)) ?? [])];
+    for (const candidate of catalog.releases.get(modelKey(modelReleaseKey(model))) ?? []) {
+      if (!exact.some((entry) => entry.engine === candidate.engine)) exact.push(candidate);
+    }
     if (exact.length === 0) return [];
     const counts: Record<EngineId, number> = { magpie: 0, agent2api: 0 };
     for (const account of this.store.listAccounts()) {
       if (account.enabled) counts[account.engine] += 1;
     }
     return orderCandidates(exact, counts, this.store.defaultEngine());
+  }
+
+  private modelSpeedObservations(now = Date.now(), windowMs = MODEL_FALLBACK_WINDOW_MS): RoutingObservationsSnapshot {
+    const boundedWindowMs = Math.max(1, windowMs);
+    if (this.modelSpeedCache && this.modelSpeedCache.windowMs === boundedWindowMs && now >= this.modelSpeedCache.at && now - this.modelSpeedCache.at < 30_000) {
+      return this.modelSpeedCache.snapshot;
+    }
+    const snapshot = readRoutingObservations(
+      join(this.config.dataDir, "engines", "agent2api", "agent2api.db"), boundedWindowMs, now,
+    );
+    this.modelSpeedCache = { at: now, windowMs: boundedWindowMs, snapshot };
+    return snapshot;
+  }
+
+  /**
+   * Magpie's own per-request log (`usage.jsonl`), aggregated per Magpie model
+   * id. Read-only, tail-bounded, cached 30 s like the Agent2API reader.
+   */
+  private magpieSpeedObservations(now = Date.now()): RoutingObservationsSnapshot {
+    if (this.magpieSpeedCache && now >= this.magpieSpeedCache.at && now - this.magpieSpeedCache.at < 30_000) {
+      return this.magpieSpeedCache.snapshot;
+    }
+    const snapshot = readMagpieObservations(
+      join(this.config.dataDir, "engines", "magpie", "config", "magpie", "usage.jsonl"), MODEL_FALLBACK_WINDOW_MS, now,
+    );
+    this.magpieSpeedCache = { at: now, snapshot };
+    return snapshot;
+  }
+
+  /**
+   * Final outcomes of the last 24 h per engine/model pair, read once per
+   * selection. `recentSuccesses` is the evidence smart-route and model
+   * fallback require; `isUnreliable` flags pairs whose clients mostly saw
+   * failures (measured 2026-12-01: casa-gpt-6.2-astra 2980/4071 = 73 %).
+   * Availability failures count against a pair (5xx, auth, balance, rate
+   * limit, missing model); client-shaped 400/413 and cancellations do not.
+   * `provenPromptTokens` is the largest prompt (input + cache read tokens) a
+   * pair answered with 2xx; failed rows carry no usage, so it measures what
+   * fits, never what failed.
+   */
+  private recentModelOutcomes(now: number, windowMs = MODEL_FALLBACK_WINDOW_MS): {
+    recentSuccesses: EngineCandidate[];
+    isUnreliable: (candidate: EngineCandidate) => boolean;
+    provenPromptTokens: (candidate: EngineCandidate) => number | null;
+  } {
+    const rows = this.store.db.prepare(
+      "SELECT engine, model, " +
+      "SUM(CASE WHEN status >= 200 AND status < 300 THEN 1 ELSE 0 END) AS ok, " +
+      "SUM(CASE WHEN status >= 500 OR status IN (401, 402, 403, 404, 408, 429) THEN 1 ELSE 0 END) AS failed, " +
+      "MAX(CASE WHEN status >= 200 AND status < 300 THEN ts END) AS last_ok, " +
+      "MAX(CASE WHEN status >= 200 AND status < 300 AND (input_tokens IS NOT NULL OR cache_read_tokens IS NOT NULL) " +
+      "THEN COALESCE(input_tokens, 0) + COALESCE(cache_read_tokens, 0) END) AS max_prompt " +
+      "FROM gateway_requests WHERE ts >= ? AND ts <= ? AND model <> '' GROUP BY engine, model",
+    ).all(now - windowMs, now) as unknown as Array<{
+      engine: EngineId; model: string; ok: number; failed: number; last_ok: number | null; max_prompt: number | null;
+    }>;
+    const recentSuccesses = rows
+      .filter((row) => row.ok > 0 && row.last_ok !== null)
+      .sort((left, right) => right.last_ok! - left.last_ok!)
+      .slice(0, 100)
+      .map(({ engine, model }) => ({ engine, model }));
+    const unreliable = new Set(rows
+      .filter((row) => row.ok + row.failed >= SMART_ROUTE_RELIABILITY.minSamples &&
+        row.ok / (row.ok + row.failed) < SMART_ROUTE_RELIABILITY.minSuccessRate)
+      .map((row) => JSON.stringify([row.engine, row.model])));
+    const proven = new Map(rows
+      .filter((row) => row.max_prompt !== null && row.max_prompt > 0)
+      .map((row) => [JSON.stringify([row.engine, row.model]), row.max_prompt!]));
+    return {
+      recentSuccesses,
+      isUnreliable: (candidate) => unreliable.has(JSON.stringify([candidate.engine, candidate.model])),
+      provenPromptTokens: (candidate) => proven.get(JSON.stringify([candidate.engine, candidate.model])) ?? null,
+    };
+  }
+
+  private isPenalizedCandidate(candidate: EngineCandidate): boolean {
+    return this.enginePenalized(modelKey(catalogName(candidate.engine, candidate.model)), candidate.engine);
+  }
+
+  /** Built-in dynamic alias: choose a proven release before dispatch, then retain its engine cascade. */
+  async smartRouteCandidates(
+    endpoint: string,
+    body: Record<string, unknown> | null,
+    options: {
+      tier?: SmartRouteTier;
+      /** The pair this conversation already used; kept while still eligible. */
+      pinned?: EngineCandidate | null;
+      isContextCapped?: (candidate: EngineCandidate) => boolean;
+      /** Estimated prompt size of this request; see `estimatePromptTokens`. */
+      promptTokens?: number;
+    } = {},
+  ): Promise<EngineCandidate[]> {
+    const now = Date.now();
+    const outcomes = this.recentModelOutcomes(now);
+    const [preferred] = selectSmartRouteCandidates({
+      endpoint,
+      body,
+      catalog: await this.catalogPairs(),
+      recentSuccesses: outcomes.recentSuccesses,
+      recommendations: this.recommendationEngine.cachedSnapshot(),
+      observations: this.modelSpeedObservations(now).rows,
+      magpieObservations: this.magpieSpeedObservations(now).rows,
+      isPenalized: (candidate) => this.isPenalizedCandidate(candidate),
+      isUnreliable: outcomes.isUnreliable,
+      isContextCapped: options.isContextCapped,
+      promptTokens: options.promptTokens,
+      provenPromptTokens: outcomes.provenPromptTokens,
+      pinned: options.pinned,
+      tier: options.tier,
+      now,
+    });
+    if (!preferred) return [];
+    const peers = await this.engineCandidates(catalogName(preferred.engine, preferred.model));
+    return [preferred, ...peers.filter((candidate) =>
+      (candidate.engine !== preferred.engine || candidate.model !== preferred.model) &&
+      !this.isPenalizedCandidate(candidate),
+    )];
+  }
+
+  /**
+   * The same release on other relays/engines, for a request whose resolved
+   * pair just failed. Evidence spans a week (relays used only occasionally
+   * still count); reliability and size fit use the usual 24 h window.
+   */
+  async sameReleaseFallbackCandidates(
+    original: EngineCandidate,
+    endpoint: string,
+    body: Record<string, unknown> | null,
+    options: { smartRoute?: boolean; promptTokens?: number } = {},
+  ): Promise<ModelFallbackCandidate[]> {
+    const now = Date.now();
+    const recent = this.recentModelOutcomes(now);
+    const week = this.recentModelOutcomes(now, SAME_RELEASE_EVIDENCE_MS);
+    return selectSameReleaseFallbacks({
+      original,
+      endpoint,
+      body,
+      catalog: await this.catalogPairs(),
+      recentSuccesses: week.recentSuccesses,
+      isPenalized: (candidate) => this.isPenalizedCandidate(candidate),
+      isUnreliable: recent.isUnreliable,
+      promptTokens: options.promptTokens,
+      provenPromptTokens: week.provenPromptTokens,
+      smartRoute: options.smartRoute,
+    });
+  }
+
+  /** Bounded, evidence-backed alternatives; only consulted after the original model fails. */
+  async modelFallbackCandidates(
+    model: string,
+    endpoint: string,
+    body: Record<string, unknown> | null,
+    options: { smartRoute?: boolean; tier?: SmartRouteTier; promptTokens?: number } = {},
+  ): Promise<ModelFallbackCandidate[]> {
+    const now = Date.now();
+    const outcomes = this.recentModelOutcomes(now);
+    return selectModelFallbacks({
+      requestedModel: model,
+      endpoint,
+      body,
+      catalog: await this.catalogPairs(),
+      recentSuccesses: outcomes.recentSuccesses,
+      recommendations: this.recommendationEngine.cachedSnapshot(),
+      observations: this.modelSpeedObservations(now).rows,
+      magpieObservations: this.magpieSpeedObservations(now).rows,
+      // Penalized pairs must be gone before the two-slot cut: filtering after
+      // the slice let two penalized candidates eat both slots, so the list came
+      // back empty even when a healthy third model existed.
+      isPenalized: (candidate) => this.isPenalizedCandidate(candidate),
+      isUnreliable: outcomes.isUnreliable,
+      promptTokens: options.promptTokens,
+      provenPromptTokens: outcomes.provenPromptTokens,
+      smartRoute: options.smartRoute,
+      tier: options.tier,
+      now,
+    });
   }
 
   /** Normalised cross-engine catalog; cached briefly because engines change slowly. */
@@ -390,6 +815,10 @@ export class PlatformService {
       this.adapters.agent2api.models().catch(() => []),
     ]);
     const entries = new Map<string, EngineCandidate[]>();
+    // Every relay of one release, all of them: `casa-gpt-6.2-astra`,
+    // `gpt-6.2-astra` and `codexrelay-gpt-6.2-astra` are separate providers on
+    // one engine, so the engine cannot fail over between them by itself.
+    const releases = new Map<string, EngineCandidate[]>();
     const add = (engine: EngineId, id: string): void => {
       const key = modelKey(catalogName(engine, id));
       const list = entries.get(key) ?? [];
@@ -397,16 +826,88 @@ export class PlatformService {
       // one candidate per engine is enough, the engine picks the account.
       if (!list.some((candidate) => candidate.engine === engine)) list.push({ engine, model: id });
       entries.set(key, list);
+      const release = modelKey(modelReleaseKey(catalogName(engine, id)));
+      const relays = releases.get(release) ?? [];
+      if (!relays.some((candidate) => candidate.engine === engine && candidate.model === id)) relays.push({ engine, model: id });
+      releases.set(release, relays);
     };
     for (const model of magpieModels) add("magpie", model.id);
     for (const model of poolModels) add("agent2api", model.id);
-    this.catalogCache = { at: Date.now(), entries };
+    this.catalogCache = { at: Date.now(), entries, releases };
     return entries;
+  }
+
+  /** Every engine/model pair in both catalogs, each relay listed once. */
+  private async catalogPairs(): Promise<EngineCandidate[]> {
+    await this.engineCatalog();
+    return [...this.catalogCache!.releases.values()].flat();
   }
 
   /** Drop the catalog cache so the next lookup sees freshly synced engines. */
   refreshEngineCatalog(): void {
     this.catalogCache = null;
+    this.routingPolicy.invalidate();
+  }
+
+  /** Last catalog-sync ledger written by the daily round (null = never ran). */
+  catalogSyncState(): CatalogSyncReport | null {
+    return lastCatalogSync(this.store);
+  }
+
+  /** True while a round is in flight; the route uses it to answer 409. */
+  get catalogSyncBusy(): boolean {
+    return this.catalogSyncRunning;
+  }
+
+  /**
+   * One catalog round: refresh every provider's upstream list through the
+   * engine, wake the providers that have no enabled account left, then make the
+   * control plane look at the new list — merged catalog, routing sweep, mesh.
+   */
+  async syncCatalogNow(options: { revive?: boolean } = {}): Promise<CatalogSyncReport> {
+    if (this.catalogSyncRunning) throw new Error("模型目录同步已在进行中");
+    this.catalogSyncRunning = true;
+    try {
+      const report = await runCatalogSync(this.adapters.agent2api, this.store, {
+        ...options,
+        log: (level, message) => {
+          this.store.addEvent(level, "catalog", message);
+          if (level === "warn") this.logger.warn("catalog", message);
+          else this.logger.info("catalog", message);
+        },
+      });
+      this.refreshEngineCatalog();
+      this.mesh.invalidate();
+      // Magpie keeps its own provider quotas; refreshing them in the same round
+      // is what lets a rested key rejoin rotation without another button press.
+      void this.adapters.magpie.refreshQuotas().catch(() => undefined);
+      return report;
+    } finally {
+      this.catalogSyncRunning = false;
+    }
+  }
+
+  /**
+   * Schedules the daily round. The first check runs shortly after boot — but
+   * only when the ledger is already stale, so a restart every few minutes does
+   * not turn into a refresh storm against the same upstreams.
+   */
+  private startCatalogSyncLoop(): void {
+    if (this.config.modelRefreshEnabled === false) return;
+    const intervalMs = this.config.modelRefreshMs ?? 24 * 60 * 60_000;
+    const run = (): void => {
+      void this.syncCatalogNow().catch((error: Error) => {
+        this.logger.warn("catalog", `定时同步失败：${error.message}`);
+      });
+    };
+    const last = this.catalogSyncState()?.at ?? 0;
+    this.catalogSyncBootTimer = setTimeout(() => {
+      this.catalogSyncBootTimer = null;
+      if (Date.now() - last >= intervalMs) run();
+    }, 90_000);
+    this.catalogSyncBootTimer.unref();
+    this.catalogSyncTimer = setInterval(run, intervalMs);
+    this.catalogSyncTimer.unref();
   }
 
   /** Distinct models known across both engines (console health readout). */
@@ -417,7 +918,8 @@ export class PlatformService {
   /** How many of those models exist on BOTH engines — the cascade-able ones. */
   async sharedModelCount(): Promise<number> {
     let shared = 0;
-    for (const candidates of (await this.engineCatalog()).values()) {
+    await this.engineCatalog();
+    for (const candidates of this.catalogCache!.releases.values()) {
       if (new Set(candidates.map((candidate) => candidate.engine)).size > 1) shared += 1;
     }
     return shared;
@@ -428,10 +930,145 @@ export class PlatformService {
       this.adapters.magpie.models().catch(() => []),
       this.adapters.agent2api.models().catch(() => []),
     ]);
+    const managedOnly = readAccountModelState(this.store).managedOnly;
+    // 旧方案的发布名（每账号一个别名）要单独列出来；现行方案的映射保留原模型名，
+    // 本来就在引擎目录里，这里只负责「托管模式下只留勾选过的」。
+    const published = publishedAccountModels(this.store, [...magpieModels, ...poolModels]);
+    const mappedKeys = new Set(mappedAccountModels(this.store).map((item) => item.key));
+    const visible = (engine: "magpie" | "agent2api", model: EngineModel): boolean =>
+      !managedOnly || mappedKeys.has(`${engine}|${model.id.toLowerCase()}`);
+    // 引擎会把自己建的路由组（内部映射名、旧方案的账号别名）也列进目录：
+    // 它们只是网关内部改写用的名字，不对外。
+    const internal = (model: EngineModel): boolean => isAccountModelInternalId(model.id);
+    // 登记里在映射中、但引擎目录还没列出来的模型也要出现，否则托管模式下会凭空少一个。
+    const listed = new Set([...magpieModels, ...poolModels].map((model) => model.id.toLowerCase()));
+    const lagging = managedOnly
+      ? mappedAccountModels(this.store).filter((item) => !listed.has(item.model.toLowerCase()))
+      : [];
     return [
-      ...magpieModels.map((model) => ({ ...model, id: `magpie/${model.id}` })),
-      ...poolModels.map((model) => ({ ...model, id: `pool/${model.id}` })),
+      ...published,
+      // Built-in aliases are gateway capabilities, not upstream releases. Do
+      // not advertise prices, context ceilings or reasoning support they
+      // cannot guarantee across candidates. Listing is not a health probe.
+      ...(managedOnly
+        ? []
+        : Object.entries(SMART_ROUTE_ALIASES).map(([id, tier]) => ({
+            id,
+            name: `Smart Route (${tier})`,
+            ownedBy: "coding-hub",
+            kind: "chat",
+            inputModalities: ["text"],
+            outputModalities: ["text"],
+          }))),
+      ...magpieModels.filter((model) => visible("magpie", model)).map((model) => ({ ...model, id: `magpie/${model.id}` })),
+      ...poolModels
+        .filter((model) => !internal(model) && visible("agent2api", model))
+        .map((model) => ({ ...model, id: `pool/${model.id}` })),
+      ...lagging.map((item) => ({
+        id: item.engine === "magpie" ? `magpie/${item.model}` : `pool/${item.model}`,
+        name: item.model,
+        ownedBy: "account-models",
+        kind: "chat",
+        inputModalities: ["text"],
+        outputModalities: ["text"],
+      })),
+      ...(managedOnly
+        ? []
+        : [
+            ...MAIA_MODELS.map((model) => ({
+              id: `maia/${model.id}`,
+              name: model.name,
+              ownedBy: "maia",
+              supportsReasoning: model.thinking || undefined,
+              reasoningLevels: model.thinking ? ["low", "standard", "high", "maximum"] : undefined,
+              kind: "chat",
+              inputModalities: ["text"],
+              outputModalities: ["text"],
+            })),
+            ...(this.vibeClient?.models() ?? []),
+            ...this.hordeImages.models(),
+            ...this.hexideImages.models(),
+            ...this.voiceModels(),
+          ]),
     ];
+  }
+
+  /**
+   * Per-model usage for both engines, merged into one ranked list.
+   *
+   * Cached for 30 s because the console polls it and the Agent2API side opens
+   * its SQLite file: a dashboard tab left open should not re-read the engine
+   * database on every refresh. Row merging lives in `mergeModelUsage`.
+   */
+  async modelUsage(days: number, force = false): Promise<ModelUsageSnapshot> {
+    const window = Math.max(1, Math.min(Math.round(days) || 7, 365));
+    const cached = this.usageCache;
+    if (!force && cached && cached.days === window && Date.now() - cached.at < 30_000) return cached.snapshot;
+
+    const [magpie, agent2api] = await Promise.all([
+      this.adapters.magpie.modelUsage({ days: window }).catch(() => null),
+      this.adapters.agent2api.modelUsage({ days: window }).catch(() => null),
+    ]);
+
+    const merged = mergeModelUsage([
+      { engine: "magpie", models: magpie?.models ?? [], daily: magpie?.daily ?? [] },
+      { engine: "agent2api", models: agent2api?.models ?? [], daily: agent2api?.daily ?? [] },
+    ]);
+
+    const snapshot: ModelUsageSnapshot = {
+      windowDays: window,
+      generatedAt: Date.now(),
+      totals: merged.totals,
+      rows: merged.rows,
+      daily: merged.daily,
+      notes: [magpie?.note, agent2api?.note].filter((note): note is string => Boolean(note)),
+    };
+    this.usageCache = { days: window, at: Date.now(), snapshot };
+    return snapshot;
+  }
+
+  // ── Direct decision provider ─────────────────────────────────────────
+
+  biviaClient(): BiviaClient {
+    return new BiviaClient(this.store, this.secrets);
+  }
+
+  // ── 直连语音提供商 ────────────────────────────────────────────────────
+
+  voicePool(): VoicePool {
+    return new VoicePool(this.store, this.secrets);
+  }
+
+  /** 某个协议下第一个启用的提供商（Rime 只有一家，保留查找而非写死 id）。 */
+  voiceProvider(protocolId: string) {
+    return this.store.listVoiceProviders().find((provider) => provider.protocol === protocolId && provider.enabled) ?? null;
+  }
+
+  /**
+   * 语音模型进 `/gw/v1/models`，工作流才能按 `kind: "audio"` 自动发现。
+   *
+   * 只有「启用 + 至少一把可用密钥」的提供商才展示：空密钥池的模型看起来能调，
+   * 实际会 503，那种目录项比没有更糟。
+   */
+  voiceModels(): EngineModel[] {
+    const models: EngineModel[] = [];
+    for (const provider of this.store.listVoiceProviders()) {
+      if (!provider.enabled) continue;
+      if (!this.store.listVoiceKeys(provider.id).some((key) => key.enabled)) continue;
+      const protocol = VOICE_PROTOCOLS[provider.protocol];
+      if (!protocol) continue;
+      for (const spec of protocol.models) {
+        models.push({
+          id: spec.id,
+          name: spec.label,
+          ownedBy: protocol.id,
+          kind: "audio",
+          inputModalities: ["text"],
+          outputModalities: ["audio"],
+        });
+      }
+    }
+    return models;
   }
 
   async restartEngine(id: "magpie" | "agent2api"): Promise<void> {

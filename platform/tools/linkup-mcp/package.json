@@ -1,0 +1,16 @@
+{
+  "name": "coding-hub-linkup-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local Linkup search and fetch MCP with an encrypted key pool",
+  "scripts": {
+    "start": "node --import tsx server.mjs",
+    "test": "node --import tsx --test *.test.mjs",
+    "verify": "node verify.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.6.7"
+  }
+}
