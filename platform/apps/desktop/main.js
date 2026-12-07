@@ -129,6 +129,9 @@ function serverEnv() {
     MAGPIE_GATEWAY_PORT: String(enginePorts.magpieGateway),
     MAGPIE_WEB_PORT: String(enginePorts.magpieWeb),
     AGENT2API_PORT: String(enginePorts.agent2api),
+    // 桌面形态默认开启手机扫码登录：它就是「没装 Token 也能进控制台」的入口。
+    // 局域网监听只在用户点了「生成二维码」后才惰性打开，二维码过期即关闭。
+    PLATFORM_PAIRING: process.env.PLATFORM_PAIRING || "1",
   };
 }
 

@@ -13,6 +13,7 @@ import CheckinSchedulePanel from "./CheckinSchedulePanel.js";
 import CheckinRecordsPanel from "./CheckinRecordsPanel.js";
 import GatewayDebugPanel from "./GatewayDebugPanel.js";
 import ModelMappingsPanel from "./ModelMappingsPanel.js";
+import PairingPanel, { PairingFlow } from "./PairingPanel.js";
 import MagpieConfig from "./MagpieConfig.js";
 import RoutingPolicyPanel from "./RoutingPolicyPanel.js";
 import Overview from "./Overview.js";
@@ -312,6 +313,7 @@ function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
   const [token, setToken] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [scanning, setScanning] = useState(false);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -353,6 +355,14 @@ function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
         <div className="login-help"><span className="help-icon">i</span><p>{desktopShared ? <>桌面版正在复用 Web 版数据，请使用 Web 版的管理员 Token；不要使用桌面 AppData 目录里的旧 Token。</> : <>首次启动后，Token 保存在 <code>data/admin-token.txt</code>。也可通过环境变量 <code>PLATFORM_ADMIN_TOKEN</code> 指定。</>}</p></div>
         {error ? <p className="error-text login-error" role="alert">{error}</p> : null}
         <button type="submit" disabled={busy || !token.trim()}>{busy ? "登录中…" : "进入控制台"}<span aria-hidden="true">→</span></button>
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => setScanning((value) => !value)}
+        >
+          {scanning ? "改用 Token 登录" : "用手机扫码登录"}
+        </button>
+        {scanning ? <PairingFlow compact onApproved={onLoggedIn} /> : null}
         <div className="login-card-foot"><span>端到端本地会话</span><span className="secure-label"><i className="status-pip is-good" />SECURE</span></div>
       </form>
     </div>
@@ -1781,6 +1791,7 @@ function ConfigPage() {
 function SettingsPage({ status }: { status: StatusResponse }) {
   return (
     <section className="stack">
+      <PairingPanel />
       <GatewayDebugPanel />
       <ModelMappingsPanel />
       <div className="panel">
