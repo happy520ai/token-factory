@@ -1,0 +1,91 @@
+/* 工具目录面板样式。12-06 源码丢失事件后从 dist 编译产物还原（原始文件从未提交）。 */
+
+.wb-metric-picker .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.tool-catalog{max-width:1540px;margin:0 auto;gap:22px;background:var(--bg)}
+.tool-catalog h2,.tool-catalog h3,.tool-catalog h4,.tool-catalog p{margin:0}
+.tool-catalog .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+.tool-catalog-hero{display:flex;align-items:center;justify-content:space-between;gap:28px;padding:4px 0 2px}
+.tool-catalog-eyebrow{font-size:12px;letter-spacing:1.5px;color:var(--muted);margin-bottom:12px}
+.tool-catalog-eyebrow span{margin:0 7px;color:#8e98a6}
+.tool-catalog h2{font-size:clamp(22px,2vw,28px);font-weight:600;letter-spacing:-.5px}
+.tool-catalog-intro p{margin-top:12px;max-width:700px;color:var(--muted);font-size:12px;line-height:1.8}
+.tool-catalog-count{display:flex;flex-direction:column;gap:4px;text-align:right;flex-shrink:0}
+.tool-catalog-count strong{color:var(--text);font-size:34px;font-weight:500;letter-spacing:-1px;line-height:1.1}
+.tool-catalog-count span{color:var(--muted);font-size:12px}
+.tool-catalog .tool-catalog-controls{display:flex;flex-wrap:wrap;align-items:end;gap:14px;padding:15px;background:var(--panel)}
+.tool-search{position:relative;display:flex;align-items:center;flex:1 1 260px;min-width:0}
+.tool-search input{min-width:0;width:100%;height:40px;padding-left:36px;padding-right:50px;border-radius:6px;font-size:12px;background:var(--bg)}
+.tool-search input::placeholder{color:#a9b0ba;opacity:1}
+.tool-search-icon{position:absolute;left:12px;display:flex;color:var(--muted);pointer-events:none}
+.tool-search-icon svg{width:15px;height:15px;stroke:currentColor;stroke-width:1.7}
+.tool-catalog button.tool-clear{position:absolute;right:9px;padding:4px;background:none;color:var(--muted);font-size:12px}
+.tool-select{display:flex;flex-direction:column;gap:6px;color:var(--muted);font-size:12px}
+.tool-select select{min-width:135px;max-width:100%;height:40px;border-radius:6px;font-size:12px;background:var(--bg)}
+.tool-sort select{min-width:105px}
+.tool-catalog-layout{display:grid;grid-template-columns:minmax(0,1fr) 292px;gap:22px;align-items:start}
+.tool-catalog-main{min-width:0}
+.tool-category-list{display:flex;flex-direction:row;flex-wrap:wrap;gap:6px;padding-bottom:18px;border-bottom:1px solid var(--border)}
+.tool-catalog button.tool-category{display:inline-flex;gap:7px;border-radius:5px;padding:7px 10px;background:transparent;border:1px solid transparent;color:#aeb5bf;font-size:12px}
+.tool-category span{color:#a0a8b4;font-size:12px}
+.tool-catalog button.tool-category:hover{background:var(--panel-2);filter:none}
+.tool-catalog button.tool-category.active{background:#252e3e;border-color:#3b4a64;color:#cedbfa}
+.tool-catalog button.tool-category.active span{color:#b6c8ed}
+.tool-results-label{display:flex;justify-content:space-between;gap:12px;color:var(--muted);font-size:12px;padding:16px 0 12px}
+.tool-results-label strong{color:var(--text);font-weight:500}
+.tool-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(225px,1fr));gap:12px}
+.tool-card{min-width:0;position:relative;display:flex;border:1px solid var(--border);border-radius:8px;background:var(--panel);transition:border-color .15s}
+.tool-card:hover{border-color:#49515f}
+.tool-card.selected{border-color:var(--accent);background:#1b2330}
+.tool-catalog button.tool-card-open{width:100%;min-width:0;padding:17px 17px 45px;display:grid;grid-template-columns:34px minmax(0,1fr) 12px;grid-template-rows:auto 1fr auto;align-items:start;gap:15px 10px;text-align:left;white-space:normal;background:transparent;border-radius:8px;color:var(--text)}
+.tool-catalog button.tool-card-open:hover{filter:none}
+.tool-logo{display:grid;place-items:center;width:34px;height:34px;border-radius:8px;background:#f8fafc;color:#334155;border:1px solid #dce2eb;overflow:hidden;flex-shrink:0}
+.tool-logo img{display:block;width:26px;height:26px;object-fit:contain}
+.tool-logo svg{width:20px;height:20px}
+.tool-logo.tool-detail-mark{width:48px;height:48px;border-radius:10px;margin-bottom:17px}
+.tool-logo.tool-detail-mark img{width:36px;height:36px}
+.tool-card-title{min-width:0;display:flex;flex-direction:column;gap:5px;padding-top:1px}
+.tool-card-title strong{font-size:12px;font-weight:600;overflow-wrap:anywhere}
+.tool-card-title>span{color:var(--muted);font-size:12px}
+.tool-card-arrow{color:#858f9e;font-size:14px}
+.tool-card-summary{grid-column:1 / -1;font-size:12px;line-height:1.8;color:#aab0ba;min-height:40px}
+.tool-card-badges{grid-column:1 / -1;display:flex;flex-wrap:wrap;gap:6px;padding-top:2px}
+.tool-tag{display:inline-block;padding:4px 6px;border-radius:4px;background:#242930;border:1px solid #353c47;color:#adb7c8;font-size:12px;line-height:1.3}
+.tool-tag-cloud,.tool-tag-free-tier{color:#b8caef;background:#202b40;border-color:#344563}
+.tool-tag-local,.tool-tag-self-hosted{color:#a9d0bf;background:#1c3029;border-color:#355145}
+.tool-tag-check{color:#d8bf94;background:#332d23;border-color:#514535}
+.tool-catalog button.tool-star{position:absolute;right:11px;bottom:10px;width:28px;height:28px;padding:5px;color:#9ba5b3;background:transparent;border-radius:5px}
+.tool-star svg{width:16px;height:16px;stroke:currentColor;stroke-width:1.5;fill:none}
+.tool-catalog button.tool-star:hover{background:var(--panel-2)}
+.tool-catalog button.tool-star.saved{color:#d9b36b}
+.tool-star.saved svg{fill:#d9b36b33}
+.tool-detail{position:sticky;top:20px;padding:20px;border:1px solid var(--border);border-radius:8px;background:var(--panel);min-width:0}
+.tool-detail-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:-5px -5px 20px 0;color:var(--muted);font-size:12px;letter-spacing:1.4px}
+.tool-catalog button.tool-detail-close{width:28px;height:28px;padding:2px;background:transparent;color:var(--muted);font-size:21px}
+.tool-detail-mark{width:48px;height:48px;font-size:15px;border-radius:10px;margin-bottom:17px}
+.tool-detail-heading{display:flex;flex-direction:column;gap:8px}
+.tool-detail-heading h3{font-size:20px;font-weight:600;overflow-wrap:anywhere}
+.tool-detail-heading>span{font-size:12px;color:var(--muted)}
+.tool-detail-summary{margin-top:18px!important;font-size:12px;line-height:1.8;color:#bbc0ca}
+.tool-detail-tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
+.tool-detail-section{margin-top:22px;padding-top:18px;border-top:1px solid var(--border)}
+.tool-detail-section h4{font-size:12px;font-weight:500}
+.tool-detail-section p{margin-top:10px;color:var(--muted);font-size:12px;line-height:1.9}
+.tool-chip{padding:4px 7px;background:var(--panel-2);border-radius:4px;color:#a9b2bf;font-size:12px}
+.tool-detail-actions{display:flex;gap:8px;margin-top:25px}
+.tool-visit{flex:1;display:flex;justify-content:center;align-items:center;gap:14px;padding:10px 8px;border-radius:5px;color:#111827;background:#a5bcea;text-decoration:none;font-size:12px;font-weight:600}
+.tool-catalog button.tool-share{font-size:12px;padding:8px;border-radius:5px}
+.tool-detail-url{color:var(--muted);font-size:12px;margin-top:12px;overflow-wrap:anywhere;line-height:1.6}
+.tool-detail-placeholder{display:flex;flex-direction:column;align-items:center;text-align:center;padding:50px 6px;gap:14px}
+.tool-detail-placeholder svg{width:56px;height:56px;stroke:#8491a5;stroke-width:1.4}
+.tool-detail-placeholder strong{color:#c6cbd4;font-size:12px;font-weight:500}
+.tool-detail-placeholder p{max-width:180px;color:var(--muted);font-size:12px;line-height:1.8}
+.tool-empty{display:flex;flex-direction:column;align-items:center;gap:13px;text-align:center;padding:48px 20px}
+.tool-empty-mark{color:var(--muted);font-size:30px}
+.tool-empty strong{font-size:14px;font-weight:500}
+.tool-empty p{color:var(--muted);font-size:12px}
+.tool-source-note{margin-top:18px!important;color:var(--muted);font-size:12px;line-height:1.8}
+.tool-source-note a{color:#a5bcea;text-underline-offset:3px}
+.tool-catalog-disclaimer{display:flex;align-items:start;gap:10px;padding:14px 0;border-top:1px solid var(--border)}
+.tool-catalog-disclaimer>span{display:grid;place-items:center;width:16px;height:16px;border:1px solid var(--muted);border-radius:50%;font-family:serif;font-size:12px;flex-shrink:0;color:var(--muted)}
+.tool-catalog-disclaimer p{color:var(--muted);font-size:12px;line-height:1.8}
+.tool-catalog-disclaimer strong{color:#bec4ce;font-weight:500;margin-right:7px}
