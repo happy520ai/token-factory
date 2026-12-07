@@ -2,6 +2,8 @@ import { fetchAihotFreeTokens, parseAihotAll } from "./aihot.js";
 import { matchRegistryEntry } from "./provider-registry.js";
 import { fetchWithRetry } from "./net.js";
 import { MARKDOWN_SOURCES } from "./markdown-sources.js";
+import { RADAR_SOURCES } from "./radar-sources.js";
+import { enrichDeal } from "./deal-enrichment.js";
 /**
  * 多源羊毛聚合。
  *
@@ -29,6 +31,8 @@ function fromAihot(deal) {
         kind: deal.kind,
         baseUrl: "",
         apiKeyUrl: "",
+        worth: null,
+        code: "",
     };
 }
 /** AIHOT 活动源：复用现有解析，保证与「Token 羊毛」页一致。 */
@@ -74,6 +78,8 @@ const freellmSource = {
                 kind: "free",
                 baseUrl: String(item.base_url ?? ""),
                 apiKeyUrl: String(item.api_key_url ?? ""),
+                worth: null,
+                code: "",
             };
         })
             .filter((row) => row.provider);
@@ -119,17 +125,25 @@ const aihotNewsSource = {
                 kind: "news",
                 baseUrl: registry?.baseUrl ?? "",
                 apiKeyUrl: registry?.apiKeyUrl ?? "",
+                worth: null,
+                code: "",
             };
         });
     },
 };
-export const DEAL_SOURCES = [aihotSource, aihotNewsSource, freellmSource, ...MARKDOWN_SOURCES];
+export const DEAL_SOURCES = [aihotSource, aihotNewsSource, freellmSource, ...MARKDOWN_SOURCES, ...RADAR_SOURCES];
 /** 抓取并落库所有源；每源独立成败，返回可供页面展示的状态。 */
 export async function syncDealFeed(store, log) {
     const results = await Promise.all(DEAL_SOURCES.map(async (source) => {
         try {
             const rows = await source.fetch();
-            store.replaceDealFeed(source.id, rows);
+            const now = Date.now();
+            const existing = new Map(store.listDealFeed(source.id).map((row) => [row.id, row.firstSeenAt || row.fetchedAt]));
+            const enriched = rows.map((row) => ({
+                ...row,
+                firstSeenAt: existing.get(row.id) || now,
+            }));
+            store.replaceDealFeed(source.id, enriched);
             store.kvSet(`deal_source:${source.id}:error`, "");
             store.kvSet(`deal_source:${source.id}:at`, String(Date.now()));
             store.kvSet(`deal_source:${source.id}:count`, String(rows.length));

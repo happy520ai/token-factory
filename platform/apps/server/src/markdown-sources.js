@@ -95,6 +95,8 @@ const freetokenSource = {
                 kind: "free",
                 baseUrl: "",
                 apiKeyUrl: source.url || platform.url,
+                worth: null,
+                code: "",
             };
         })
             .filter((row) => Boolean(row));
@@ -138,6 +140,8 @@ const aiWelfareSource = {
                 kind: "free",
                 baseUrl: registry?.baseUrl ?? "",
                 apiKeyUrl: registry?.apiKeyUrl ?? "",
+                worth: null,
+                code: "",
             };
         })
             .filter((row) => Boolean(row));

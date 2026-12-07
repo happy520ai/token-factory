@@ -6,6 +6,7 @@ import { authenticateAdmin, clearSessionCookie, createSessionToken, setSessionCo
 import { collectProviderSources, connectBenefit, connectProviderByMeta, listBenefitsWithStatus, listMagpieProviderIds, probeBenefit, refreshBenefitModels, syncBenefits } from "./benefits.js";
 import { decorateDealFeed, listAihotDealsWithStatus, syncAihotDeals } from "./aihot-deals.js";
 import { DEAL_SOURCES, syncDealFeed } from "./deal-sources.js";
+import { enrichDeal, filterDeals } from "./deal-enrichment.js";
 import { generateImage, ImageGenError } from "./image-gen.js";
 import { hordeOwner, isHordeModel, HordeError } from "./image-horde.js";
 import { HexideImageError, isHexideImageModel } from "./image-hexide.js";
@@ -1103,7 +1104,10 @@ export function registerControlRoutes(app: FastifyInstance, service: PlatformSer
 
   // 多源聚合视图：AIHOT 活动 + freellm provider 级（+ 后续源），带每源健康状态。
   app.get("/api/deals", async (request) => {
-    const query = request.query as { source?: string };
+    const query = request.query as {
+      source?: string; q?: string; obtain?: string; category?: string; kind?: string;
+      freebieOnly?: string; freshOnly?: string; maxAgeDays?: string; minScore?: string;
+    };
     const source = query.source?.trim() || undefined;
     const [capabilities, magpieIds, sources, center] = await Promise.all([
       listOnboardCapabilities(service.adapters.agent2api),
@@ -1123,15 +1127,29 @@ export function registerControlRoutes(app: FastifyInstance, service: PlatformSer
       }
     }
     const rows = service.store.listDealFeed(source);
+    const decorated = decorateDealFeed({
+      store: service.store,
+      rows,
+      engineProviderIds: capabilities.map((cap) => cap.providerId),
+      magpieProviderIds: magpieIds,
+      providerSources: sources,
+      checkinByProvider,
+    }).map((item) => ({ ...item, ...enrichDeal({ ...item, firstSeenAt: item.firstSeenAt }, Date.now()) }));
+    const items = filterDeals(decorated, {
+      q: query.q,
+      obtain: query.obtain,
+      category: query.category,
+      kind: query.kind,
+      freebieOnly: query.freebieOnly === "1" || query.freebieOnly === "true",
+      freshOnly: query.freshOnly === "1" || query.freshOnly === "true",
+      maxAgeDays: query.maxAgeDays ? Number(query.maxAgeDays) : 0,
+      minScore: query.minScore ? Number(query.minScore) : 0,
+    });
     return {
-      items: decorateDealFeed({
-        store: service.store,
-        rows,
-        engineProviderIds: capabilities.map((cap) => cap.providerId),
-        magpieProviderIds: magpieIds,
-        providerSources: sources,
-        checkinByProvider,
-      }),
+      items,
+      total: decorated.length,
+      freshCount: decorated.filter((item) => item.isFresh).length,
+      freebieCount: decorated.filter((item) => item.isFreebie).length,
       sources: DEAL_SOURCES.map((item) => ({
         id: item.id,
         name: item.name,

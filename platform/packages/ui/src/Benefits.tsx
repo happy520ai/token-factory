@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import AihotPanel from "./AihotPanel.js";
+import RadarPanel from "./RadarPanel.js";
 import { api, type BenefitItem, type BenefitsSnapshot } from "./api.js";
 
 type Filter = "all" | "missing" | "partial" | "connected";
@@ -26,7 +27,7 @@ export default function Benefits() {
   const [notice, setNotice] = useState<string | null>(null);
   const [keys, setKeys] = useState<Record<string, string>>({});
   const [connecting, setConnecting] = useState<string | null>(null);
-  const [tab, setTab] = useState<"providers" | "deals">("providers");
+  const [tab, setTab] = useState<"providers" | "deals" | "radar">("radar");
 
   const load = useCallback(async () => {
     try {
@@ -165,9 +166,10 @@ export default function Benefits() {
       <div className="row">
         {(
           [
+            ["radar", "福利雷达"],
             ["providers", "免费 API Provider"],
             ["deals", "Token 羊毛"],
-          ] as Array<["providers" | "deals", string]>
+          ] as Array<["providers" | "deals" | "radar", string]>
         ).map(([value, label]) => (
           <button
             key={value}
@@ -178,6 +180,7 @@ export default function Benefits() {
           </button>
         ))}
       </div>
+      {tab === "radar" ? <RadarPanel /> : null}
       {tab === "deals" ? <AihotPanel /> : null}
       {tab === "providers" ? (
         <>
