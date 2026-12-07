@@ -36,6 +36,12 @@ export class MagpieAdapter implements EngineAdapter {
     readonly gatewayBase: string,
     readonly webBase: string,
     private readonly webKey: string,
+    /**
+     * Bounded budget for the light snapshot reads (`accounts` / `usage`).
+     * Injectable so tests can exercise the deadline without waiting the full
+     * 10 s default; production keeps the default.
+     */
+    private readonly snapshotTimeoutMs = 10_000,
   ) {}
 
   private get cookieName(): string {
@@ -110,7 +116,17 @@ export class MagpieAdapter implements EngineAdapter {
   }
 
   async accounts(): Promise<EngineAccountSummary[]> {
-    const data = await fetchJson<{ providers?: MagpieProvider[] }>(`${this.webBase}/api/providers`, this.webHeaders());
+    // Magpie exposes no cached providers read: unlike `/api/state?last=1`
+    // (the page's snapshot fast path), `/api/providers` has no `?last=1`
+    // variant in the 2026-12-05 build slice, so a full read is the only
+    // authoritative source. It is bounded instead of cached — an empty list
+    // from this endpoint really means an empty panel, so it must never be
+    // treated as "cache unavailable" and skipped.
+    const data = await fetchJson<{ providers?: MagpieProvider[] }>(
+      `${this.webBase}/api/providers`,
+      this.webHeaders(),
+      this.snapshotTimeoutMs,
+    );
     return (data.providers ?? []).map((provider) => ({
       engineId: String(provider.id ?? provider.name ?? "provider"),
       provider: "magpie",
@@ -132,7 +148,11 @@ export class MagpieAdapter implements EngineAdapter {
 
   async usage(): Promise<EngineUsageSummary | null> {
     try {
-      const data = await fetchJson<Record<string, unknown>>(`${this.gatewayBase}/v1/magpie/usage`);
+      const data = await fetchJson<Record<string, unknown>>(
+        `${this.gatewayBase}/v1/magpie/usage`,
+        {},
+        this.snapshotTimeoutMs,
+      );
       const overview = (data.overview ?? data) as Record<string, unknown>;
       const dailyRaw = (data.dailyTrend ?? data.daily ?? []) as Array<Record<string, unknown>>;
       const daily = dailyRaw.map((row) => ({
