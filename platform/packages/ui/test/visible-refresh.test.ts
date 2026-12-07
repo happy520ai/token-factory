@@ -146,9 +146,68 @@ test("refresh 抛错或返回拒绝的 Promise 都被吞掉，不打断后续补
   }, { intervalMs: 0 });
 
   page.emit("window:focus");
+  assert.equal(calls, 1, "第一次触发补读");
+  page.emit("window:focus");
+  assert.equal(calls, 1, "上一轮 Promise 未 settle 前忽略重复事件");
+  await new Promise((resolve) => setTimeout(resolve, 0));
   clock += MIN_REFRESH_GAP_MS;
   page.emit("window:focus");
-  assert.equal(calls, 2, "第一次失败不影响第二次");
-  await Promise.resolve();
+  assert.equal(calls, 2, "settle 后（拒绝也释放守卫）下一次照常补读");
+  await new Promise((resolve) => setTimeout(resolve, 0));
   stop();
+});
+
+test("上一轮在途时，focus/visibilitychange/定时器事件都不并发发起补读", async (t) => {
+  const page = fakePage(t);
+  let clock = 1_000_000;
+  t.mock.method(Date, "now", () => clock);
+  let calls = 0;
+  let release: (() => void) | null = null;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  const stop = subscribeVisibleRefresh(() => {
+    calls += 1;
+    return pending;
+  }, { intervalMs: 60_000 });
+
+  page.emit("document:visibilitychange");
+  page.emit("window:focus");
+  clock += MIN_REFRESH_GAP_MS;
+  page.emit("window:focus");
+  for (const tick of [...page.intervals.values()]) tick();
+  assert.equal(calls, 1, "在途期间所有事件只发起一次补读");
+
+  release!();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  clock += MIN_REFRESH_GAP_MS;
+  page.emit("window:focus");
+  assert.equal(calls, 2, "settle 后守卫释放，可再次补读");
+  stop();
+});
+
+test("未 settle 的补读在取消订阅后不再发起新补读", async (t) => {
+  const page = fakePage(t);
+  let clock = 1_000_000;
+  t.mock.method(Date, "now", () => clock);
+  let calls = 0;
+  let release: (() => void) | null = null;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  const stop = subscribeVisibleRefresh(() => {
+    calls += 1;
+    return pending;
+  }, { intervalMs: 60_000 });
+
+  page.emit("window:focus");
+  assert.equal(calls, 1, "订阅期间正常补读");
+  stop();
+  assert.equal(page.listenerCount("window:focus"), 0, "解绑 focus 监听");
+  assert.equal(page.listenerCount("document:visibilitychange"), 0, "解绑 visibilitychange 监听");
+  assert.equal(page.intervals.size, 0, "解绑后无定时器");
+
+  clock += MIN_REFRESH_GAP_MS;
+  release!();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  page.emit("window:focus");
+  page.emit("document:visibilitychange");
+  for (const tick of [...page.intervals.values()]) tick();
+  assert.equal(calls, 1, "取消订阅后即使事件仍在派发也不补读");
 });

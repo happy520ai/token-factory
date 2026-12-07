@@ -23,21 +23,40 @@ export function subscribeVisibleRefresh(
   const intervalMs = options.intervalMs ?? 60_000;
   let timer: number | null = null;
   let lastRun = 0;
+  /**
+   * 正在进行的补读（refresh 返回了 Promise）。期间重复的
+   * focus / visibilitychange / 定时器事件一律忽略，直到它 settle
+   * （成功或失败都释放），避免上一轮快照还没回来就并发发起下一轮。
+   */
+  let inFlight: Promise<unknown> | null = null;
+  /** 取消订阅后不再做任何补读，即使还有事件在途。 */
+  let unsubscribed = false;
 
   const isVisible = (): boolean => document.visibilityState !== "hidden";
   const run = (): void => {
+    if (unsubscribed) return;
     if (!isVisible()) return;
     if (options.isEnabled && !options.isEnabled()) return;
+    if (inFlight) return;
     const now = Date.now();
     if (now - lastRun < MIN_REFRESH_GAP_MS) return;
     lastRun = now;
+    let result: unknown;
     try {
-      const result = refresh();
-      if (result && typeof (result as Promise<unknown>).then === "function") {
-        (result as Promise<unknown>).catch(() => undefined);
-      }
+      result = refresh();
     } catch {
       // 自动刷新失败不打扰：页面保留上次快照，用户仍可手动刷新。
+      // 同步抛错没有 Promise，不占 in-flight，下一次事件照常补读。
+      return;
+    }
+    if (result && typeof (result as Promise<unknown>).then === "function") {
+      const pending = result as Promise<unknown>;
+      inFlight = pending;
+      // settle（成功或拒绝）都释放守卫；拒绝照旧吞掉，不产生未处理 rejection。
+      void pending.then(
+        () => { inFlight = null; },
+        () => { inFlight = null; },
+      );
     }
   };
   const stopTimer = (): void => {
@@ -63,6 +82,7 @@ export function subscribeVisibleRefresh(
   if (isVisible()) startTimer();
 
   return () => {
+    unsubscribed = true;
     stopTimer();
     document.removeEventListener("visibilitychange", onVisibilityChange);
     window.removeEventListener("focus", run);
