@@ -24,6 +24,8 @@ import { createLeakCheckRoutes } from "./leak-check-routes.js";
 import { LeakCheck } from "./leak-check.js";
 import { FreeLeakCheck } from "./free-leak-check.js";
 import { registerControlRoutes } from "./routes.js";
+import { registerPairing } from "./pairing.js";
+import { isPreAuthPath } from "./pre-auth.js";
 import { PlatformService } from "./service.js";
 
 export interface RunningServer {
@@ -66,7 +68,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env): Promise
   app.addHook("preHandler", async (request: FastifyRequest, reply: FastifyReply) => {
     const path = request.url.split("?")[0] ?? "";
     if (!path.startsWith("/api/")) return;
-    if (path === "/api/login" || path === "/api/logout" || path === "/api/session" || path === "/api/healthz") return;
+    if (isPreAuthPath(path)) return;
     if (!authenticateAdmin(request, service)) {
       reply.code(401).send({ error: "unauthorized" });
     }
@@ -121,6 +123,12 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env): Promise
     },
   });
   registerControlRoutes(app, service);
+  // 手机扫码登录：桌面版与可信局域网的「免 Token 登录」入口。
+  //
+  // 端口是惰性打开的——只有真的点了「生成二维码」才会起一个独立的局域网
+  // 监听，二维码过期后自动关闭；不点就完全不监听。因此默认开着不构成暴露面，
+  // 但服务器形态仍建议关掉，只在桌面形态启用（见 apps/desktop/main.js）。
+  registerPairing(app, service, (env.PLATFORM_PAIRING ?? "").trim() === "1");
   leakCheckRoutes.register(app);
   registerWebLoginRoutes(app, {
     manager: new WebLoginManager({

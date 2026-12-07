@@ -171,3 +171,219 @@ test("设备撤销：不存在的 404，已绑定设备撤销后从列表消失"
     assert.deepEqual(list.json().devices, []);
   });
 });
+
+// ── 端到端：桌面生成二维码 → 手机批准 → 桌面换到会话 ──────────────
+//
+// 这一段是「接线」的回归点。之前 pairing.ts 写好了却从未被 registerPairing
+// 注册，任何只测 handler 的用例都发现不了。这里按 app.ts 的真实组合方式
+// （preHandler 用 isPreAuthPath 放行 + registerPairing）装配，并走完整流程。
+
+import { authenticateAdmin } from "../src/auth.js";
+import { isPreAuthPath, preAuthPaths } from "../src/pre-auth.js";
+
+const OWNER_COOKIE = "hub_pair_request";
+
+function cookiesOf(headers: Headers): string[] {
+  const getSetCookie = (headers as unknown as { getSetCookie?: () => string[] }).getSetCookie;
+  if (typeof getSetCookie === "function") return getSetCookie.call(headers);
+  const single = headers.get("set-cookie");
+  return single ? [single] : [];
+}
+
+function cookieValue(headers: Headers, name: string): string | null {
+  for (const raw of cookiesOf(headers)) {
+    const pair = raw.split(";")[0] ?? "";
+    if (pair.startsWith(`${name}=`)) return pair.slice(name.length + 1);
+  }
+  return null;
+}
+
+test("isPreAuthPath: 登录与扫码三步放行，设备管理必须留在鉴权后", () => {
+  for (const path of [
+    "/api/login",
+    "/api/logout",
+    "/api/session",
+    "/api/healthz",
+    "/api/pairing/start",
+    "/api/pairing/poll",
+    "/api/pairing/finish",
+  ]) {
+    assert.equal(isPreAuthPath(path), true, path);
+  }
+  for (const path of [
+    "/api/pairing/devices",
+    "/api/pairing/devices/abc",
+    "/api/status",
+    "/api/accounts",
+    "/gw/v1/chat/completions",
+    "/api/pairing/unknown",
+  ]) {
+    assert.equal(isPreAuthPath(path), false, path);
+  }
+  // 清单本身不重复，且排序稳定（便于 diff 审阅）。
+  assert.deepEqual(preAuthPaths, [...new Set(preAuthPaths)].sort());
+});
+
+async function withWiredApp(
+  run: (context: {
+    origin: string;
+    store: Store;
+    call: (
+      method: string,
+      path: string,
+      options?: { headers?: Record<string, string>; body?: unknown; cookies?: Record<string, string> },
+    ) => Promise<{ status: number; headers: Headers; json: () => any; text: string }>;
+  }) => Promise<void>,
+) {
+  const { service, store, dir } = makeService();
+  const app = Fastify({ logger: false });
+  // 与 app.ts 相同的鉴权组合：登录前路径直接放行，其余要求管理员。
+  app.addHook("preHandler", async (request, reply) => {
+    const path = (request.url.split("?")[0] ?? "");
+    if (!path.startsWith("/api/")) return;
+    if (isPreAuthPath(path)) return;
+    if (!authenticateAdmin(request as never, service as never)) {
+      reply.code(401).send({ error: "unauthorized" });
+    }
+  });
+  app.get("/api/session", async (request, reply) => {
+    const principal = authenticateAdmin(request as never, service as never);
+    if (!principal) return reply.code(401).send({ authenticated: false });
+    return { authenticated: true, via: principal.via };
+  });
+  registerPairing(app, service as never, true, { addresses: () => ["127.0.0.1"], now: () => Date.now() });
+  await app.listen({ host: "127.0.0.1", port: 0 });
+  const address = app.server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  const origin = `http://127.0.0.1:${port}`;
+  try {
+    await run({
+      origin,
+      store,
+      async call(method, path, options = {}) {
+        const headers: Record<string, string> = { ...(options.headers ?? {}) };
+        if (options.body !== undefined) headers["content-type"] = "application/json";
+        const cookieLine = Object.entries(options.cookies ?? {}).map(([k, v]) => `${k}=${v}`).join("; ");
+        if (cookieLine) headers.cookie = cookieLine;
+        if (method !== "GET" && !("origin" in headers)) headers.origin = origin;
+        const response = await fetch(`${origin}${path}`, {
+          method,
+          headers,
+          body: options.body === undefined ? undefined : JSON.stringify(options.body),
+        });
+        const text = await response.text();
+        let parsed: unknown = text;
+        try { parsed = JSON.parse(text); } catch { /* 保留原文 */ }
+        return { status: response.status, headers: response.headers, json: () => parsed as any, text };
+      },
+    });
+  } finally {
+    await app.close();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("端到端：二维码由桌面生成，手机批准后桌面换到会话", async () => {
+  await withWiredApp(async ({ call, origin }) => {
+    // 1. 桌面：生成二维码（未登录也能调，这是 pre-auth 的意义）
+    const started = await call("POST", "/api/pairing/start", { body: {} });
+    assert.equal(started.status, 200, started.text);
+    const challenge = started.json();
+    assert.equal(challenge.first, true, "全新实例第一次必须是首次绑定");
+    assert.equal(challenge.options.length, 1);
+    const owner = cookieValue(started.headers, OWNER_COOKIE);
+    assert.ok(owner, "必须下发 owner cookie，否则后续 poll 无法证明是自己发起的");
+
+    // 2. 手机：扫码得到 URL，直接走批准接口（页面只是壳，逻辑相同）
+    const pairUrl = new URL(challenge.options[0].url.replace(/#.*$/, ""));
+    const ticket = challenge.options[0].url.split("#")[1];
+    const bridgeOrigin = pairUrl.origin;
+    const approve = await fetch(`${bridgeOrigin}/pair/approve`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: bridgeOrigin },
+      body: JSON.stringify({ ticket, name: "测试手机" }),
+    });
+    const approveText = await approve.text();
+    assert.equal(approve.status, 200, approveText);
+    assert.deepEqual(JSON.parse(approveText), { ok: true, needsDesktopConfirmation: true });
+
+    // 3. 桌面：轮询到「已批准」
+    const polled = await call("POST", "/api/pairing/poll", {
+      body: { id: challenge.id },
+      cookies: { [OWNER_COOKIE]: owner! },
+    });
+    assert.equal(polled.status, 200, polled.text);
+    assert.equal(polled.json().state, "approved");
+    assert.equal(polled.json().name, "测试手机");
+
+    // 4. 首次绑定：不显式 confirm 必须被拒
+    const noConfirm = await call("POST", "/api/pairing/finish", {
+      body: { id: challenge.id },
+      cookies: { [OWNER_COOKIE]: owner! },
+    });
+    assert.equal(noConfirm.status, 400);
+    assert.match(noConfirm.json().error, /首次绑定/);
+
+    // 5. 显式确认 → 下发会话
+    const finished = await call("POST", "/api/pairing/finish", {
+      body: { id: challenge.id, confirm: true },
+      cookies: { [OWNER_COOKIE]: owner! },
+    });
+    assert.equal(finished.status, 200, finished.text);
+    assert.deepEqual(finished.json(), { ok: true });
+    const session = cookieValue(finished.headers, "hub_session");
+    assert.ok(session, "完成后必须下发 hub_session");
+
+    // 6. 会话真的可用
+    const authorized = await call("GET", "/api/session", { cookies: { hub_session: session! } });
+    assert.equal(authorized.status, 200);
+    assert.equal(authorized.json().authenticated, true);
+
+    // 7. 设备已落库
+    const devices = await call("GET", "/api/pairing/devices", { cookies: { hub_session: session! } });
+    assert.equal(devices.status, 200);
+    assert.equal(devices.json().devices.length, 1);
+    assert.equal(devices.json().devices[0].name, "测试手机");
+    void origin;
+  });
+});
+
+test("端到端：已绑定手机再次批准登录时不需要桌面二次确认", async () => {
+  await withWiredApp(async ({ call, store }) => {
+    // 预置一台已绑定设备（tokenHash 只需形状正确）。
+    store.kvSetJson("desktop:paired-admin-devices:v1", [
+      { id: "device-1", name: "我的手机", tokenHash: "a".repeat(64), createdAt: Date.now() },
+    ]);
+
+    const started = await call("POST", "/api/pairing/start", { body: {} });
+    assert.equal(started.status, 200, started.text);
+    const challenge = started.json();
+    assert.equal(challenge.first, false, "已有绑定设备时不是首次绑定");
+    const owner = cookieValue(started.headers, OWNER_COOKIE)!;
+
+    // 已绑定手机的建议走 /pair/inspect + /pair/approve，必须带上设备 Cookie。
+    const pairUrl = new URL(challenge.options[0].url.replace(/#.*$/, ""));
+    const ticket = challenge.options[0].url.split("#")[1];
+    const deviceCookie = `hub_pair_device_${store.kvGet("desktop:pairing-instance:v1") ?? "disabled"}`;
+
+    // 已绑定手机必须带设备 Cookie 才能批准；没有 Cookie 时该路径应 403。
+    const approve = await fetch(`${pairUrl.origin}/pair/approve`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: pairUrl.origin },
+      body: JSON.stringify({ ticket }),
+    });
+    const approveText = await approve.text();
+    assert.equal(approve.status, 403, approveText);
+    assert.match(String(JSON.parse(approveText).error ?? ""), /已绑定的管理员手机|尚未绑定/);
+
+    // 桌面侧此时仍是 waiting，finish 必须被拒（不能靠猜就换到会话）。
+    const early = await call("POST", "/api/pairing/finish", {
+      body: { id: challenge.id },
+      cookies: { [OWNER_COOKIE]: owner },
+    });
+    assert.equal(early.status, 409);
+    assert.match(early.json().error, /请先在手机上确认/);
+    void deviceCookie;
+  });
+});

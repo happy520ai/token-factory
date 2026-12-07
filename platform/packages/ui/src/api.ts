@@ -490,6 +490,37 @@ export interface OnboardCapability {
   count: number;
 }
 
+/** 手机扫码登录：一个局域网授权页地址配一张二维码。 */
+export interface PairingOption {
+  url: string;
+  /** data:image/png;base64 二维码。 */
+  image: string;
+  address: string;
+}
+
+export interface PairingStart {
+  id: string;
+  /** true 表示这是首次绑定（需要在电脑上再确认一次）。 */
+  first: boolean;
+  expiresAt: number;
+  options: PairingOption[];
+}
+
+export type PairingState = "waiting" | "scanned" | "approved";
+
+export interface PairingPoll {
+  state: PairingState;
+  first: boolean;
+  name: string | null;
+  expiresAt: number;
+}
+
+export interface PairingDevice {
+  id: string;
+  name: string;
+  createdAt: number;
+}
+
 export interface WebLoginSession {
   id: string;
   providerId: string;
@@ -1219,6 +1250,18 @@ export const api = {
   login: (token: string) => request<{ ok: boolean }>("/api/login", { method: "POST", body: JSON.stringify({ token }) }),
   logout: () => request<{ ok: boolean }>("/api/logout", { method: "POST" }),
   session: () => request<{ authenticated: boolean; via?: string; engines?: EngineStatus[] }>("/api/session"),
+  /** 扫码登录：生成二维码（仅在服务器本机、且 PLATFORM_PAIRING=1 时可用）。 */
+  pairingStart: () => request<PairingStart>("/api/pairing/start", { method: "POST", body: "{}" }),
+  pairingPoll: (id: string) => request<PairingPoll>("/api/pairing/poll", { method: "POST", body: JSON.stringify({ id }) }),
+  pairingFinish: (id: string, confirm = false) =>
+    request<{ ok: boolean }>("/api/pairing/finish", {
+      method: "POST",
+      body: JSON.stringify(confirm ? { id, confirm } : { id }),
+    }),
+  /** 已绑定手机列表（需要管理员身份）。 */
+  pairingDevices: () => request<{ enabled: boolean; devices: PairingDevice[] }>("/api/pairing/devices"),
+  pairingRevokeDevice: (id: string) =>
+    request<{ ok: boolean }>(`/api/pairing/devices/${encodeURIComponent(id)}`, { method: "DELETE" }),
   status: () => request<StatusResponse>("/api/status"),
   accounts: () => request<{ accounts: AccountRecord[] }>("/api/accounts"),
   quotas: () => request<{ magpie: QuotaSnapshot | null; agent2api: QuotaSnapshot | null }>("/api/quotas"),

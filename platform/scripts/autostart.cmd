@@ -32,6 +32,12 @@ rem net.ts reads DEAL_PROXY at boot and falls back to direct connect if it fails
 netstat -ano | findstr /R /C:":10808 .*LISTENING" >nul 2>&1
 if not errorlevel 1 set "DEAL_PROXY=http://127.0.0.1:10808"
 
+rem Phone pairing: scan a QR to sign in without pasting the admin token.
+rem Safe to leave on: the LAN listener opens lazily only after someone clicks
+rem "generate QR" on this machine, and it closes again when the QR expires.
+rem Set to 0 to disable it on this machine.
+set "PLATFORM_PAIRING=1"
+
 rem Single-instance guard: if 8480 is already listening, do not start a second
 rem platform (it would die on EADDRINUSE and could orphan the engines).
 netstat -ano | findstr /R /C:":8480 .*LISTENING" >nul 2>&1

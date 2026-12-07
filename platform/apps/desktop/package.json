@@ -13,6 +13,7 @@
     "test:smoke": "node test/smoke.cjs",
     "test:shortcut": "node test/shortcut-smoke.cjs",
     "test:port-conflict": "node test/port-conflict-smoke.cjs",
+    "test:qr-pairing": "node test/qr-pairing-smoke.cjs",
     "typecheck": "node --check main.js"
   },
   "devDependencies": {
