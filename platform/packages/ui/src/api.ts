@@ -410,6 +410,24 @@ export interface AihotDeal {
   baseUrl: string;
   apiKeyUrl: string;
   fetchedAt: number;
+  firstSeenAt: number;
+  /** 活动价值（原价/折算金额），null 表示源未提供。 */
+  worth: number | null;
+  /** 兑换码/优惠码。 */
+  code: string;
+  obtain: "free" | "conditional" | "lottery" | "trial" | "promo" | "paid" | "unknown";
+  category: string;
+  contentKind: "freebie" | "news" | "info";
+  isFreebie: boolean;
+  isFresh: boolean;
+  isExpired: boolean;
+  isStale: boolean;
+  ageDays: number | null;
+  score: number;
+  quality: number;
+  review: "rules";
+  reason: string;
+  codes: string[];
   /** 注册表补出的元数据（有 baseUrl 就能接） */
   registry: {
     slug: string;
@@ -443,6 +461,25 @@ export interface DealSourceStatus {
 export interface DealsSnapshot {
   items: AihotDeal[];
   sources: DealSourceStatus[];
+  /** 服务端过滤前的条目总数。 */
+  total: number;
+  /** 时效性条目（未过期、未过旧）数量。 */
+  freshCount: number;
+  /** 判定为真福利的条目数量。 */
+  freebieCount: number;
+}
+
+/** 福利流筛选条件（与服务端 filterDeals 同口径）。 */
+export interface DealFilters {
+  source?: string;
+  q?: string;
+  obtain?: string;
+  category?: string;
+  kind?: string;
+  freebieOnly?: boolean;
+  freshOnly?: boolean;
+  maxAgeDays?: number;
+  minScore?: number;
 }
 
 /** 引擎支持的 provider 及其接入方式。 */
@@ -1432,7 +1469,15 @@ export const api = {
   dismissBenefit: (slug: string) =>
     request<{ ok: boolean }>("/api/benefits/dismiss", { method: "POST", body: JSON.stringify({ slug }) }),
   aihotDeals: () => request<AihotSnapshot>("/api/aihot/deals"),
-  deals: (source?: string) => request<DealsSnapshot>(`/api/deals${source ? `?source=${encodeURIComponent(source)}` : ""}`),
+  deals: (filters?: DealFilters) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(filters ?? {})) {
+      if (value === undefined || value === null || value === "") continue;
+      params.set(key, String(value));
+    }
+    const query = params.toString();
+    return request<DealsSnapshot>(`/api/deals${query ? `?${query}` : ""}`);
+  },
   refreshDeals: () => request<{ ok: boolean; sources: DealSourceStatus[] }>("/api/deals/refresh", { method: "POST" }),
   refreshAihotDeals: () =>
     request<{ ok: boolean; count: number; syncedAt: number | null }>("/api/aihot/deals/refresh", { method: "POST" }),

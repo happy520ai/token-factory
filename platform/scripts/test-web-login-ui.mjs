@@ -63,6 +63,10 @@ try {
     id: provider.id, providerId: provider.id, provider: provider.label, title: `测试 ${provider.label} 活动`, kind: "free",
     detail: "本地模拟数据", url: "https://example.test/", models: [], tags: [], source: "test", sourceName: "本地测试",
     onboardable: true, connectable: true, inPool: false, accountCount: 0, expired: false, yuan: null,
+    obtain: "free", category: "ai", contentKind: "freebie", isFreebie: true, isFresh: true, isStale: false,
+    ageDays: 0, score: 88, quality: 4, review: "rules", reason: "来源或文本包含明确免费福利信号",
+    codes: [], worth: null, code: "", firstSeenAt: Date.now(), fetchedAt: Date.now(),
+    registry: null, checkin: null, providerSource: "test",
   }));
   await context.route("**/*", async (route) => {
     const request = route.request();
@@ -104,7 +108,8 @@ try {
     if (path === "/api/onboard/sms/send") return json({ msgid: "test-message" });
     if (path === "/api/onboard/sms/verify") return json({ ok: true });
     if (path === "/api/benefits") return json({ items: [], syncedAt: null, syncError: null });
-    if (path === "/api/deals") return json({ items: deals, sources: [] });
+    if (path === "/api/aihot/deals") return json({ items: deals, syncedAt: Date.now(), syncError: null });
+    if (path === "/api/deals") return json({ items: deals, sources: [], total: deals.length, freshCount: deals.length, freebieCount: deals.length });
     return route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: `Unmocked test endpoint: ${path}` }) });
   });
   const until = async (predicate) => { for (let attempt = 0; attempt < 100; attempt++) { if (predicate()) return; await sleep(50); } assert.fail("Timed out waiting for browser API event"); };
@@ -160,6 +165,12 @@ try {
   await page.getByRole("link", { name: "点击打开授权页", exact: true }).waitFor();
   assert.equal(await page.getByRole("link", { name: "点击打开授权页", exact: true }).getAttribute("href"), "https://auth.example.test/device");
   await page.locator("nav").getByRole("button", { name: /^福利/ }).click();
+  // 福利雷达是默认页签：条目带获取方式与真福利判定。
+  const radarRow = page.getByRole("row").filter({ hasText: "测试 豆包工作 活动" });
+  await radarRow.waitFor();
+  assert.equal(await radarRow.getByText("直接白嫖").count(), 1);
+  assert.equal(await radarRow.getByText(/真福利 88/).count(), 1);
+  // 切到「Token 羊毛」页签仍能进入原有的接入流程。
   await page.getByRole("button", { name: "Token 羊毛", exact: true }).click();
   const row = page.getByRole("row").filter({ hasText: "测试 豆包工作 活动" });
   assert.equal(await row.getByPlaceholder(/API Key/).count(), 0);
@@ -183,7 +194,7 @@ try {
   await dialog.getByRole("button", { name: /^关闭/ }).click();
   await until(() => count("/cancel") === 4);
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ ok: true, checks: ["account-browser-login", "single-completion", "cancel-cleanup", "reload-cleanup", "sms-explicit-send", "sms-cooldown-and-verification", "device-oauth-preserved", "deals-browser-entry", "deals-sms-entry", "mobile-dialog-fit", "missing-browser-recovery", "no-browser-errors"], screenshots, realProviderRequests: 0 }, null, 2));
+  console.log(JSON.stringify({ ok: true, checks: ["account-browser-login", "single-completion", "cancel-cleanup", "reload-cleanup", "sms-explicit-send", "sms-cooldown-and-verification", "device-oauth-preserved", "radar-classification-badges", "deals-browser-entry", "deals-sms-entry", "mobile-dialog-fit", "missing-browser-recovery", "no-browser-errors"], screenshots, realProviderRequests: 0 }, null, 2));
 } catch (cause) {
   console.error(JSON.stringify({ page: page?.url(), staticServerErrors: serverErrors }));
   throw cause;

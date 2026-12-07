@@ -80,6 +80,11 @@ export interface DealFeedRow {
   kind: string;
   baseUrl: string;
   apiKeyUrl: string;
+  /** 活动价值（原价/折算金额），null 表示源未提供。 */
+  worth: number | null;
+  /** 兑换码/优惠码（源里显式给出时）。 */
+  code: string;
+  firstSeenAt?: number;
   fetchedAt: number;
 }
 
@@ -400,6 +405,9 @@ CREATE TABLE IF NOT EXISTS deal_feed (
   kind TEXT NOT NULL DEFAULT '',
   base_url TEXT NOT NULL DEFAULT '',
   api_key_url TEXT NOT NULL DEFAULT '',
+  worth REAL,
+  code TEXT NOT NULL DEFAULT '',
+  first_seen_at INTEGER NOT NULL DEFAULT 0,
   fetched_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_deal_feed_source ON deal_feed(source);
@@ -455,6 +463,7 @@ export class Store {
     this.db = new DatabaseSync(file);
     this.db.exec(SCHEMA);
     this.ensureGatewayUsageColumns();
+    this.ensureDealFeedColumns();
   }
 
   private ensureGatewayUsageColumns(): void {
@@ -469,6 +478,18 @@ export class Store {
     ] as const) {
       if (!columns.has(name)) this.db.exec(`ALTER TABLE gateway_requests ADD COLUMN ${name} ${type}`);
     }
+  }
+
+  private ensureDealFeedColumns(): void {
+    const columns = new Set(
+      (this.db.prepare("PRAGMA table_info(deal_feed)").all() as Array<{ name: string }>).map((row) => row.name),
+    );
+    if (!columns.has("first_seen_at")) {
+      this.db.exec("ALTER TABLE deal_feed ADD COLUMN first_seen_at INTEGER NOT NULL DEFAULT 0");
+      this.db.exec("UPDATE deal_feed SET first_seen_at = fetched_at WHERE first_seen_at = 0");
+    }
+    if (!columns.has("worth")) this.db.exec("ALTER TABLE deal_feed ADD COLUMN worth REAL");
+    if (!columns.has("code")) this.db.exec("ALTER TABLE deal_feed ADD COLUMN code TEXT NOT NULL DEFAULT ''");
   }
 
   /**
@@ -995,12 +1016,14 @@ export class Store {
       if (!keep.has(id)) deleteStmt.run(source, id);
     }
     const insert = this.db.prepare(
-      "INSERT INTO deal_feed(id, source, source_name, provider, title, detail, url, yuan, ends_at, kind, base_url, api_key_url, fetched_at) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+      "INSERT INTO deal_feed(id, source, source_name, provider, title, detail, url, yuan, ends_at, kind, base_url, api_key_url, worth, code, first_seen_at, fetched_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT(id) DO UPDATE SET source_name=excluded.source_name, provider=excluded.provider, " +
         "title=excluded.title, detail=excluded.detail, url=excluded.url, yuan=excluded.yuan, " +
         "ends_at=excluded.ends_at, kind=excluded.kind, base_url=excluded.base_url, " +
-        "api_key_url=excluded.api_key_url, fetched_at=excluded.fetched_at",
+        "api_key_url=excluded.api_key_url, worth=excluded.worth, code=excluded.code, " +
+        "first_seen_at=CASE WHEN deal_feed.first_seen_at > 0 THEN deal_feed.first_seen_at ELSE excluded.first_seen_at END, " +
+        "fetched_at=excluded.fetched_at",
     );
     for (const row of rows) {
       insert.run(
@@ -1016,6 +1039,9 @@ export class Store {
         row.kind,
         row.baseUrl ?? "",
         row.apiKeyUrl ?? "",
+        row.worth ?? null,
+        row.code ?? "",
+        Number(row.firstSeenAt || now),
         now,
       );
     }
@@ -1045,6 +1071,9 @@ export class Store {
       kind: String(row.kind ?? ""),
       baseUrl: String(row.base_url ?? ""),
       apiKeyUrl: String(row.api_key_url ?? ""),
+      worth: row.worth == null ? null : Number(row.worth),
+      code: String(row.code ?? ""),
+      firstSeenAt: Number(row.first_seen_at || row.fetched_at),
       fetchedAt: Number(row.fetched_at),
     }));
   }

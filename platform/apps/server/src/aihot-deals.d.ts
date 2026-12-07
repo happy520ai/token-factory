@@ -61,6 +61,20 @@ export declare function listAihotDealsWithStatus(store: Store, engineProviderIds
 /** 聚合条目 + 引擎事实（能否接、接在哪、今日领取）。 */
 export interface DealItem {
     id: string;
+    obtain: import("./deal-enrichment.js").DealObtainMode;
+    category: string;
+    contentKind: "freebie" | "news" | "info";
+    isFreebie: boolean;
+    isFresh: boolean;
+    isExpired: boolean;
+    isStale: boolean;
+    ageDays: number | null;
+    score: number;
+    quality: number;
+    review: "rules";
+    reason: string;
+    codes: string[];
+    firstSeenAt: number;
     source: string;
     sourceName: string;
     provider: string;
@@ -72,7 +86,23 @@ export interface DealItem {
     kind: string;
     baseUrl: string;
     apiKeyUrl: string;
+    worth: number | null;
+    code: string;
     fetchedAt: number;
+    firstSeenAt: number;
+    obtain: import("./deal-enrichment.js").DealObtainMode;
+    category: string;
+    contentKind: "freebie" | "news" | "info";
+    isFreebie: boolean;
+    isFresh: boolean;
+    isExpired: boolean;
+    isStale: boolean;
+    ageDays: number | null;
+    score: number;
+    quality: number;
+    review: "rules";
+    reason: string;
+    codes: string[];
     validity: string;
     face: string;
     models: string[];

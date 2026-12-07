@@ -125,6 +125,48 @@ node scripts/test-web-login-ui.mjs
 
 浏览器界面检查使用本地模拟接口并阻断站外请求；通过不代表真实官方登录、验证码或线上风控已验证。
 
+## 福利雷达（多源聚合 + 统一判定）
+
+「福利 → 福利雷达」把各家免费额度/羊毛汇成一张表，并在**服务端**统一判定三种口径：获取方式、真福利、时效。页面与推送共用同一套判定，不存在「网页看到、推送另算」的两套标准。
+
+### 聚合来源（每源独立成败，失败不影响其它源）
+
+| 来源 | 形态 | 说明 |
+| --- | --- | --- |
+| AIHOT Token 羊毛 | 活动级 | 指向具体活动：每日/每月/限时、额度、有效期、是否需实名 |
+| AIHOT 新闻挖掘 | 资讯 | 只在标题命中活动关键词时收录 |
+| awesome-freellm-apis | Provider 级 | 免费 API 清单，带 `base_url` 与注册入口 |
+| FreeToken 额度大全 | Provider 级 | Markdown 表格，含人工复核日期与限时活动 |
+| AI Coding 福利站 | Provider 级 | 注册送额度 + 每日签到 |
+| GamerPower 免费游戏 | 活动级 | JSON 接口，含价值与截止时间 |
+| free-for-dev | Provider 级 | 开发者免费额度清单（GitHub README 解析） |
+| IsThereAnyDeal 喜加一 | 活动级 | RSS |
+| LLM 免费额度情报 | 资讯 | 额度**变更播报**，形态锁为 `info`，不参与真福利判定 |
+| NodeLoc 中文羊毛 | 活动级 | RSS |
+| SharewareOnSale 限免软件 | 活动级 | RSS |
+
+RSS/Atom 解析在 `apps/server/src/radar-sources.js` 自带实现，**不新增第三方依赖**。
+
+### 判定口径
+
+- **获取方式**（六档）：`free` 直接白嫖 / `conditional` 有条件 / `lottery` 抽奖 / `trial` 试用 / `promo` 推广 / `paid` 需付费，外加 `unknown`。价格维度回答「要不要钱」，这个维度回答「能不能确定拿到」——「抽 200 份会员」和「免费体验 7 天」价格都是 0，但显然不是一回事。
+- **真福利**：需要免费信号 + 可领取证据；命中「免费额度已取消」等撤销表述、或标题是求助疑问的，一律不算。
+- **时效**：时效性条目首次发现超过 14 天判「过时」，有截止时间且已过判「过期」；常青清单（provider 级额度表）不按时间过期。首次发现时间存在 `deal_feed.first_seen_at`，重复同步不会刷新。
+- 判定结果会带**理由文本**，页面直接展示，便于人工核对。
+
+分类与过滤逻辑在 `apps/server/src/deal-enrichment.js`，`/api/deals` 支持 `q / obtain / category / kind / freebieOnly / freshOnly / maxAgeDays / minScore / source` 参数，页面与接口同口径。
+
+### 接入
+
+「接入」按 Provider 实际能力分流（OAuth 授权链接 / 隔离浏览器 / 短信验证码 / 粘贴令牌），账号页与福利页共用 `packages/ui/src/OnboardLauncher.tsx` 一套实现。
+
+本地验证（不会提交真实登录或发送短信）：
+
+```bash
+node node_modules/tsx/dist/cli.mjs --test apps/server/test/deal-enrichment.test.ts
+node scripts/verify-radar-panel.mjs   # 需要 8480 在跑；只读，不改平台状态
+```
+
 ## CCode 官方客户端托管（独立入口）
 
 此入口使用隔离安装的官方 CCode CLI **1.12.2**，不是统一网关适配器。2026-11-29 的真实验收中，官方客户端以 `ccodepro/deepseek-v4.1-flash-free` 返回 `CCODE_OK`；外部 API 的套餐限制不能据此视为解除，不应为了使用免费客户端模型而重新启用已受限的网关账号。

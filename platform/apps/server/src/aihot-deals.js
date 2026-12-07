@@ -1,5 +1,6 @@
 import { fetchAihotFreeTokens, resolveProviderId } from "./aihot.js";
 import { matchRegistryEntry } from "./provider-registry.js";
+import { enrichDeal } from "./deal-enrichment.js";
 /** 通用词不做匹配依据，否则 "Kilo Code" 会撞上 "minimax-code"。 */
 const STOP_TOKENS = new Set([
     "ai", "api", "app", "cloud", "code", "com", "dev", "free", "gpt", "hub", "inc", "lab", "labs",
@@ -151,7 +152,10 @@ export function decorateDealFeed(input) {
             kind: row.kind,
             baseUrl,
             apiKeyUrl,
+            worth: row.worth ?? null,
+            code: row.code ?? "",
             fetchedAt: row.fetchedAt,
+            firstSeenAt: row.firstSeenAt || row.fetchedAt,
             validity: aihot?.validity ?? "",
             face: aihot?.face ?? "",
             models: aihot?.models ?? [],
@@ -169,6 +173,7 @@ export function decorateDealFeed(input) {
             engine,
             registry,
             checkin,
+            ...enrichDeal({ ...row, firstSeenAt: row.firstSeenAt || row.fetchedAt }),
         };
     });
 }

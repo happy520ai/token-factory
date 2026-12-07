@@ -33,6 +33,40 @@ test("store migrates legacy gateway_requests columns and persists measured token
   }
 });
 
+test("deal_feed migrates legacy tables and keeps the first-seen timestamp stable", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hub-legacy-deal-feed-"));
+  const path = join(dir, "legacy.db");
+  const legacy = new DatabaseSync(path);
+  legacy.exec("CREATE TABLE deal_feed (id TEXT PRIMARY KEY, source TEXT NOT NULL, source_name TEXT NOT NULL, provider TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', yuan REAL, ends_at TEXT, kind TEXT NOT NULL DEFAULT '', base_url TEXT NOT NULL DEFAULT '', api_key_url TEXT NOT NULL DEFAULT '', fetched_at INTEGER NOT NULL);");
+  legacy.prepare("INSERT INTO deal_feed(id, source, source_name, provider, title, detail, url, yuan, ends_at, kind, base_url, api_key_url, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("old-1", "aihot", "AIHOT", "p", "旧条目", "", "https://example.test/", null, null, "free", "", "", 1_700_000_000_000);
+  legacy.close();
+  const store = new Store(path);
+  try {
+    const columns = (store.db.prepare("PRAGMA table_info(deal_feed)").all() as Array<{ name: string }>).map((row) => row.name);
+    for (const name of ["first_seen_at", "worth", "code"]) assert.ok(columns.includes(name));
+    const migrated = store.listDealFeed()[0];
+    assert.equal(migrated?.id, "old-1");
+    // 旧行的 first_seen_at 用 fetched_at 回填，不应变成 0。
+    assert.equal(migrated?.firstSeenAt, 1_700_000_000_000);
+    assert.equal(migrated?.worth, null);
+    assert.equal(migrated?.code, "");
+
+    // 再次同步同一条目时，首次发现时间必须保持不变（保鲜期不能被刷新）。
+    store.replaceDealFeed("aihot", [{
+      id: "old-1", source: "aihot", sourceName: "AIHOT", provider: "p", title: "旧条目",
+      detail: "", url: "https://example.test/", yuan: null, endsAt: null, kind: "free",
+      baseUrl: "", apiKeyUrl: "", worth: 12, code: "ABC123XYZ", firstSeenAt: 1_700_000_000_000,
+    }]);
+    const refreshed = store.listDealFeed()[0];
+    assert.equal(refreshed?.firstSeenAt, 1_700_000_000_000);
+    assert.equal(refreshed?.worth, 12);
+    assert.equal(refreshed?.code, "ABC123XYZ");
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("SecretBox round-trips and rejects a wrong key", () => {
   const box = SecretBox.load("/tmp/hub-crypto-test");
   const envelope = box.encrypt("a2a_secret");

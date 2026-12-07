@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, type AihotDeal, type AihotSnapshot, type OnboardCapability } from "./api.js";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import OnboardLauncher from "./OnboardLauncher.js";
+import { api, type AihotDeal, type AihotSnapshot } from "./api.js";
 
 const KIND_LABEL: Record<string, string> = {
   daily: "每日",
@@ -18,32 +19,18 @@ const KIND_LABEL: Record<string, string> = {
  */
 export default function AihotPanel() {
   const [data, setData] = useState<AihotSnapshot | null>(null);
-  const [caps, setCaps] = useState<OnboardCapability[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [onlyPool, setOnlyPool] = useState(false);
   const [query, setQuery] = useState("");
-  const [token, setToken] = useState<Record<string, string>>({});
-  const [oauthUrl, setOauthUrl] = useState<{ url: string; provider: string; label: string } | null>(null);
-  const [oauthNote, setOauthNote] = useState<string | null>(null);
+  const [launch, setLaunch] = useState<{ providerId: string; label: string } | null>(null);
   const [working, setWorking] = useState<string | null>(null);
-  const timer = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const stopPolling = useCallback(() => {
-    if (timer.current) {
-      clearInterval(timer.current);
-      timer.current = null;
-    }
-  }, []);
-
-  useEffect(() => stopPolling, [stopPolling]);
 
   const load = useCallback(async () => {
     try {
-      const [snapshot, capability] = await Promise.all([api.aihotDeals(), api.onboardCapabilities()]);
+      const snapshot = await api.aihotDeals();
       setData(snapshot);
-      setCaps(capability.capabilities);
       setError(null);
     } catch (e) {
       setError((e as Error).message);
@@ -69,74 +56,36 @@ export default function AihotPanel() {
     }
   };
 
-  /** 一键接入：OAuth 走授权链接，令牌走粘贴框。 */
-  const connect = async (deal: AihotDeal) => {
+  /** 一键接入：交给统一启动器处理 oauth / browser / sms / token 四种方式。 */
+  const connect = (deal: AihotDeal) => {
     if (!deal.providerId) {
       setError(`${deal.provider} 不在引擎支持的清单里，只能看活动页自行注册`);
       return;
     }
-    setWorking(deal.providerId);
     setError(null);
     setNotice(null);
-    try {
-      const started = await api.onboardStart(deal.providerId);
-      if (started.mode === "oauth" && started.authUrl) {
-        setOauthUrl({ url: started.authUrl, provider: deal.providerId, label: started.label });
-        setOauthNote(started.instructions ?? "在打开的页面里完成授权，完成后自动入库");
-        // 轮询到落库
-        const state = started.state;
-        if (state) {
-          stopPolling();
-          timer.current = setInterval(async () => {
-            try {
-              const status = await api.onboardStatus(state);
-              if (status.pending) return;
-              stopPolling();
-              if (status.accountId) {
-                setOauthNote(`${started.label} 已接入（账号 ${status.accountId}）`);
-                setOauthUrl(null);
-                await load();
-              } else {
-                setOauthNote(`未完成：${status.error ?? "未知原因"}`);
-              }
-            } catch (e) {
-              stopPolling();
-              setOauthNote(`状态查询失败：${(e as Error).message}`);
-            }
-          }, 2000);
-        }
-      } else {
-        setNotice(`${started.label} 走「粘贴令牌」方式：在下方输入框粘贴 API Key`);
-      }
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setWorking(null);
-    }
+    setLaunch({ providerId: deal.providerId, label: deal.provider });
   };
 
-  const submitToken = async (deal: AihotDeal) => {
-    const value = (token[deal.providerId] || "").trim();
-    if (!value) {
-      setError("请先粘贴 API Key");
-      return;
-    }
-    setWorking(deal.providerId);
+  const submitToken = async (value: string) => {
+    if (!launch) return;
+    setWorking(launch.providerId);
     setError(null);
     setNotice(null);
     try {
       const result = await api.onboardWithToken({
-        provider: deal.providerId,
+        provider: launch.providerId,
         token: value,
-        name: deal.provider,
+        name: launch.label,
       });
       setNotice(
-        `${deal.provider} ${result.updated ? "密钥已更新" : "已接入"}（账号 ${result.accountId}），现在就能在网关 pool/ 调用`,
+        `${launch.label} ${result.updated ? "密钥已更新" : "已接入"}（账号 ${result.accountId}），现在就能在网关 pool/ 调用`,
       );
-      setToken((prev) => ({ ...prev, [deal.providerId]: "" }));
+      setLaunch(null);
       await load();
     } catch (e) {
       setError((e as Error).message);
+      throw e;
     } finally {
       setWorking(null);
     }
@@ -165,8 +114,6 @@ export default function AihotPanel() {
     };
   }, [data]);
 
-  const capOf = (providerId: string) => caps.find((cap) => cap.providerId === providerId);
-
   return (
     <section className="stack">
       <div className="row">
@@ -190,16 +137,14 @@ export default function AihotPanel() {
 
       {error ? <p className="error-text">{error}</p> : null}
       {notice ? <p className="notice">{notice}</p> : null}
-      {oauthUrl ? (
-        <div className="panel">
-          <h4>完成 {oauthUrl.label} 授权</h4>
-          <p>
-            <a href={oauthUrl.url} target="_blank" rel="noreferrer">
-              点击打开授权页
-            </a>
-          </p>
-          <p className="muted small">{oauthNote}</p>
-        </div>
+      {launch ? (
+        <OnboardLauncher
+          providerId={launch.providerId}
+          label={launch.label}
+          onToken={submitToken}
+          onComplete={load}
+          onClose={() => setLaunch(null)}
+        />
       ) : null}
 
       <div className="panel">
@@ -226,8 +171,6 @@ export default function AihotPanel() {
             </thead>
             <tbody>
               {items.map((deal: AihotDeal) => {
-                const cap = deal.onboardable && deal.providerId ? capOf(deal.providerId) : undefined;
-                const tokenMode = cap?.mode === "token";
                 return (
                   <tr key={deal.id}>
                     <td>
@@ -275,33 +218,13 @@ export default function AihotPanel() {
                         <a href={deal.url} target="_blank" rel="noreferrer" className="small">
                           去官网领
                         </a>
-                      ) : tokenMode ? (
-                        <form
-                          className="row"
-                          onSubmit={(event) => {
-                            event.preventDefault();
-                            void submitToken(deal);
-                          }}
-                        >
-                          <input
-                            type="password"
-                            placeholder="API Key"
-                            value={token[deal.providerId] || ""}
-                            onChange={(event) =>
-                              setToken((prev) => ({ ...prev, [deal.providerId]: event.target.value }))
-                            }
-                          />
-                          <button type="submit" disabled={working === deal.providerId}>
-                            {working === deal.providerId ? "提交中…" : "接入"}
-                          </button>
-                        </form>
                       ) : (
                         <button
                           className="secondary small"
                           disabled={working === deal.providerId}
-                          onClick={() => void connect(deal)}
+                          onClick={() => connect(deal)}
                         >
-                          {working === deal.providerId ? "发起中…" : "授权接入"}
+                          {working === deal.providerId ? "发起中…" : "接入"}
                         </button>
                       )}
                     </td>
