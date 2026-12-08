@@ -1,0 +1,47 @@
+Coding Hub (Token 工厂)
+Copyright (C) 2026 Coding Hub contributors
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option) any
+later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE.  See the GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License along
+with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+────────────────────────────────────────────────────────────────────────────
+上游项目归属
+────────────────────────────────────────────────────────────────────────────
+
+本仓库不包含下列项目的源码。它在运行时以独立进程调用其官方发布二进制，
+两者之间只有 HTTP / WebSocket 通信，不构成链接或衍生作品。
+
+1. Agent2API
+   - 许可证：AGPL-3.0
+   - 来源：https://github.com/aimod-cc/Agent2API
+   - 使用方式：由 platform/scripts/fetch-engines.mjs 下载官方 release 资产
+     （v3.4.2），校验发布方 SHA-256 后作为独立进程启动。
+   - 注意：如果你修改 Agent2API 并通过网络向他人提供服务，AGPL-3.0 §13
+     要求你提供其完整对应源码。本仓库对 Agent2API 未作任何修改。
+
+2. Magpie
+   - 许可证：MIT
+   - 来源：https://github.com/yetone/magpie-releases
+   - 使用方式：同样下载官方 release 资产（v0.1.3711）并校验 SHA-256，
+     作为独立进程启动。本仓库未修改其源码。
+
+3. 第三方 npm 依赖
+   - 各自的许可证随依赖一同分发，见 platform/package-lock.json 与
+     node_modules 内各包的 LICENSE 文件。
+
+────────────────────────────────────────────────────────────────────────────
+数据与凭据
+────────────────────────────────────────────────────────────────────────────
+
+本仓库不包含任何真实 API Key、账号凭据、会话记录或运行数据库。
+platform/data/ 目录（含 master.key、admin-token.txt、platform.db）已被
+.gitignore 排除，由使用者在本地首次启动时自行生成。
