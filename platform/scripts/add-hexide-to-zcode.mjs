@@ -23,7 +23,12 @@ const CONFIG_JSON = "C:/Users/Administrator/.zcode/v2/config.json";
 const PROVIDER_ID = "hexide";
 const PROVIDER_NAME = "Hexide 网关";
 const BASE_URL = "https://gateway.hexide.fun/v1";
-const API_KEY = "REDACTED_HEXIDE_KEY";
+// 密钥不得入库：从环境变量读取，未设置时直接报错退出。
+const API_KEY = process.env.HEXIDE_API_KEY?.trim();
+if (!API_KEY) {
+  console.error("缺少环境变量 HEXIDE_API_KEY，请先导出 Hexide 密钥再运行本脚本。");
+  process.exit(1);
+}
 
 // 对话模型：上游实测评过 reasoning_effort 五档全通。
 const CHAT_MODELS = ["gpt-6.2-astra", "gpt-6.2-sol"];

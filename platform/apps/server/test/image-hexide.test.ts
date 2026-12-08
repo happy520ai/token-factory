@@ -69,7 +69,7 @@ test("托管 Key 后列出全部生图模型，且都是 image kind", () => {
     secrets: fakeSecrets() as never,
     dataDir: mkdtempSync(join(tmpdir(), "hexide-")),
   });
-  const config = images.saveKey("REDACTED_HEXIDE_KEY");
+  const config = images.saveKey("sk-hex-test-fixture-000000000000000000000000");
   assert.equal(config.configured, true);
   assert.ok(config.keyMasked?.endsWith("8242"), "掩码只留末四位");
 
@@ -95,7 +95,7 @@ test("saveKey: 非法 Key 被拒，密钥以加密形态落库", () => {
     assert.equal(error.statusCode, 400);
     return true;
   });
-  images.saveKey("REDACTED_HEXIDE_KEY");
+  images.saveKey("sk-hex-test-fixture-000000000000000000000000");
   const raw = store.kvGet("secret:hexide_api_key");
   assert.ok(raw, "密钥要落到 kv 里");
   assert.ok(!raw.includes("sk-hex-"), "落库的是密文，不是明文");
@@ -122,7 +122,7 @@ test("generate: 上游返回 b64 时落盘，尺寸固定为上游唯一会给�
       secrets: fakeSecrets() as never,
       dataDir,
     });
-    images.saveKey("REDACTED_HEXIDE_KEY");
+    images.saveKey("sk-hex-test-fixture-000000000000000000000000");
     const result = await images.generate({ model: "hexide/gpt-image-2.5-flare", prompt: "一只猫" });
     assert.equal(result.bytes, png.length);
     assert.equal(result.size, HEXIDE_IMAGE_SIZE);
@@ -148,7 +148,7 @@ test("generate: 未托管 Key 与空提示词都在本地被拒", async () => {
     () => images.generate({ model: "hexide/gpt-image-2.5-flare", prompt: "猫" }),
     (error: unknown) => error instanceof HexideImageError && error.statusCode === 503,
   );
-  images.saveKey("REDACTED_HEXIDE_KEY");
+  images.saveKey("sk-hex-test-fixture-000000000000000000000000");
   await assert.rejects(
     () => images.generate({ model: "hexide/gpt-image-2.5-flare", prompt: "  " }),
     (error: unknown) => error instanceof HexideImageError && error.statusCode === 400,
@@ -168,7 +168,7 @@ test("generate: 上游报错时把消息带出来（不吞错）", async () => {
       secrets: fakeSecrets() as never,
       dataDir: mkdtempSync(join(tmpdir(), "hexide-")),
     });
-    images.saveKey("REDACTED_HEXIDE_KEY");
+    images.saveKey("sk-hex-test-fixture-000000000000000000000000");
     await assert.rejects(
       () => images.generate({ model: "hexide/gpt-image-2.5-flare", prompt: "猫" }),
       (error: unknown) => {
