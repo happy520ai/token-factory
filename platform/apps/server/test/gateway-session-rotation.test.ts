@@ -3130,6 +3130,85 @@ test("星驰工具流缓冲截止：缩窗与换号合计最多一次，不会�
   }
 });
 
+test("星驰工具流两个窗口都超时：把已缩窗的请求交给备用模型，而不是判死", { timeout: 10_000 }, async (t) => {
+  clearTurnCapWitness();
+  clearStreamUnstable();
+  clearRotationState();
+  const schedule = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", ((callback: (...args: unknown[]) => void, ms: number, ...args: unknown[]) =>
+    schedule(callback, ms === 300_000 || ms === 240_000 ? 25 : ms, ...args)) as typeof setTimeout);
+  const model = "xingchi/gpt-6.1-sol";
+  const tool = 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"discarded_call","type":"function","function":{"name":"write_file","arguments":"{}"}}]}}]}\n\n';
+  const answer = 'data: {"choices":[{"delta":{"content":"backup answer"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
+  const engine = await fakeEngine((_session, _index, payload) => payload?.model === "backup-model"
+    ? { status: 200, contentType: "text/event-stream", body: answer, delayMs: 5 }
+    : { status: 200, contentType: "text/event-stream", body: { __chunks: [tool], delayMs: 5, hang: true } });
+  const { service, calls } = makeService({
+    magpieBase: engine.url,
+    candidates: [{ engine: "magpie", model }],
+    route: { engine: "magpie", model, ruleId: null },
+  });
+  let lookups = 0;
+  service.modelFallbackCandidates = async () => {
+    lookups++;
+    return [{ engine: "magpie", model: "backup-model", reason: "recent-success" }];
+  };
+  const server = await hub(service);
+  try {
+    // Two whole windows on 星驰 are an upstream-shape stall, not a bad key:
+    // nothing but keepalives reached the client, so the turn can still move.
+    const response = await post(server.url, {
+      ...CONVERSATION, model: `magpie/${model}`, stream: true,
+      tools: [{ type: "function", function: { name: "write_file", parameters: { type: "object" } } }],
+    }, "/v1/chat/completions", { "x-session-id": "xingchi-tool-ceiling-fallback" });
+    assert.equal(response.status, 200, response.text);
+    assert.match(response.text, /backup answer/);
+    assert.doesNotMatch(response.text, /discarded_call|safe buffering|upstream_stream_error/);
+    assert.equal(lookups, 1, "只查一次备用候选");
+    assert.equal(engine.payloads.length, 3, "首发 + 换号一次 + 备用模型一次，不轮询整池");
+    assert.equal(engine.payloads.at(-1)?.model, "backup-model");
+    assert.deepEqual(calls.map((call) => call.status), [200]);
+  } finally {
+    t.mock.restoreAll();
+    await server.close();
+    await engine.close();
+    clearStreamUnstable();
+    clearRotationState();
+  }
+});
+
+test("星驰工具流两个窗口都超时且无备用模型：仍按原样终止，不新增等待", { timeout: 10_000 }, async (t) => {
+  clearTurnCapWitness();
+  clearStreamUnstable();
+  clearRotationState();
+  const schedule = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", ((callback: (...args: unknown[]) => void, ms: number, ...args: unknown[]) =>
+    schedule(callback, ms === 300_000 || ms === 240_000 ? 25 : ms, ...args)) as typeof setTimeout);
+  const model = "xingchi/gpt-6.1-sol";
+  const tool = 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"discarded_call","type":"function","function":{"name":"write_file","arguments":"{}"}}]}}]}\n\n';
+  const engine = await fakeEngine(() => ({
+    status: 200, contentType: "text/event-stream", body: { __chunks: [tool], delayMs: 5, hang: true },
+  }));
+  const { service, calls } = makeService({ magpieBase: engine.url, candidates: [{ engine: "magpie", model }], route: { engine: "magpie", model, ruleId: null } });
+  const server = await hub(service);
+  try {
+    const response = await post(server.url, {
+      ...CONVERSATION, model: `magpie/${model}`, stream: true,
+      tools: [{ type: "function", function: { name: "write_file", parameters: { type: "object" } } }],
+    }, "/v1/chat/completions", { "x-session-id": "xingchi-tool-ceiling-terminal" });
+    assert.match(response.text, /safe buffering/);
+    assert.doesNotMatch(response.text, /discarded_call|\[DONE\]/);
+    assert.equal(engine.payloads.length, 2, "无备用模型时不产生第三次请求");
+    assert.deepEqual(calls.map((call) => call.status), [502]);
+  } finally {
+    t.mock.restoreAll();
+    await server.close();
+    await engine.close();
+    clearStreamUnstable();
+    clearRotationState();
+  }
+});
+
 test("星驰 request_loop_detected：硬缩窗一次即可成功，不轮换账号池", { timeout: 10_000 }, async () => {
   clearTurnCapWitness();
   clearStreamUnstable();
@@ -3163,6 +3242,49 @@ test("星驰 request_loop_detected：硬缩窗一次即可成功，不轮换账�
     const secondMsgs = (engine.payloads[1]?.messages ?? []) as unknown[];
     assert.ok(secondMsgs.length < firstMsgs.length, `重放窗口没有变小：${firstMsgs.length} → ${secondMsgs.length}`);
     assert.match(engine.sessionIds[1] ?? "", /#r1$/);
+    assert.deepEqual(calls.map((call) => call.status), [200]);
+  } finally {
+    await server.close();
+    await engine.close();
+    clearStreamUnstable();
+    clearRotationState();
+  }
+});
+
+test("星驰 request_loop_detected 以普通 400 返回：同样硬缩窗一次后成功", { timeout: 10_000 }, async () => {
+  clearTurnCapWitness();
+  clearStreamUnstable();
+  clearRotationState();
+  const model = "xingchi/gpt-6.1-sol";
+  const full = 'data: {"choices":[{"delta":{"content":"完整答案"}}]}\n\ndata: [DONE]\n\n';
+  // Witnessed 2026-12-07 01:38Z: two 1.6-3.8 s 400s reached the client with
+  // 星驰's loop text because only the streamed variants were classified.
+  const engine = await fakeEngine((_session, index) => index === 0
+    ? { status: 400, contentType: "application/json", body: { error: {
+      code: "request_loop_detected",
+      message: "星驰API: loop detected: request looped back from upstream ext-channel-fallback.ext-channel.svc (HTTP 400, request_loop_detected, request id 383318074060a24878027ea9aff285eb)",
+    } } }
+    : { status: 200, contentType: "text/event-stream", body: full });
+  const { service, calls } = makeService({ magpieBase: engine.url, candidates: [{ engine: "magpie", model }], route: { engine: "magpie", model, ruleId: null } });
+  const server = await hub(service);
+  const messages: Array<Record<string, unknown>> = [{ role: "system", content: "you are a coding agent" }];
+  for (let i = 0; i < 8; i++) {
+    messages.push({ role: "user", content: "第 " + i + " 轮小问题" });
+    messages.push({ role: "assistant", content: "ok" });
+  }
+  try {
+    const response = await post(server.url, {
+      model: `magpie/${model}`, stream: true, messages,
+      tools: [{ type: "function", function: { name: "write_file", parameters: { type: "object" } } }],
+    }, "/v1/chat/completions", { "x-session-id": "xingchi-loop-plain-400" });
+    const text = response.text;
+    assert.equal(response.status, 200, text);
+    assert.match(text, /完整答案/);
+    assert.doesNotMatch(text, /request_loop_detected/, "loop 拒绝不能透传给客户端");
+    assert.equal(engine.payloads.length, 2, "普通 400 的 loop 拒绝同样只硬缩窗一次");
+    const firstMsgs = (engine.payloads[0]?.messages ?? []) as unknown[];
+    const secondMsgs = (engine.payloads[1]?.messages ?? []) as unknown[];
+    assert.ok(secondMsgs.length < firstMsgs.length, `重放窗口没有变小：${firstMsgs.length} → ${secondMsgs.length}`);
     assert.deepEqual(calls.map((call) => call.status), [200]);
   } finally {
     await server.close();

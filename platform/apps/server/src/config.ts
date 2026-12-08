@@ -28,8 +28,17 @@ export interface RuntimeConfig {
   uiDist: string;
   host: string;
   port: number;
+  /**
+   * Largest request body the HTTP layer accepts, in MiB. Long agent sessions
+   * reach tens of MiB (measured 2026-12-07: a 星驰 turn at 21,025,540 bytes,
+   * 54 KB over the old fixed 20 MiB), and a body rejected here never enters
+   * the gateway, so the client sees a bare 413 with no ledger row at all.
+   */
+  requestBodyLimitMiB?: number;
   /** Smart-route and fallback attempts: wait for upstream headers before trying another candidate. */
   smartRouteHeadersTimeoutMs?: number;
+  /** Optional first-header deadline for explicitly requested models; disabled unless configured. */
+  explicitModelHeadersTimeoutMs?: number;
   /**
    * Explicit `pool/` and `magpie/` model names keep working through outages:
    * same release on another relay/engine first, then an evidence-backed other
@@ -74,6 +83,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
       : resolve(process.cwd());
   const dataDir = env.PLATFORM_DATA_DIR?.trim() ? resolve(env.PLATFORM_DATA_DIR) : join(platformRoot, "data");
   const enginesDir = env.PLATFORM_ENGINES_DIR?.trim() ? resolve(env.PLATFORM_ENGINES_DIR) : join(platformRoot, "engines");
+  const explicitModelHeadersTimeoutMs = optionalPositiveInteger(env.PLATFORM_EXPLICIT_MODEL_HEADERS_TIMEOUT_MS);
   return {
     platformRoot,
     dataDir,
@@ -83,7 +93,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
     host: env.PLATFORM_HOST?.trim() || "127.0.0.1",
     port: Number(env.PLATFORM_PORT ?? 8480),
     smartRouteHeadersTimeoutMs: Math.min(300_000, Math.max(100, optionalPositiveInteger(env.PLATFORM_SMART_ROUTE_HEADERS_TIMEOUT_MS) ?? 45_000)),
+    explicitModelHeadersTimeoutMs: explicitModelHeadersTimeoutMs == null
+      ? undefined
+      : Math.min(300_000, Math.max(100, explicitModelHeadersTimeoutMs)),
     explicitModelContinuity: env.PLATFORM_EXPLICIT_MODEL_CONTINUITY?.trim() !== "0",
+    // 64 MiB clears today's longest agent sessions with room to grow while still
+    // bounding a flood; `PLATFORM_REQUEST_BODY_LIMIT_MIB` overrides it.
+    requestBodyLimitMiB: Math.min(256, Math.max(1, optionalPositiveInteger(env.PLATFORM_REQUEST_BODY_LIMIT_MIB) ?? 64)),
     magpie: {
       gatewayPort: Number(env.MAGPIE_GATEWAY_PORT ?? 3425),
       webPort: Number(env.MAGPIE_WEB_PORT ?? 3430),

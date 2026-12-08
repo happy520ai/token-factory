@@ -21,6 +21,7 @@ export const SMART_ROUTE_ALIASES: Readonly<Record<string, SmartRouteAlias>> = {
  * the account routing policy applies per account.
  */
 export const SMART_ROUTE_RELIABILITY = { minSamples: 10, minSuccessRate: 0.8 } as const;
+export const SMART_ROUTE_COVERAGE_INTERVAL_MS = 3 * 24 * 60 * 60 * 1000;
 
 export function smartRouteTier(model: string): SmartRouteAlias | null {
   return Object.hasOwn(SMART_ROUTE_ALIASES, model) ? SMART_ROUTE_ALIASES[model]! : null;
@@ -123,26 +124,30 @@ export function profileSmartRouteRequest(alias: SmartRouteAlias, body: Record<st
  * Initial selection only: no inference probes, guessed prices, or fixed model target.
  *
  * Ordering, first key wins:
- * 1. the model this conversation already used (`pinned`), while it is still
+ * 1. fresh, available expiring-credit models;
+ * 2. models not routed within three days (stale or never routed);
+ * 3. the model this conversation already used (`pinned`), while it is still
  *    eligible — an agent loop must not change model between turns: the cache
  *    prefix, tool-call habits and any signed thinking all belong to it;
- * 2. pairs whose recent final outcomes fall below the success floor go last;
- * 3. pairs known to cut long histories (turn caps) go last;
- * 4. for prompts of at least `CONTEXT_FIT_MIN_TOKENS`, pairs with no recorded
+ * 4. pairs whose recent final outcomes fall below the success floor go last;
+ * 5. pairs known to cut long histories (turn caps) go last;
+ * 6. for prompts of at least `CONTEXT_FIT_MIN_TOKENS`, pairs with no recorded
  *    success at this size go last;
- * 5. pairs measured not to reuse a prompt cache on long prompts go last — an
+ * 7. pairs measured not to reuse a prompt cache on long prompts go last — an
  *    agent loop resends its whole growing history every turn;
- * 6. the tier: `fast` = speed → capability, `strong` = capability → speed;
- * 7. expiring credits.
+ * 8. the tier: `fast` = speed → capability, `strong` = capability → speed.
  * Speed and cache evidence never cross engines: Agent2API rows only describe
  * Agent2API pairs, Magpie rows only Magpie pairs.
- * Demotion never removes a candidate: a weak pair still beats a 503.
+ * Demotion never removes a candidate: a weak pair still beats a 503. Expiring
+ * models still must pass the hard capability, evidence, and circuit-breaker gates.
  */
 export function selectSmartRouteCandidates(input: {
   endpoint: string;
   body: Record<string, unknown> | null;
   catalog: EngineCandidate[];
   recentSuccesses: EngineCandidate[];
+  /** Most recent gateway request timestamp per exact engine/model pair. */
+  lastRoutedAt?: ReadonlyMap<string, number>;
   recommendations?: RecommendationsSnapshot | null;
   observations?: readonly RoutingObservation[];
   /** Passive Magpie rows keyed by the Magpie model id (`xingchi/gpt-6.1-sol`). */
@@ -187,7 +192,10 @@ export function selectSmartRouteCandidates(input: {
     if (seen.has(identity) || rank === null || !isTextModel(candidate, tools) || input.isPenalized?.(candidate)) return [];
     seen.add(identity);
     const recommended = candidate.engine === "agent2api" && available.has(modelKey(candidate.model));
-    if (!recommended && !successes.has(identity)) return [];
+    const stale = input.lastRoutedAt !== undefined &&
+      input.lastRoutedAt.has(identity) &&
+      now - input.lastRoutedAt.get(identity)! >= SMART_ROUTE_COVERAGE_INTERVAL_MS;
+    if (!recommended && !successes.has(identity) && !stale) return [];
     const rows = candidate.engine === "agent2api" ? input.observations : input.magpieObservations;
     return [{
       candidate,
@@ -198,9 +206,14 @@ export function selectSmartRouteCandidates(input: {
       unfit: contextUnproven(candidate, input.promptTokens, input.provenPromptTokens),
       uncached: Number(observedPromptCache(candidate.model, rows, now) === false),
       expiring: candidate.engine === "agent2api" && expiring.has(modelKey(candidate.model)),
+      stale,
+      lastRoutedAt: input.lastRoutedAt?.get(identity) ?? 0,
       speed: observedModelSpeed(candidate.model, rows, now),
     }];
   }).sort((left, right) =>
+    Number(right.expiring) - Number(left.expiring) ||
+    Number(right.stale) - Number(left.stale) ||
+    (left.stale && right.stale ? right.lastRoutedAt - left.lastRoutedAt : 0) ||
     left.continuity - right.continuity ||
     left.unreliable - right.unreliable ||
     left.capped - right.capped ||

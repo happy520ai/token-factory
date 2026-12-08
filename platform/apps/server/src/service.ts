@@ -14,7 +14,7 @@ import { readRoutingObservations, type RoutingObservationsSnapshot } from "./rou
 import { readMagpieObservations } from "./magpie-observations.js";
 import { pruneSessionPins } from "./gateway.js";
 import { MODEL_FALLBACK_WINDOW_MS, SAME_RELEASE_EVIDENCE_MS, selectModelFallbacks, selectSameReleaseFallbacks, type ModelFallbackCandidate, type SmartRouteTier } from "./model-fallback.js";
-import { SMART_ROUTE_ALIASES, SMART_ROUTE_RELIABILITY, selectSmartRouteCandidates } from "./smart-route.js";
+import { SMART_ROUTE_ALIASES, SMART_ROUTE_COVERAGE_INTERVAL_MS, SMART_ROUTE_RELIABILITY, selectSmartRouteCandidates } from "./smart-route.js";
 import { modelReleaseKey } from "./model-performance.js";
 import { RecommendationEngine, type RecommendationOptions } from "./recommendations.js";
 import { MeshEngine } from "./mesh.js";
@@ -671,6 +671,7 @@ export class PlatformService {
    */
   private recentModelOutcomes(now: number, windowMs = MODEL_FALLBACK_WINDOW_MS): {
     recentSuccesses: EngineCandidate[];
+    lastRoutedAt: ReadonlyMap<string, number>;
     isUnreliable: (candidate: EngineCandidate) => boolean;
     provenPromptTokens: (candidate: EngineCandidate) => number | null;
   } {
@@ -690,6 +691,13 @@ export class PlatformService {
       .sort((left, right) => right.last_ok! - left.last_ok!)
       .slice(0, 100)
       .map(({ engine, model }) => ({ engine, model }));
+    const routedRows = this.store.db.prepare(
+      "SELECT engine, model, MAX(ts) AS last_routed_at " +
+      "FROM gateway_requests WHERE ts <= ? AND model <> '' GROUP BY engine, model HAVING MAX(ts) <= ?",
+    ).all(now, now - SMART_ROUTE_COVERAGE_INTERVAL_MS) as unknown as Array<{ engine: EngineId; model: string; last_routed_at: number }>;
+    const lastRoutedAt = new Map(routedRows.map((row) => [
+      JSON.stringify([row.engine, row.model]), row.last_routed_at,
+    ]));
     const unreliable = new Set(rows
       .filter((row) => row.ok + row.failed >= SMART_ROUTE_RELIABILITY.minSamples &&
         row.ok / (row.ok + row.failed) < SMART_ROUTE_RELIABILITY.minSuccessRate)
@@ -699,6 +707,7 @@ export class PlatformService {
       .map((row) => [JSON.stringify([row.engine, row.model]), row.max_prompt!]));
     return {
       recentSuccesses,
+      lastRoutedAt,
       isUnreliable: (candidate) => unreliable.has(JSON.stringify([candidate.engine, candidate.model])),
       provenPromptTokens: (candidate) => proven.get(JSON.stringify([candidate.engine, candidate.model])) ?? null,
     };
@@ -728,6 +737,7 @@ export class PlatformService {
       body,
       catalog: await this.catalogPairs(),
       recentSuccesses: outcomes.recentSuccesses,
+      lastRoutedAt: outcomes.lastRoutedAt,
       recommendations: this.recommendationEngine.cachedSnapshot(),
       observations: this.modelSpeedObservations(now).rows,
       magpieObservations: this.magpieSpeedObservations(now).rows,
@@ -791,6 +801,7 @@ export class PlatformService {
       body,
       catalog: await this.catalogPairs(),
       recentSuccesses: outcomes.recentSuccesses,
+      lastRoutedAt: outcomes.lastRoutedAt,
       recommendations: this.recommendationEngine.cachedSnapshot(),
       observations: this.modelSpeedObservations(now).rows,
       magpieObservations: this.magpieSpeedObservations(now).rows,

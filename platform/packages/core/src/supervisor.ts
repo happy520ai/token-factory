@@ -1,7 +1,8 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { createConnection } from "node:net";
 import { dirname } from "node:path";
+import { appendRotatingLog } from "./rotating-log.js";
 import type { EngineId, EngineStateRecord } from "./store.js";
 
 export interface EngineSpec {
@@ -116,8 +117,13 @@ export class Supervisor {
     const logFile = `${this.logDir}/${id}.log`;
     mkdirSync(dirname(logFile), { recursive: true });
     const writeLog = (prefix: string, data: Buffer) => {
-      for (const line of data.toString("utf8").split(/\r?\n/).filter(Boolean)) {
-        appendFileSync(logFile, `${new Date().toISOString()} ${prefix} ${line}\n`, "utf8");
+      const timestamp = new Date().toISOString();
+      const text = data.toString("utf8").split(/\r?\n/).filter(Boolean)
+        .map((line) => `${timestamp} ${prefix} ${line}\n`).join("");
+      try {
+        appendRotatingLog(logFile, text);
+      } catch (error) {
+        this.onEvent("warn", id, `log capture failed: ${(error as Error).message}`);
       }
     };
     child.stdout?.on("data", (data: Buffer) => writeLog("OUT", data));

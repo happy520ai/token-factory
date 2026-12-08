@@ -29,6 +29,7 @@ interface EngineResponse {
   body: unknown;
   sse?: boolean;
 }
+type EngineScript = (call: EngineCall) => EngineResponse | Promise<EngineResponse>;
 interface AuditRow {
   token_id: string;
   engine: Engine;
@@ -112,7 +113,7 @@ function requestBody(endpoint: string, extra: Record<string, unknown> = {}): Rec
 async function harness(t: TestContext, env: Record<string, string> = {}) {
   const directory = mkdtempSync(join(tmpdir(), "coding-hub-model-fallback-"));
   const calls: EngineCall[] = [];
-  const scripts = new Map<string, (call: EngineCall) => EngineResponse>();
+  const scripts = new Map<string, EngineScript>();
   const engines: Array<ReturnType<typeof Fastify>> = [];
   let running: Awaited<ReturnType<typeof startServer>> | undefined;
   t.after(async () => {
@@ -141,7 +142,7 @@ async function harness(t: TestContext, env: Record<string, string> = {}) {
       app.post(endpoint, async (request, reply) => {
         const call: EngineCall = { engine, endpoint, body: request.body as Record<string, unknown> };
         calls.push(call);
-        const scripted = scripts.get(`${engine}/${String(call.body.model)}`)?.(call);
+        const scripted = await scripts.get(`${engine}/${String(call.body.model)}`)?.(call);
         const response = scripted ?? (call.body.stream
           ? { body: successStream(String(call.body.model), endpoint), sse: true }
           : { body: success(String(call.body.model), endpoint) });
@@ -187,7 +188,7 @@ async function harness(t: TestContext, env: Record<string, string> = {}) {
     }
     throw new Error("gateway did not finish its SQLite audit write");
   };
-  const script = (engine: Engine, model: string, response: EngineResponse | ((call: EngineCall) => EngineResponse)): void => {
+  const script = (engine: Engine, model: string, response: EngineResponse | EngineScript): void => {
     scripts.set(`${engine}/${model}`, typeof response === "function" ? response : () => response);
   };
   const failOriginal = (response: EngineResponse = { status: 503, body: { error: { message: "fixture upstream unavailable", type: "server_error" } } }): void => {
@@ -658,6 +659,40 @@ test("HTTP fallback: a catalog entry without recent success is not enough", { ti
   assert.equal((await h.audit()).length, 1);
 });
 
+test("explicit model header timeout is disabled by default", { timeout: 20_000 }, async (t) => {
+  const h = await harness(t);
+  const original = `fixture/${ORIGINAL}`;
+  h.script("magpie", original, async () => {
+    await delay(100);
+    return { body: success(ORIGINAL, CHAT) };
+  });
+  const response = await h.post(CHAT, requestBody(CHAT, { model: `magpie/${original}` }));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("x-platform-model-fallback"), null);
+  await response.text();
+  assert.deepEqual(h.calls.map((call) => `${call.engine}/${call.body.model}`), [`magpie/${original}`]);
+});
+
+test("opt-in explicit model header timeout penalizes target and uses proven fallback", { timeout: 20_000 }, async (t) => {
+  const h = await harness(t, { PLATFORM_EXPLICIT_MODEL_HEADERS_TIMEOUT_MS: "100" });
+  const before = await h.seed();
+  const original = `fixture/${ORIGINAL}`;
+  h.script("magpie", original, async () => {
+    await delay(500);
+    return { body: success(ORIGINAL, CHAT) };
+  });
+  const response = await h.post(CHAT, requestBody(CHAT, { model: `magpie/${original}` }));
+  assert.equal(response.status, 200);
+  assertFallbackHeaders(response, `magpie/${original}`);
+  assert.deepEqual(await response.json(), success(ALTERNATIVE, CHAT));
+  assert.deepEqual(h.calls.map((call) => `${call.engine}/${call.body.model}`), [
+    `magpie/${original}`, `agent2api/${ALTERNATIVE}`,
+  ]);
+  assert.deepEqual((await h.audit(before)).slice(before), [{
+    token_id: h.client.record.id, engine: "agent2api", model: ALTERNATIVE, status: 200, stream: 0,
+  }]);
+});
+
 function assertResolved(response: Response, requested: string, resolved: string, reason: string): void {
   assert.equal(response.headers.get("x-platform-model-fallback"), "true");
   assert.equal(decodeURIComponent(response.headers.get("x-platform-requested-model") ?? ""), requested);
@@ -741,6 +776,28 @@ for (const quota of [
     assert.equal((await h.audit(before)).slice(before).at(-1)?.model, ALTERNATIVE);
   });
 }
+
+test("Continuity: an explicit relay's entitlement refusal keeps going instead of ending the turn", { timeout: 20_000 }, async (t) => {
+  const h = await harness(t);
+  await h.seed([RELAY, ALTERNATIVE]);
+  h.failOriginal();
+  // Witnessed 2026-12-07: `pool/casa-gpt-6.2-astra` 503'd, the same release on
+  // another relay answered this entitlement 400 after 61 s, and the turn died
+  // because the refusal was only classified as entitlement under smart routing.
+  const denied = { status: 400, body: { error: {
+    message: `上游返回 400: model [${ORIGINAL}] is not allowed for user type [personal_free_user]`,
+    type: "invalid_request_error", upstream_code: 11158,
+  } } };
+  h.script("agent2api", RELAY, denied);
+  const response = await h.post(CHAT, requestBody(CHAT, { model: `pool/${ORIGINAL}` }));
+  const text = await response.text();
+  assert.equal(response.status, 200, text);
+  assert.doesNotMatch(text, /personal_free_user/, "entitlement refusal must not reach the client");
+  assertResolved(response, `pool/${ORIGINAL}`, `agent2api/${ALTERNATIVE}`, "recent-success");
+  assert.deepEqual(h.calls.map((call) => `${call.engine}/${call.body.model}`), [
+    `agent2api/${ORIGINAL}`, `agent2api/${RELAY}`, `agent2api/${ALTERNATIVE}`,
+  ]);
+});
 
 for (const overflow of [
   "prompt is too long: 100001 tokens > 100000 maximum",
