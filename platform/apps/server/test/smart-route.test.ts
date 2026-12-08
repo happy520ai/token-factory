@@ -76,6 +76,32 @@ test("smart-route：近期成功必须匹配精确引擎与传输模型名", () 
   assert.deepEqual(select({ catalog, recentSuccesses: [catalog[1]!] }), [catalog[1]]);
 });
 
+test("smart-route：超过三天未路由的历史模型进入优先补测，从未路由模型仍需成功或推荐证据", () => {
+  const catalog = [cand("agent2api", "glm-5.3"), cand("agent2api", "kimi-k3.1-pro"), cand("agent2api", "gemini-4-neon")];
+  const lastRoutedAt = new Map([
+    [JSON.stringify([catalog[0]!.engine, catalog[0]!.model]), NOW - DAY],
+    [JSON.stringify([catalog[1]!.engine, catalog[1]!.model]), NOW - 3 * DAY - 1],
+  ]);
+  assert.deepEqual(select({ catalog, recentSuccesses: [], lastRoutedAt }), [catalog[1]]);
+  assert.deepEqual(select({
+    catalog, recentSuccesses: [], lastRoutedAt,
+    recommendations: snapshot([item(catalog[2]!.model)]),
+  }), [catalog[1], catalog[2]]);
+  assert.deepEqual(select({ catalog, recentSuccesses: [], lastRoutedAt: new Map(catalog.map((candidate) => [
+    JSON.stringify([candidate.engine, candidate.model]), NOW - 3 * DAY + 1,
+  ])) }), []);
+});
+
+test("smart-route：同为三天覆盖候选时，最久未路由的模型先补测", () => {
+  const catalog = [
+    cand("agent2api", "glm-5.3"), cand("agent2api", "kimi-k3.1-pro"), cand("agent2api", "gemini-4-neon"),
+  ];
+  const lastRoutedAt = new Map(catalog.map((candidate, index) => [
+    JSON.stringify([candidate.engine, candidate.model]), NOW - (10 - index) * DAY,
+  ]));
+  assert.deepEqual(select({ catalog, recentSuccesses: [], lastRoutedAt }), [...catalog].reverse());
+});
+
 test("smart-route：新鲜可用推荐仅为 Agent2API 提供初选证据", () => {
   const catalog = [cand("magpie", "glm-5.3"), cand("agent2api", "glm-5.3")];
   assert.deepEqual(select({ catalog, recommendations: snapshot([item("GLM-5.3")]) }), [catalog[1]]);
@@ -133,13 +159,23 @@ test("smart-route：缺测速样本仍可入选，能力决定缺测候选顺序
   }), [catalog[2], catalog[1], catalog[0]]);
 });
 
-test("smart-route：有效生成速度优先于能力与临期，无效测速保留候选", () => {
+test("smart-route：有效生成速度优先于能力，无效测速保留候选，临期置顶", () => {
   const catalog = [cand("agent2api", "gemini-4-neon"), cand("agent2api", "kimi-k3.1-pro"), cand("agent2api", "glm-5.3")];
   assert.deepEqual(select({
     catalog, recentSuccesses: catalog,
     recommendations: snapshot([item("gemini-4-neon", { mode: "expiry", soonestExpiry: NOW + DAY })]),
     observations: [observation("glm-5.3", 90), observation("kimi-k3.1-pro", 50), observation("gemini-4-neon", 999, { lastUsedAt: NOW - DAY - 1 })],
-  }), [catalog[2], catalog[1], catalog[0]]);
+  }), [catalog[0], catalog[2], catalog[1]]);
+});
+
+test("smart-route：临期优先于会话粘性、可靠性与 strong 能力排序", () => {
+  const catalog = [cand("agent2api", "gemini-4-neon"), cand("agent2api", "glm-5.3")];
+  const pinned = catalog[0]!;
+  assert.deepEqual(select({
+    catalog, recentSuccesses: catalog, pinned, tier: "strong",
+    recommendations: snapshot([item("glm-5.3", { mode: "expiry", soonestExpiry: NOW + DAY })]),
+    isUnreliable: (candidate) => candidate.model === "glm-5.3",
+  }), [catalog[1], catalog[0]]);
 });
 
 test("smart-route：生成速度相同先比首响应，再比能力", () => {

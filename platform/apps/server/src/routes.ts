@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { createReadStream, existsSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import type { GatewayDebugSettings } from "@coding-hub/core";
 import { authenticateAdmin, clearSessionCookie, createSessionToken, setSessionCookie, SESSION_COOKIE } from "./auth.js";
@@ -192,6 +192,37 @@ export function registerControlRoutes(app: FastifyInstance, service: PlatformSer
         },
       },
     };
+  });
+
+  // apifuli 每日签到状态。签到由 scripts/apifuli-checkin.mjs + 计划任务 Apifuli-Checkin
+  // 执行（站方签到要账号登录态，API key 类账号无法在引擎侧签到），这里只读状态文件。
+  app.get("/api/apifuli/checkin", async () => {
+    const statePath = join(service.config.dataDir, "apifuli-checkin-state.json");
+    try {
+      const raw = readFileSync(statePath, "utf8");
+      const state = JSON.parse(raw) as {
+        lastRunAt?: string;
+        results?: Array<{
+          email: string;
+          ok: boolean;
+          already?: boolean | null;
+          reward?: number | null;
+          streak?: number | null;
+          error?: string | null;
+        }>;
+      };
+      const results = state.results ?? [];
+      return {
+        lastRunAt: state.lastRunAt ?? null,
+        accounts: results.length,
+        ok: results.filter((item) => item.ok).length,
+        failed: results.filter((item) => !item.ok).length,
+        totalReward: results.reduce((sum, item) => sum + Number(item.reward ?? 0), 0),
+        results,
+      };
+    } catch {
+      return { lastRunAt: null, accounts: 0, ok: 0, failed: 0, totalReward: 0, results: [] };
+    }
   });
 
   app.get("/api/routing-policy", async () => service.routingPolicy.snapshot());

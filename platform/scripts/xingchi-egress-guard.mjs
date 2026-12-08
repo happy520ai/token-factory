@@ -21,7 +21,7 @@
 //   node scripts/xingchi-egress-guard.mjs --dry-run    # 只报告，不改任何东西
 //   node scripts/xingchi-egress-guard.mjs --json       # 机器可读输出
 //
-// 退出码：0 健康；1 出口故障（已尝试修复或需人工）；2 脚本错误
+// 退出码：0 用户链路可用（含仅直连/代理探针降级）；1 用户链路故障；2 脚本错误
 //
 // 安全边界：
 //   - 只读 key（从 Magpie 配置读），不新增/删除 key、不改 balances。
@@ -49,9 +49,10 @@ const JSON_OUT = ARGV.includes("--json");
 // 「正常响应」宽得多、但比「用户等 303 秒」短得多的上限。
 const DIRECT_TIMEOUT_MS = 30_000;
 const PROXIED_TIMEOUT_MS = 25_000;
-// Magpie 路径的预算要够跑完一次正常生成（实测直连时 3425 首次响应约
-// 25s），但必须远小于事故时的 303s，否则巡检本身会变成第二个慢点。
-const MAGPIE_TIMEOUT_MS = 45_000;
+// Magpie 路径的预算要够跑完一次正常生成，但必须远小于事故时的 303s，
+// 否则巡检本身会变成第二个慢点。2026-12-06 实测：上游冷却后的首个
+// 3425 请求 52s，随后两次 5.9s / 3.4s —— 45s 会把冷启动误判成路径坏。
+const MAGPIE_TIMEOUT_MS = 90_000;
 const PROXY_URL = process.env.XINGCHI_EGRESS_PROXY || "http://127.0.0.1:7897";
 const CLASH_API = process.env.CLASH_API || "http://127.0.0.1:9097";
 const CLASH_SECRET = process.env.CLASH_SECRET || "set-your-secret";
@@ -90,15 +91,19 @@ function readPoolKeys() {
   return [...new Set(keys)];
 }
 
-/** One reachable key is enough to judge the path; 401/402/403 only describe that key. */
+/** One reachable key is enough to judge the path; any per-key status only describes that key. */
 async function probeWithSomeKey(keys, probe) {
   let last = { ok: false, status: 0, ms: 0, error: "no key" };
-  // Three attempts keep the worst case (3×30 s direct + 3×25 s proxied + 45 s
+  // Three attempts keep the worst case (3×30 s direct + 3×25 s proxied + 90 s
   // Magpie) inside the scheduled task's 5-minute execution limit.
+  //
+  // Every non-200 is retried with the next key: a per-key 400/5xx says nothing
+  // about the egress. 2026-12-06 实测：首把 key USER_INACTIVE，第二把对
+  // 非流式 /v1/responses 回 400，旧逻辑把 400 当成「直连不可达」直接返回，
+  // 导致巡检整天误报并且永远走不到 magpie_path_broken 分支。
   for (const key of keys.slice(0, 3)) {
     last = await probe(key);
     if (last.ok) return last;
-    if (![401, 402, 403].includes(last.status)) return last;
   }
   return last;
 }
@@ -106,6 +111,10 @@ async function probeWithSomeKey(keys, probe) {
 /**
  * 一次最小真实请求。走 Node 内置 fetch（不经环境代理），所以结果反映
  * 「直连是否可用」。magpie 的 provider 要求 codex_cli_rs UA 过客户端白名单。
+ *
+ * 必须带 `stream: true`：2026-12-06 实测 xingchiapi 已停用 /v1/chat/completions，
+ * 且 /v1/responses 的非流式请求回 400 `Upstream request failed`；同一请求
+ * 加 stream 后 200/约 4s。旧探针用非流式，于是每次巡检都误报直连不可达。
  */
 async function probeDirect(key) {
   const started = Date.now();
@@ -114,10 +123,11 @@ async function probeDirect(key) {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        Accept: "text/event-stream",
         "User-Agent": "codex_cli_rs/0.20.0",
         Authorization: `Bearer ${key}`,
       },
-      body: JSON.stringify({ model: "gpt-6.1-sol", input: "ping", max_output_tokens: 16 }),
+      body: JSON.stringify({ model: "gpt-6.1-sol", input: "ping", max_output_tokens: 16, stream: true }),
       signal: AbortSignal.timeout(DIRECT_TIMEOUT_MS),
     });
     const body = await res.text();
@@ -140,9 +150,10 @@ function probeProxied(key) {
     "-o", "NUL", "-w", "%{http_code}",
     "-X", "POST", "https://xingchiapi.com/v1/responses",
     "-H", "Content-Type: application/json",
+    "-H", "Accept: text/event-stream",
     "-H", "User-Agent: codex_cli_rs/0.20.0",
     "-H", `Authorization: Bearer ${key}`,
-    "-d", JSON.stringify({ model: "gpt-6.1-sol", input: "ping", max_output_tokens: 16 }),
+    "-d", JSON.stringify({ model: "gpt-6.1-sol", input: "ping", max_output_tokens: 16, stream: true }),
   ];
   try {
     const out = execFileSync(curl, args, { encoding: "utf8", timeout: PROXIED_TIMEOUT_MS + 5_000, windowsHide: true });
@@ -437,6 +448,7 @@ async function main() {
     rule,
     osBypass,
     classification: "healthy",
+    fatal: false,
     actions: [],
   };
 
@@ -450,55 +462,80 @@ async function main() {
     verdict.osBypass = checkOsBypass();
   }
 
-  if (!direct.ok) {
-    // 直连都失败：先分清是账务/凭据问题还是纯网络问题，这两类不该动代理。
+  if (!magpie.ok) {
+    // 用户真实链路挂了（8480 → 3425 → 上游）。这才是需要修的状态。
+    verdict.fatal = true;
+    if (!direct.ok) {
+      // 直连也不可用：分不清是出口坏还是上游整体不可用，动代理没有依据。
+      if (direct.status === 402) verdict.classification = "balance_exhausted";
+      else if (direct.status === 401 || direct.status === 403) verdict.classification = "key_rejected";
+      else verdict.classification = "upstream_unreachable";
+      log(
+        "VERDICT",
+        verdict.classification,
+        "direct:",
+        JSON.stringify(direct).slice(0, 200),
+        `magpie: ${magpie.status || "timeout"}`,
+      );
+    } else {
+      // 直连好、经代理坏 = 出口层坏了，正是 2026-12-03 的事故形态；
+      // 直连好、经代理好、唯独 Magpie 路径挂 = Magpie 自己的出口配置坏了，
+      // 重启引擎让它按 OS 列表重建 NO_PROXY 即可。
+      const egressBroken = !proxied.ok;
+      verdict.classification = egressBroken ? "egress_broken" : "magpie_path_broken";
+      if (!DRY_RUN) {
+        if (egressBroken) {
+          // 修复 1：把主组切回自动选择组（订阅里它指向了死节点）。
+          try {
+            const ok = await clashSwitchGroup(CLASH_PRIMARY_GROUP, CLASH_FALLBACK_GROUP);
+            verdict.actions.push(`switch ${CLASH_PRIMARY_GROUP} -> ${CLASH_FALLBACK_GROUP}: ${ok ? "ok" : "failed"}`);
+            log("ACTION switch group:", ok ? "ok" : "failed");
+          } catch (err) {
+            verdict.actions.push(`switch group failed: ${String(err?.message || err).slice(0, 120)}`);
+            log("ACTION switch group failed:", String(err?.message || err).slice(0, 160));
+          }
+          // 修复 2：确认直连规则在位（缺了就补写增强档 + 合并产物）。
+          if (!rule.applied) {
+            verdict.actions.push(`DIRECT rule missing (runtime=${rule.runtime?.present}, persistent=${rule.persistent?.present})`);
+            log("ACTION rule missing:", JSON.stringify(rule.runtime || {}), JSON.stringify(rule.persistent || {}));
+            if (!DRY_RUN) await repairDirectRule(rule, verdict.actions);
+          } else {
+            verdict.actions.push(`DIRECT rule present (runtime hits=${rule.runtime?.hitCount ?? 0})`);
+          }
+        } else if (magpieRestartAllowed()) {
+          markMagpieRestart();
+          const restarted = await restartMagpie();
+          verdict.actions.push(`restart magpie: ${restarted}`);
+          log("ACTION restart magpie:", restarted);
+        } else {
+          verdict.actions.push(`restart magpie skipped: ${RESTART_COOLDOWN_MS / 60_000}m cooldown`);
+          log("ACTION restart magpie skipped: cooldown");
+        }
+      }
+      log(
+        "VERDICT",
+        verdict.classification,
+        "- direct 200 but magpie path",
+        magpie.status || "timeout",
+        `after ${magpie.ms}ms`,
+        egressBroken ? `(proxied ${proxied.status || "timeout"})` : "(proxied ok)",
+      );
+    }
+  } else if (!direct.ok) {
+    // Magpie 真实链路是通的。直连探针失败只说明「采样到的 key / 这条裸出口」
+    // 有问题，不代表用户路径坏了：不触发任何代理或引擎修复，也不让计划任务
+    // 报失败（2026-12-06：上游对部分 key 瞬时 503，旧逻辑把它当出口故障）。
     if (direct.status === 402) verdict.classification = "balance_exhausted";
     else if (direct.status === 401 || direct.status === 403) verdict.classification = "key_rejected";
-    else verdict.classification = "direct_unreachable";
-    log("VERDICT", verdict.classification, "direct:", JSON.stringify(direct).slice(0, 200));
-  } else if (!magpie.ok) {
-    // 用户真实链路挂了（8480 → 3425 → 上游）。这才是需要修的状态，而且
-    // 直连好、经代理坏 = 出口层坏了，正是 2026-12-03 的事故形态；直连好、
-    // 经代理好、唯独 Magpie 路径挂 = Magpie 自己的出口配置坏了，重启引擎
-    // 让它按 OS 列表重建 NO_PROXY 即可。
-    const egressBroken = !proxied.ok;
-    verdict.classification = egressBroken ? "egress_broken" : "magpie_path_broken";
-    if (!DRY_RUN) {
-      if (egressBroken) {
-        // 修复 1：把主组切回自动选择组（订阅里它指向了死节点）。
-        try {
-          const ok = await clashSwitchGroup(CLASH_PRIMARY_GROUP, CLASH_FALLBACK_GROUP);
-          verdict.actions.push(`switch ${CLASH_PRIMARY_GROUP} -> ${CLASH_FALLBACK_GROUP}: ${ok ? "ok" : "failed"}`);
-          log("ACTION switch group:", ok ? "ok" : "failed");
-        } catch (err) {
-          verdict.actions.push(`switch group failed: ${String(err?.message || err).slice(0, 120)}`);
-          log("ACTION switch group failed:", String(err?.message || err).slice(0, 160));
-        }
-        // 修复 2：确认直连规则在位（缺了就补写增强档 + 合并产物）。
-        if (!rule.applied) {
-          verdict.actions.push(`DIRECT rule missing (runtime=${rule.runtime?.present}, persistent=${rule.persistent?.present})`);
-          log("ACTION rule missing:", JSON.stringify(rule.runtime || {}), JSON.stringify(rule.persistent || {}));
-          if (!DRY_RUN) await repairDirectRule(rule, verdict.actions);
-        } else {
-          verdict.actions.push(`DIRECT rule present (runtime hits=${rule.runtime?.hitCount ?? 0})`);
-        }
-      } else if (magpieRestartAllowed()) {
-        markMagpieRestart();
-        const restarted = await restartMagpie();
-        verdict.actions.push(`restart magpie: ${restarted}`);
-        log("ACTION restart magpie:", restarted);
-      } else {
-        verdict.actions.push(`restart magpie skipped: ${RESTART_COOLDOWN_MS / 60_000}m cooldown`);
-        log("ACTION restart magpie skipped: cooldown");
-      }
-    }
+    else verdict.classification = "direct_degraded";
+    verdict.actions.push(
+      `direct probe failed (${direct.status || "timeout"}) while the Magpie path works; no repair applied`,
+    );
     log(
       "VERDICT",
       verdict.classification,
-      "- direct 200 but magpie path",
-      magpie.status || "timeout",
-      `after ${magpie.ms}ms`,
-      egressBroken ? `(proxied ${proxied.status || "timeout"})` : "(proxied ok)",
+      `- magpie ok ${magpie.status}/${magpie.ms}ms, direct:`,
+      JSON.stringify(direct).slice(0, 160),
     );
   } else if (!proxied.ok) {
     // 用户链路（直连 + Magpie）都通，只有「经代理」这一条失败。因为
@@ -523,9 +560,9 @@ async function main() {
   }
 
   if (JSON_OUT) console.log(JSON.stringify(verdict));
-  // `proxy_path_unused` is not a fault: the domain is pinned to DIRECT and the
-  // user path works, so it must not raise the scheduled task's exit code.
-  process.exit(verdict.classification === "healthy" || verdict.classification === "proxy_path_unused" ? 0 : 1);
+  // 只有用户真实链路（8480 → 3425 → 上游）失败才算故障。直连探针失败但
+  // Magpie 仍可用时（key 级 401/402/503、裸出口抖动）只报告，不进失败码。
+  process.exit(verdict.fatal ? 1 : 0);
 }
 
 main().catch((err) => {

@@ -777,6 +777,19 @@ async function isModelEntitlementFailure(response: Response): Promise<boolean> {
   return isModelEntitlementMessage(message);
 }
 
+/**
+ * 星驰's ext-channel loop refusal in its plain JSON 400 shape. The streamed and
+ * 200-envelope variants were already classified; a bare 400 fell through to the
+ * permanent-error path with no shrink replay (measured 2026-12-07 01:38Z, two
+ * 400s quoting `request_loop_detected` straight into the client).
+ */
+async function isLoopDetectedRefusal(response: Response): Promise<boolean> {
+  if (response.status < 400) return false;
+  const { text, json } = await refusalBody(response);
+  const error = json?.error && typeof json.error === "object" ? json.error as Record<string, unknown> : json;
+  return LOOP_DETECTED_RE.test(error ? String(error.message ?? "") : text.slice(0, 4096));
+}
+
 /** A missing endpoint is not evidence that a different model would work. */
 async function isModelFallbackFailure(response: Response): Promise<boolean> {
   if (response.status === 429 || response.status >= 500) return !(await isPermanentUpstreamFailure(response));
@@ -860,6 +873,13 @@ const STREAM_BUFFER_DEADLINE_MS = 300_000;
  * cancels at.
  */
 const STREAM_BUFFER_RETRY_DEADLINE_MS = 240_000;
+/**
+ * Two exhausted tool windows cost up to 540 s and the client cancels at 600 s.
+ * Below this elapsed budget a stalled 星驰 tool turn is still handed to another
+ * model instead of being failed; past it the extra attempt would be cancelled
+ * mid-flight, so the turn keeps its terminal error.
+ */
+const TOOL_LIMIT_FALLBACK_BUDGET_MS = 480_000;
 /**
  * 星驰's ext-channel gateway replays the whole history before it answers, and
  * tool turns over a few tens of KB routinely outlast any sane wait: measured
@@ -1361,6 +1381,10 @@ export function gatewayError(reply: FastifyReply, status: number, message: strin
 const UPSTREAM_BODY_CAPS: Array<{ needle: string; cap: UpstreamBodyCap }> = [
   // Meoo 兼容模式实测：1,048,576 B 放行，1,048,577 B 起 413。
   { needle: "meoo", cap: { limit: 1024 * 1024, label: "秒悟 Meoo" } },
+  // CanTrust 实测（2026-12-07）：262,137 B 放行，262,147 B 起 413，
+  // 硬上限正好 256 KiB。该网关下全部 6 款共享此上限；超限上游会打满 4 次
+  // 账号重试才回 413，网关提前拒绝省掉无谓重试。
+  { needle: "cantrust", cap: { limit: 256 * 1024, label: "CanTrust" } },
 ];
 
 export interface UpstreamBodyCap {
@@ -1609,6 +1633,8 @@ async function forwardGatewayRequest(
   const fallbackReasons = new Map<EngineCandidate, ModelFallbackCandidate["reason"]>();
   let fallbackLoaded = false;
   let sameReleaseLoaded = false;
+  /** Two tool windows stalled 星驰; one bounded attempt on another home is still owed. */
+  let toolLimitFallback = false;
   let fallbackSafe = false;
   let lastFailure: { response: Response; candidate: EngineCandidate; body: Buffer } | null = null;
   let fallbackUsed: ModelFallbackCandidate | null = null;
@@ -1675,7 +1701,7 @@ async function forwardGatewayRequest(
     if (candidateIndex >= ordered.length) {
       // A committed stream is still safe here: in buffered mode the client has
       // only seen keepalive comments, and the failed attempt was discarded.
-      if (!allowModelFallback || !fallbackSafe || !canRetry()) break;
+      if (!allowModelFallback || !fallbackSafe || !(canRetry() || toolLimitFallback)) break;
       const enqueue = (alternatives: ModelFallbackCandidate[]): void => {
         for (const alternative of alternatives) {
           if (ordered.some((entry) => entry.engine === alternative.engine && entry.model === alternative.model)) continue;
@@ -1719,9 +1745,13 @@ async function forwardGatewayRequest(
     candidateUsage = usageByTarget.get(`${candidate.engine}/${candidate.model}`) ?? null;
     if (candidateUsage) activity.usage(candidateUsage);
     const fallbackReason = fallbackReasons.get(candidate);
-    if (candidateIndex > 0 && !canRetry()) break;
+    // The tool-ceiling fallback buys exactly one candidate past the retry
+    // budget, never a pool walk.
+    const toolLimitAttempt = fallbackReason != null && toolLimitFallback;
+    if (candidateIndex > 0 && !canRetry() && !toolLimitAttempt) break;
     if (fallbackReason) {
       if (!fallbackSafe) break;
+      toolLimitFallback = false;
       service.noteFailover();
       service.logger.warn("gateway", `model-fallback ${requestedModel}: trying ${candidate.engine}/${candidate.model} (${fallbackReason})`);
     }
@@ -1763,7 +1793,7 @@ async function forwardGatewayRequest(
     /** A loop-detected refusal already got its one hard replay, never a pool walk. */
     let loopTrimmed = false;
     /** Let one bounded attempt run even though the wall-clock retry budget is spent. */
-    let forceRetry = false;
+    let forceRetry = toolLimitAttempt;
 
     const base =
       candidate.engine === "magpie"
@@ -1873,15 +1903,18 @@ async function forwardGatewayRequest(
       const send = async (): Promise<Response> => {
         dispatches += 1;
         // A smart-route or fallback candidate may hang without sending any
-        // headers. Bound that wait, but clear the timer at headers: never
-        // interrupt a healthy answer once it has begun. The model the client
-        // explicitly named keeps its own (long) timeout on its first attempt.
+        // headers. Explicit models keep their historical long first-attempt
+        // timeout unless an admin opts in via explicitModelHeadersTimeoutMs.
+        // Clear the timer at headers: never interrupt a healthy answer once it begins.
         headerTimedOut = false;
         const headerAbort = new AbortController();
-        const headerTimer = smartRoute || fallbackReason ? setTimeout(() => {
+        const configuredHeaderTimeout = smartRoute || fallbackReason
+          ? service.config?.smartRouteHeadersTimeoutMs ?? 45_000
+          : service.config?.explicitModelHeadersTimeoutMs;
+        const headerTimer = configuredHeaderTimeout ? setTimeout(() => {
           headerTimedOut = true;
-          headerAbort.abort(new Error(`${smartRoute ? "smart-route" : "fallback"} upstream headers timed out`));
-        }, service.config?.smartRouteHeadersTimeoutMs ?? 45_000) : undefined;
+          headerAbort.abort(new Error(`${smartRoute ? "smart-route" : fallbackReason ? "fallback" : "explicit-model"} upstream headers timed out`));
+        }, configuredHeaderTimeout) : undefined;
         headerTimer?.unref();
         try {
           return await fetch(upstreamUrl, {
@@ -1976,6 +2009,12 @@ async function forwardGatewayRequest(
           response = streamFailureResponse(refusal.message, refusal.error);
         }
       }
+      // A loop refusal is payload-shaped no matter how it arrives: classify the
+      // bare 400 here, before the shrink replay, or it reaches the permanent
+      // path and the client sees 星驰's request_loop_detected verbatim.
+      if (!loopDetected && !response.ok) {
+        loopDetected = await isLoopDetectedRefusal(response);
+      }
       // Xingchi has dropped tool streams after output began even outside the
       // unstable window. Hold tool-capable turns from their very first attempt;
       // no client-side tool can run until this attempt is complete.
@@ -2063,8 +2102,28 @@ async function forwardGatewayRequest(
             await response.body?.cancel().catch(() => {});
             continue;
           }
-          // Second ceiling: stop without leaking buffered tools.
-          accepted = streamFailureResponse(collected.message ?? "Safe tool buffering limit exceeded");
+          // Second ceiling: this home has stalled both windows, but nothing
+          // beyond keepalives reached the client, so the trimmed body is still
+          // replayable. A shape that stalls 星驰 for 540 s is an upstream
+          // problem, not a bad key (measured 2026-12-07: 30+ tool-rotate
+          // replays across one session, every turn dying on this ceiling).
+          // Hand it to the fallback chain while the client has time left;
+          // otherwise keep the terminal error instead of a doomed attempt.
+          const toolCeiling = streamFailureResponse(collected.message ?? "Safe tool buffering limit exceeded");
+          if (modelFallbackEligible && !fallbackReason && !disconnected.signal.aborted &&
+            Date.now() - started < TOOL_LIMIT_FALLBACK_BUDGET_MS) {
+            toolLimitFallback = true;
+            fallbackSafe = true;
+            lastFailure = { response: toolCeiling, candidate, body: candidateBody };
+            attempts.push(`${candidate.engine}/${candidate.model}: tool buffer ceiling twice — trying another home`);
+            service.logger.warn(
+              "gateway",
+              `tool-fallback ${requestedModel || "(none)"}: ${candidate.engine}/${candidate.model} stalled both tool windows (${candidateBody.byteLength} bytes), handing the turn to another model after ${Math.round((Date.now() - started) / 1000)}s`,
+            );
+          } else {
+            // Stop without leaking buffered tools.
+            accepted = toolCeiling;
+          }
           break;
         }
         if (!collected.ok) interruptedStream = true;
@@ -2171,7 +2230,12 @@ async function forwardGatewayRequest(
         if (!balanceLimited) balanceLimited = await isBalanceRefusal(response);
         if (!rateLimited) rateLimited = await isRateLimitRefusal(response);
         authenticationFailed = await isUpstreamAuthenticationFailure(response);
-        modelEntitlementDenied = smartRoute && await isModelEntitlementFailure(response);
+        // Entitlement refusals are model-shaped, not route-shaped: the exact
+        // "not allowed for user type" diagnostic from an explicit `pool/` or
+        // `magpie/` alias must also unpin the turn instead of ending it
+        // (measured 2026-12-07: casa 503 → same-release gpt-6.2-astra answered
+        // this 400 after 61 s and the turn died with no other model tried).
+        modelEntitlementDenied = await isModelEntitlementFailure(response);
         if (modelEntitlementDenied && affinityKey) forgetSessionTarget(service, affinityKey, true);
         // Too large for this model, not a bad request: a larger window serves it.
         contextOverflow = await isContextOverflowRefusal(response);

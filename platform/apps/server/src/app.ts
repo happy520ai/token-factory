@@ -46,10 +46,27 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env): Promise
   const leakCheckRoutes = createLeakCheckRoutes(service, leakCheck, new FreeLeakCheck({
     xonPersonalUse: env.CODING_HUB_XON_PERSONAL_USE !== "0",
   }));
-  const app = Fastify({ logger: false, bodyLimit: 20 * 1024 * 1024, disableRequestLogging: true });
+  // A long agent session easily outgrows a fixed ceiling: measured 2026-12-07,
+  // a 星驰 turn arrived at 21,025,540 bytes — 54 KB over the old hard 20 MiB —
+  // and died in the parser, so the gateway never saw it and the ledger stayed
+  // empty. The limit is now configurable and its rejection is logged.
+  const bodyLimitMiB = config.requestBodyLimitMiB ?? 64;
+  const app = Fastify({ logger: false, bodyLimit: bodyLimitMiB * 1024 * 1024, disableRequestLogging: true });
 
-  app.setErrorHandler((error: FastifyError, _request, reply) => {
+  app.setErrorHandler((error: FastifyError, request, reply) => {
     const status = error.statusCode && error.statusCode >= 400 ? error.statusCode : 500;
+    if (status === 413) {
+      const declared = Number(request.headers["content-length"] ?? 0) || 0;
+      service.logger.warn(
+        "gateway",
+        `body-limit ${request.method} ${request.url.split("?")[0]}: ${declared || "unknown"} bytes exceeds ${bodyLimitMiB} MiB — raise PLATFORM_REQUEST_BODY_LIMIT_MIB or start a shorter session`,
+      );
+      reply.code(413).send({
+        error: `请求体超过网关 ${bodyLimitMiB} MiB 上限${declared ? `（本次 ${(declared / 1048576).toFixed(1)} MiB）` : ""}；请新开会话或调大 PLATFORM_REQUEST_BODY_LIMIT_MIB`,
+        code: "request_too_large",
+      });
+      return;
+    }
     reply.code(status).send({ error: error.message });
   });
 

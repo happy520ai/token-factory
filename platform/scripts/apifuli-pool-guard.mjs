@@ -14,7 +14,7 @@
 // 环境变量：APIFULI_PROBE_KEYS_FILE / APIFULI_PROVIDER_ID / APIFULI_GUARD_MODEL /
 //           APIFULI_GUARD_DISABLE_AFTER / APIFULI_GUARD_DRYRUN
 // 停用守卫：新建空文件 data/logs/.apifuli-guard-off
-import { createDecipheriv } from "node:crypto";
+import { createDecipheriv, createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -73,6 +73,34 @@ async function engine(path, init) {
   return { status: res.status, body };
 }
 
+// 台账里标记 disabled 的账号（401/403 等硬失效）永远不复用：
+// 守卫在「整池停用后恢复」时会全量启用所有账号，若不排除这些硬失效账号，
+// 它们会被立刻复活并重新开始 401 —— 那正是本次要修的问题。
+// 台账：platform/data/apifuli-keys.json，条目 { accountId, disabled: true, reason }
+const LEDGER_FILE = process.env.APIFULI_LEDGER_FILE || join(dataDir, "apifuli-keys.json");
+
+function fingerprint(key) {
+  return createHash("sha256").update(key).digest("hex").slice(0, 16);
+}
+
+function readLedger() {
+  try {
+    const parsed = JSON.parse(readFileSync(LEDGER_FILE, "utf8"));
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function readDisabledAccountIds() {
+  const parsed = readLedger();
+  return new Set(
+    Object.values(parsed)
+      .filter((entry) => entry && entry.disabled === true && entry.accountId)
+      .map((entry) => String(entry.accountId)),
+  );
+}
+
 async function apifuliAccounts() {
   const res = await engine("/api/accounts");
   const accounts = res.body?.accounts ?? res.body?.data?.accounts ?? [];
@@ -80,9 +108,15 @@ async function apifuliAccounts() {
 }
 
 async function setEnabled(accounts, enabled) {
-  const targets = accounts.filter((item) => (enabled ? item.enabled === false : item.enabled !== false));
+  // 启用时跳过台账标记为硬失效的账号；停用时不受此限制（整池止血要覆盖全部）。
+  const disabledIds = enabled ? readDisabledAccountIds() : new Set();
+  const targets = accounts.filter((item) => {
+    if (disabledIds.has(String(item.id))) return false;
+    return enabled ? item.enabled === false : item.enabled !== false;
+  });
   let ok = 0;
   let failed = 0;
+  let skipped = accounts.length - targets.length;
   for (const item of targets) {
     const res = await engine(`/api/accounts/${encodeURIComponent(item.id)}`, {
       method: "PATCH",
@@ -90,7 +124,7 @@ async function setEnabled(accounts, enabled) {
     });
     if (res.status === 200) ok += 1; else failed += 1;
   }
-  return { targets: targets.length, ok, failed };
+  return { targets: targets.length, ok, failed, skipped };
 }
 
 async function probe(key) {
@@ -121,16 +155,99 @@ async function probe(key) {
   }
 }
 
+// 探测用的 key 必须来自「引擎里真实持有、且台账未标记硬失效」的账号。
+// 12-07 之前这里读的是 PROBE_KEYS_FILE 的固定两把；那批 key 在站方作废后全部 401，
+// 于是守卫把「站方作废了 581 把 key」误判成「整站挂了」，
+// 连仅存的那把活 key 也一起停用 —— 池子从 1/582 变成 0/582。
+const ENGINE_DB = join(dataDir, "engines", "agent2api", "agent2api.db");
+const ACCOUNT_KEY_FILE = join(dataDir, "engines", "agent2api", "account.key");
+
+// agent2api 账号 payload 是 enc1 信封：nonce(12B) || ciphertext || tag(16B)，AES-256-GCM，
+// 密钥是 account.key 的前 32 字节裸用（非 hex/base64）。
+function decryptAccountPayload(encrypted) {
+  const raw = Buffer.from(encrypted.slice(5), "base64");
+  const master = readFileSync(ACCOUNT_KEY_FILE).subarray(0, 32);
+  const decipher = createDecipheriv("aes-256-gcm", master, raw.subarray(0, 12));
+  decipher.setAuthTag(raw.subarray(raw.length - 16));
+  return Buffer.concat([
+    decipher.update(raw.subarray(12, raw.length - 16)),
+    decipher.final(),
+  ]).toString("utf8");
+}
+
+// 从引擎库里取本 provider 的账号 key；accounts 表结构：id, provider, priority, enabled, added_at, data
+function readEngineAccountKeys(providerId) {
+  let db;
+  try {
+    db = new DatabaseSync(ENGINE_DB, { readOnly: true });
+    const rows = db
+      .prepare("select id, data from accounts where provider = ?")
+      .all(providerId);
+    const out = [];
+    for (const row of rows) {
+      try {
+        const payload = JSON.parse(decryptAccountPayload(String(row.data)));
+        if (payload?.apiKey) out.push({ accountId: String(row.id), key: String(payload.apiKey) });
+      } catch {
+        /* 单条解密失败不影响其余 */
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      /* 忽略关闭异常 */
+    }
+  }
+}
+
+// 候选探针 key：引擎账号里未标记硬失效的全部 key，启用的优先。
+// 只探活着的候选 —— 用已死 key 探测等于自己骗自己。
+function pickProbeKeys(accounts) {
+  const ledger = readLedger();
+  const disabledIds = readDisabledAccountIds();
+  const engineKeys = readEngineAccountKeys(PROVIDER_ID);
+  const enabledIds = new Set(accounts.filter((a) => a.enabled !== false).map((a) => String(a.id)));
+
+  const candidates = engineKeys
+    .filter((item) => {
+      if (disabledIds.has(item.accountId)) return false;
+      const entry = ledger[fingerprint(item.key)];
+      if (entry && entry.disabled === true) return false;
+      return true;
+    })
+    .sort((a, b) => Number(enabledIds.has(b.accountId)) - Number(enabledIds.has(a.accountId)));
+
+  if (candidates.length) {
+    // 探针最多 3 把，间隔取样，避免只测同一把而漏判
+    const step = Math.max(1, Math.floor(candidates.length / 3));
+    return [candidates[0], candidates[step], candidates[step * 2]].filter(Boolean).map((c) => c.key);
+  }
+
+  // 引擎库读不到（结构变了/文件缺失）→ 退回旧的文件来源
+  try {
+    const keys = readFileSync(PROBE_KEYS_FILE, "utf8")
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return [keys[0], keys[Math.floor(keys.length / 2)]].filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
 async function main() {
   if (existsSync(OFF_SWITCH)) { log("skip：守卫停用开关 .apifuli-guard-off 存在"); return; }
-  const keys = readFileSync(PROBE_KEYS_FILE, "utf8")
-    .split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-  if (!keys.length) { log(`skip：探针密钥文件为空 ${PROBE_KEYS_FILE}`); return; }
-  const picks = [keys[0], keys[Math.floor(keys.length / 2)]].filter(Boolean);
 
   const state = readState();
   const accounts = await apifuliAccounts();
   const poolEnabled = accounts.some((item) => item.enabled !== false);
+
+  const picks = pickProbeKeys(accounts);
+  if (!picks.length) { log("skip：没有可用的探针 key（引擎账号台账与密钥文件都取不到）"); return; }
 
   const results = [];
   for (const key of picks) results.push(await probe(key));
@@ -143,7 +260,7 @@ async function main() {
     state.failStreak = 0;
     if (!poolEnabled) {
       const outcome = DRYRUN ? { dryrun: true } : await setEnabled(accounts, true);
-      log(`上游恢复（${successCount}/${results.length} 通，${summary}）→ 启用 ${outcome.targets ?? accounts.length} 个账号${outcome.dryrun ? "（dryrun 未执行）" : `，成功 ${outcome.ok} 失败 ${outcome.failed}`}`);
+      log(`上游恢复（${successCount}/${results.length} 通，${summary}）→ 启用 ${outcome.targets ?? accounts.length} 个账号${outcome.dryrun ? "（dryrun 未执行）" : `，成功 ${outcome.ok} 失败 ${outcome.failed}${outcome.skipped ? ` 跳过硬失效 ${outcome.skipped}` : ""}`}`);
     } else {
       log(`上游正常（${successCount}/${results.length} 通，${summary}），池子保持启用`);
     }

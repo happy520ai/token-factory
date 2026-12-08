@@ -363,7 +363,8 @@ node --import tsx --test apps/server/test/vibe.test.ts
 兼容性从严：仅支持文本及函数 tools；图片/音频/文件输入、严格 JSON 输出、非函数工具与依赖 `previous_response_id` 等服务端会话状态的请求不自动换中转或模型。备用请求从原始历史构建，保留工具定义和其他参数，仅替换 `model`。
 
 时间与流式边界：
-- 账号、引擎、中转与备用模型共用最多 12 次出站尝试；开始后超过 150 秒不再启动新尝试，但不会中断已经正常进行的响应。备用尝试和 smart-route 等待上游响应头最多 45 秒（`PLATFORM_SMART_ROUTE_HEADERS_TIMEOUT_MS`），超时即换下一个；客户端指定模型的第一次尝试不受此限。
+- 账号、引擎、中转与备用模型共用最多 12 次出站尝试；开始后超过 150 秒不再启动新尝试，但不会中断已经正常进行的响应。备用尝试和 smart-route 等待上游响应头最多 45 秒（`PLATFORM_SMART_ROUTE_HEADERS_TIMEOUT_MS`），超时即换下一个。
+- 显式指定模型的首次请求默认不设首包超时，以免误切思考较慢但正常的模型。管理员可通过 `PLATFORM_EXPLICIT_MODEL_HEADERS_TIMEOUT_MS` opt-in，配置范围 100–300000ms；仅等待响应头，收到响应头后不再计时。超时会惩罚该模型/引擎 60 秒，并按已有显式模型接续策略尝试已证明成功的备用模型；不配置时行为不变。
 - **输出一旦开始流向客户端，就不再切换**，避免答案与工具调用混入另一模型，这种情况下仍可能以流错误结束。缓冲模式（不稳定上游的流先在网关完整缓冲，期间只发 keepalive）不受此限：原尝试的内容从未发出，可以安全地换中转或换模型；但此时响应头已提交，`x-platform-resolved-model` 仍是第一个候选、也不会出现 `x-platform-model-fallback`，实际服务目标以回答正文里的 `model` 字段、`model-fallback` 日志和审计记录为准。
 
 成功接续时写入 `model-fallback` 日志，网关请求记录中的 `engine/model` 为实际服务目标，并附响应头 `x-platform-model-fallback: true`、`x-platform-requested-model`、`x-platform-resolved-model`、`x-platform-fallback-reason`；模型名头值使用 URI 编码。所有候选都失败时保留最后的上游错误。
