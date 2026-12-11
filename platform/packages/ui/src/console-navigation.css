@@ -1,0 +1,151 @@
+/* 控制台导航：移动端分组 dialog 导航 + 命令面板。
+ * 只新增选择器，不改动 desktop-ui.css；移动端隐藏旧侧栏，由 dialog 接管。 */
+
+/* ───── 移动端菜单按钮（44px 触达区） ───── */
+.console-mobile-menu {
+  display: none;
+  width: 44px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line-bright);
+  border-radius: 10px;
+  background: var(--surface-raised);
+  color: var(--ink);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.console-mobile-menu:active { transform: none; }
+
+/* ───── 移动端分组 dialog 导航 ───── */
+.console-mobile-nav {
+  width: min(88vw, 360px);
+  max-height: min(86vh, 720px);
+  padding: 0;
+  border: 1px solid rgba(157, 187, 235, .28);
+  border-radius: 16px;
+  background: #151d2a;
+  color: #d7e3f5;
+  box-shadow: 0 30px 90px rgba(0, 0, 0, .48);
+}
+.console-mobile-nav::backdrop {
+  background: rgba(3, 6, 11, .68);
+  backdrop-filter: blur(8px);
+}
+.console-mobile-nav-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 12px 16px;
+  overflow-y: auto;
+}
+.console-mobile-nav-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px 10px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.console-mobile-nav-head strong { font-size: 14px; color: #e8eefb; }
+.console-mobile-nav .nav-group { gap: 2px; }
+.console-mobile-nav .nav {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  gap: 12px;
+  border-radius: 10px;
+  background: transparent;
+  color: #c8d4e6;
+  text-align: left;
+  font-size: 13px;
+}
+.console-mobile-nav .nav.active { background: rgba(122, 160, 222, .12); color: #d7e3f5; }
+
+/* ───── 命令面板（原生 dialog 覆盖旧 .command-backdrop 方案） ───── */
+.command-palette-dialog {
+  width: min(620px, calc(100vw - 32px));
+  padding: 0;
+  border: 1px solid rgba(157, 187, 235, .28);
+  border-radius: 16px;
+  background: transparent;
+  color: inherit;
+}
+.command-palette-dialog::backdrop {
+  background: rgba(3, 6, 11, .68);
+  backdrop-filter: blur(8px);
+}
+.command-palette-dialog .command-palette {
+  overflow: hidden;
+  border-radius: 16px;
+  background: #151d2a;
+  box-shadow: 0 30px 90px rgba(0, 0, 0, .48), 0 0 0 1px rgba(255, 255, 255, .035) inset;
+  animation: palette-in .18s ease-out;
+}
+.command-palette-dialog .command-results {
+  max-height: min(53vh, 440px);
+  overflow: auto;
+}
+.console-command-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.console-command-hint {
+  display: block;
+  padding: 8px 17px 0;
+  color: #6f7e93;
+  font-size: 10px;
+}
+.console-command-refresh {
+  margin-left: auto;
+  min-height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--line-bright);
+  border-radius: 8px;
+  background: rgba(105, 143, 210, .12);
+  color: #c8d4e6;
+  font-size: 11px;
+  cursor: pointer;
+}
+.console-command-refresh:disabled { opacity: .55; cursor: progress; }
+.console-command-close {
+  min-height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: transparent;
+  color: #8190a5;
+  font-size: 11px;
+  cursor: pointer;
+}
+.console-command-close:hover { color: #c8d4e6; border-color: var(--line-bright); }
+.command-result.is-selected { outline: 1px solid rgba(142, 177, 235, .35); }
+
+/* ───── 响应式：旧侧栏退出，移动菜单与 dialog 接管 ───── */
+@media (max-width: 760px) {
+  .console-mobile-menu { display: inline-flex; }
+  .sidebar,
+  .shell.sidebar-collapsed .sidebar { display: none; }
+  .mobile-nav-backdrop { display: none; }
+  .topbar { padding-top: 14px; }
+
+  /* 手机端命令面板入口保留（与桌面同款触发按钮），供触屏搜索。 */
+  .command-trigger { display: inline-flex !important; }
+  .command-trigger span:not(.command-icon), .command-trigger kbd { display: none; }
+  .command-trigger { width: auto; padding: 0 10px !important; }
+
+  /* 菜单按钮独占首行、靠左上；标题与其余操作换行到第二行起。 */
+  .topbar { flex-wrap: wrap; }
+  .console-mobile-menu { order: -1; flex-basis: 100%; margin: 0 0 10px; }
+
+  /* desktop-ui.css 的全局媒体规则会把 .nav-group 拉成横排、隐藏分组标签；
+     在 dialog 内用更高特异性覆盖回纵向分组。 */
+  .console-mobile-nav .nav-group { flex-direction: column !important; flex-wrap: nowrap !important; gap: 2px !important; }
+  .console-mobile-nav .nav-group-label { display: block !important; }
+  .console-mobile-nav .nav { flex-direction: row !important; width: 100%; }
+}

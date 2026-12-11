@@ -15,13 +15,16 @@ import GatewayDebugPanel from "./GatewayDebugPanel.js";
 import ModelMappingsPanel from "./ModelMappingsPanel.js";
 import PairingPanel, { PairingFlow } from "./PairingPanel.js";
 import MagpieConfig from "./MagpieConfig.js";
-import RoutingPolicyPanel from "./RoutingPolicyPanel.js";
 import Overview from "./Overview.js";
 import Icon from "./Icon.js";
 import MeshPanel from "./MeshPanel.js";
 import WorkBoardPanel from "./WorkBoardPanel.js";
 import AccountModelsPanel from "./AccountModelsPanel.js";
 import { subscribeVisibleRefresh } from "./visible-refresh.js";
+import { rememberRecentPage } from "./console-navigation.js";
+import ConsoleNavigation from "./ConsoleNavigation.js";
+import "./console-navigation.css";
+import GatewayPanel from "./GatewayPanel.js";
 import CustomProvidersPanel from "./CustomProvidersPanel.js";
 import SnowAccountsPanel from "./SnowAccountsPanel.js";
 import VoiceProvidersPanel from "./VoiceProvidersPanel.js";
@@ -36,12 +39,8 @@ import {
   type Agent2ApiProvider,
   type CheckinAccount,
   type CheckinCenter,
-  type EngineStatus,
-  type CatalogModel,
-  type ModelMapping,
   type ModelUsageSnapshot,
   type QuotaRecord,
-  type RouteRecord,
   type StatusResponse,
   type UsageChangeItem,
 } from "./api.js";
@@ -84,57 +83,97 @@ export default function App() {
   const [status, setStatus] = useState<StatusResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [recentPages, setRecentPages] = useState<Page[]>(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem("coding-hub.recent-pages") ?? "[]") as unknown;
+      return Array.isArray(saved) ? saved.filter((id): id is Page => PAGES.some((item) => item.id === id)).slice(0, 4) : [];
+    } catch {
+      return [];
+    }
+  });
   const [commandOpen, setCommandOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastRefreshedAt, setLastRefreshedAt] = useState<number | null>(null);
+  const refreshInFlight = useRef(false);
 
+  // 仅刷新控制面状态（api.status）：不碰上游、不重载应用；在途去重防并发。
+  const refresh = useCallback(async () => {
+    if (refreshInFlight.current) return;
+    refreshInFlight.current = true;
+    setRefreshing(true);
+    try {
+      const next = await api.status();
+      setStatus(next);
+      setError(null);
+      setLastRefreshedAt(Date.now());
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      refreshInFlight.current = false;
+      setRefreshing(false);
+    }
+  }, []);
+
+  // 快捷键仅认证后监听；未登录页面上按 Ctrl K 不应弹出控制台。
   useEffect(() => {
+    if (!authenticated || isAStudioOnboard) return;
     const handleShortcut = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         setCommandOpen(true);
       }
-      if (event.key === "Escape") setCommandOpen(false);
+      if (event.key === "Escape") { setCommandOpen(false); setMobileNavOpen(false); }
     };
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, []);
-
-  const refresh = useCallback(async () => {
-    const next = await api.status();
-    setStatus(next);
-    setError(null);
-  }, []);
+  }, [authenticated, isAStudioOnboard]);
 
   useEffect(() => {
     api
       .session()
       .then((session) => {
         setAuthenticated(session.authenticated);
-        if (session.authenticated && !isAStudioOnboard) void refresh().catch((e: Error) => setError(e.message));
+        if (session.authenticated && !isAStudioOnboard) void refresh();
       })
       .catch(() => setAuthenticated(false));
   }, [isAStudioOnboard, refresh]);
 
+  // 轮询复用 subscribeVisibleRefresh：页面隐藏时暂停，refresh 自带在途去重；
+  // refresh 内部已把失败写进 error 状态（页面顶部告警可见），不吞错。
   useEffect(() => {
     if (!authenticated || isAStudioOnboard) return;
-    const timer = setInterval(() => void refresh().catch((e: Error) => setError(e.message)), 5000);
-    return () => clearInterval(timer);
+    return subscribeVisibleRefresh(() => refresh(), { intervalMs: 5_000 });
   }, [authenticated, isAStudioOnboard, refresh]);
+
+  const navigateTo = (next: Page) => {
+    // MRU 只由 hashchange effect 写，避免同一跳转双写。
+    setPage(next);
+    setCommandOpen(false);
+    setMobileNavOpen(false);
+    window.location.hash = next;
+    document.getElementById("main-content")?.scrollTo({ top: 0, behavior: "smooth" });
+  };
 
   useEffect(() => {
     const syncPage = () => {
       const id = window.location.hash.slice(1).split("?")[0];
-      setPage(PAGES.find((item) => item.id === id)?.id ?? "overview");
+      const next = PAGES.find((item) => item.id === id)?.id ?? "overview";
+      setPage(next);
+      setRecentPages((current) => {
+        const updated = rememberRecentPage(current, next);
+        try {
+          window.localStorage.setItem("coding-hub.recent-pages", JSON.stringify(updated));
+        } catch {
+          // Recent navigation is an enhancement; storage restrictions must not block navigation.
+        }
+        return updated;
+      });
+      setMobileNavOpen(false);
     };
     window.addEventListener("hashchange", syncPage);
     return () => window.removeEventListener("hashchange", syncPage);
   }, []);
-
-  const navigateTo = (next: Page) => {
-    setPage(next);
-    setCommandOpen(false);
-    window.location.hash = next;
-    document.getElementById("main-content")?.scrollTo({ top: 0, behavior: "smooth" });
-  };
 
   if (authenticated === null) return <div className="center muted">正在连接控制面…</div>;
   if (!authenticated) return <Login onLoggedIn={() => setAuthenticated(true)} />;
@@ -142,7 +181,7 @@ export default function App() {
 
   return (
     <div className={`shell${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
-      <aside className="sidebar">
+      <aside className="sidebar" id="console-sidebar" aria-label="控制台导航">
         <div className="sidebar-brand-row">
           <a className="brand" href="#overview" onClick={(event) => { event.preventDefault(); navigateTo("overview"); }} aria-label="Coding Hub 总览">
             <span className="brand-mark" aria-hidden="true"><svg viewBox="0 0 28 28" fill="none"><path d="M15.8 3.8 7 15h5l-.8 9.2L21 12h-5l-.2-8.2Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"/><circle cx="14" cy="14" r="12" stroke="currentColor" strokeOpacity=".38"/></svg></span>
@@ -194,6 +233,20 @@ export default function App() {
 
       <main className="main" id="main-content">
         <header className="topbar">
+          <ConsoleNavigation
+            pages={PAGES}
+            groups={NAV_GROUPS}
+            page={page}
+            recentPages={recentPages}
+            mobileNavOpen={mobileNavOpen}
+            onOpenMobileNav={() => setMobileNavOpen(true)}
+            onCloseMobileNav={() => setMobileNavOpen(false)}
+            commandOpen={commandOpen}
+            onCloseCommand={() => setCommandOpen(false)}
+            onNavigate={navigateTo}
+            onRefreshStatus={() => void refresh()}
+            refreshing={refreshing}
+          />
           <div className="page-title">
             <div className="breadcrumb"><span>控制台</span><span aria-hidden="true">/</span><span>{PAGES.find((item) => item.id === page)?.label}</span></div>
             <h1>{PAGES.find((item) => item.id === page)?.label}</h1>
@@ -203,9 +256,18 @@ export default function App() {
             <button className="command-trigger secondary" onClick={() => setCommandOpen(true)} aria-label="打开快速跳转">
               <span className="command-icon">⌕</span><span>快速跳转</span><kbd>Ctrl K</kbd>
             </button>
-            <span className="sync-label"><span className={`sync-indicator${error ? " is-error" : status ? " is-online" : ""}`} aria-hidden="true" />{error ? "同步失败" : status ? "实时同步" : "连接中"}</span>
-            <button className="secondary refresh-button" onClick={() => void refresh().catch((e: Error) => setError(e.message))} aria-label="刷新状态">
-              <Icon name="refresh" /><span>刷新</span>
+            <span className="sync-label">
+              <span className={`sync-indicator${error ? " is-error" : status ? " is-online" : ""}${refreshing ? " is-refreshing" : ""}`} aria-hidden="true" />
+              {refreshing ? "刷新中" : error ? "同步失败" : status ? "实时同步" : "连接中"}
+              {lastRefreshedAt ? <small className="sync-time">更新于 {new Date(lastRefreshedAt).toLocaleTimeString()}</small> : null}
+            </span>
+            <button
+              className="secondary refresh-button"
+              onClick={() => void refresh()}
+              disabled={refreshing}
+              aria-label={refreshing ? "刷新中" : "刷新状态"}
+            >
+              <Icon name="refresh" /><span>{refreshing ? "刷新中" : "刷新"}</span>
             </button>
           </div>
         </header>
@@ -226,7 +288,7 @@ export default function App() {
             {page === "benefits" ? <Benefits /> : null}
             {page === "image" ? <ImageGenPanel /> : null}
             {page === "config" ? <ConfigPage /> : null}
-            {page === "gateway" ? <Gateway status={status} onChanged={refresh} /> : null}
+            {page === "gateway" ? <GatewayPanel status={status} onChanged={refresh} /> : null}
             {page === "usage" ? <Usage /> : null}
             {page === "settings" ? <SettingsPage status={status} /> : null}
           </>
@@ -234,58 +296,10 @@ export default function App() {
           <div className="muted">加载中…</div>
         ) : null}
       </main>
-      {commandOpen ? <CommandPalette page={page} onNavigate={navigateTo} onClose={() => setCommandOpen(false)} /> : null}
     </div>
   );
 }
 
-function CommandPalette({ page, onNavigate, onClose }: { page: Page; onNavigate: (page: Page) => void; onClose: () => void }) {
-  const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const items = PAGES.filter((item) => `${item.label} ${item.hint} ${item.id}`.toLowerCase().includes(query.trim().toLowerCase()));
-
-  useEffect(() => {
-    inputRef.current?.focus();
-  }, []);
-  useEffect(() => {
-    setSelected((index) => Math.min(index, Math.max(items.length - 1, 0)));
-  }, [items.length]);
-
-  const choose = (next: Page | undefined) => {
-    if (!next) return;
-    onNavigate(next);
-  };
-
-  return (
-    <div className="command-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className="command-palette" role="dialog" aria-modal="true" aria-label="快速跳转">
-        <div className="command-search-row">
-          <span className="command-search-icon" aria-hidden="true">⌕</span>
-          <input ref={inputRef} value={query} onChange={(event) => { setQuery(event.target.value); setSelected(0); }} onKeyDown={(event) => {
-            if (event.key === "ArrowDown") { event.preventDefault(); setSelected((index) => Math.min(index + 1, Math.max(items.length - 1, 0))); }
-            if (event.key === "ArrowUp") { event.preventDefault(); setSelected((index) => Math.max(index - 1, 0)); }
-            if (event.key === "Enter") { event.preventDefault(); choose(items[selected]?.id); }
-            if (event.key === "Escape") onClose();
-          }} placeholder="跳转到页面、工具或资源…" aria-label="搜索页面" />
-          <kbd>ESC</kbd>
-        </div>
-        <div className="command-section-label">导航</div>
-        <div className="command-results" role="listbox" aria-label="页面结果">
-          {items.length ? items.map((item, index) => (
-            <button key={item.id} className={`command-result${selected === index ? " is-selected" : ""}`} role="option" aria-selected={selected === index} onMouseEnter={() => setSelected(index)} onClick={() => choose(item.id)}>
-              <span className="command-result-icon"><Icon name={item.id} /></span>
-              <span className="command-result-copy"><strong>{item.label}</strong><small>{item.hint}</small></span>
-              {page === item.id ? <span className="command-current">当前</span> : null}
-              <span className="command-arrow" aria-hidden="true">↵</span>
-            </button>
-          )) : <div className="command-empty">没有找到匹配页面</div>}
-        </div>
-        <div className="command-footer"><span><kbd>↑</kbd><kbd>↓</kbd>选择</span><span><kbd>Enter</kbd>打开</span><span><kbd>Esc</kbd>关闭</span></div>
-      </div>
-    </div>
-  );
-}
 
 function LeakCheckPage() {
   const [mode, setMode] = useState<"local" | "online">("local");
@@ -1200,278 +1214,6 @@ function quworkImportMessage(result: unknown): string {
   if (data.created || data.accountCreated) return `已新增 QuWork 账号${alias}并同步令牌。`;
   if (data.tokenSynced) return `QuWork 账号已存在，令牌已同步更新${alias}。`;
   return `QuWork 账号已同步${alias}。`;
-}
-
-/** 归一化模型的对外名，去掉引擎前缀与符号，便于和绑定别名对齐。 */
-function catalogKey(id: string): string {
-  const bare = id.includes("/") ? (id.split("/").pop() ?? id) : id;
-  return bare.toLowerCase().replace(/[^a-z0-9]/g, "");
-}
-
-function Gateway({ status, onChanged }: { status: StatusResponse; onChanged: () => Promise<void> }) {
-  const [tokens, setTokens] = useState<Array<{ id: string; name: string; kind: string; masked: string; disabled: boolean; createdAt: number }>>([]);
-  const [routes, setRoutes] = useState<RouteRecord[]>([]);
-  const [models, setModels] = useState<CatalogModel[]>([]);
-  const [mappings, setMappings] = useState<ModelMapping[]>([]);
-  const [name, setName] = useState("");
-  const [newToken, setNewToken] = useState<string | null>(null);
-  const [pattern, setPattern] = useState("pool/*");
-  const [engine, setEngine] = useState("agent2api");
-  const [targetModel, setTargetModel] = useState("");
-  const [search, setSearch] = useState("");
-  const [syncing, setSyncing] = useState(false);
-  const [syncNotice, setSyncNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    const [tokenData, routeData, modelData] = await Promise.all([api.tokens(), api.routes(), api.models()]);
-    setTokens(tokenData.tokens);
-    setRoutes(routeData.routes);
-    setModels(modelData.data);
-    // 别名/绑定清单只是展示用，取不到不影响目录本身。
-    const mappingData = await api.agent2apiModelMappings().catch(() => ({ mappings: [] as ModelMapping[] }));
-    setMappings(mappingData.mappings);
-  }, []);
-
-  useEffect(() => {
-    void load();
-    // 回到页面或每 60 秒补读一次：托管目录开关、别处的发布/撤下要能在这里看到。
-    return subscribeVisibleRefresh(() => load(), { intervalMs: 60_000 });
-  }, [load]);
-
-  const createToken = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!name.trim()) return;
-    try {
-      const data = await api.createToken(name.trim());
-      setNewToken(data.token);
-      setName("");
-      await load();
-      await onChanged();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
-
-  const addRoute = async (event: React.FormEvent) => {
-    event.preventDefault();
-    try {
-      await api.createRoute({
-        pattern: pattern.trim(),
-        engine,
-        targetModel: targetModel.trim() || null,
-      });
-      setTargetModel("");
-      await load();
-      await onChanged();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
-
-  const filteredModels = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    return needle ? models.filter((model) => model.id.toLowerCase().includes(needle)) : models;
-  }, [models, search]);
-
-  // 对外名 → 绑定固定住的思考挡位（同一模型存在多条绑定时合并展示）。
-  const fixedReasoning = useMemo(() => {
-    const byName = new Map<string, Set<string>>();
-    for (const mapping of mappings) {
-      if (!mapping.enabled || !mapping.reasoning) continue;
-      const bucket = byName.get(catalogKey(mapping.alias)) ?? new Set<string>();
-      bucket.add(mapping.reasoning);
-      byName.set(catalogKey(mapping.alias), bucket);
-    }
-    return byName;
-  }, [mappings]);
-
-  // 上游（WorkBuddy、Trae…）新增模型时引擎会自动拉取；这里提供一次手动实拉，
-  // 免得用户等下一轮轮询。刷新后立刻重载目录，新模型当场可见。
-  const syncModels = async () => {
-    setSyncing(true);
-    setError(null);
-    setSyncNotice(null);
-    try {
-      const result = await api.refreshAgent2ApiModels();
-      await load();
-      setSyncNotice(
-        `同步完成：刷新 ${result.refreshed} 家、跳过 ${result.skipped} 家、失败 ${result.failed} 家；当前目录 ${result.total} 个模型。`,
-      );
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setSyncing(false);
-    }
-  };
-
-  return (
-    <section className="stack">
-      <div className="panel">
-        <h3>客户端 Token</h3>
-        <p className="muted small">
-          客户端用 <code>Authorization: Bearer &lt;token&gt;</code> 调用 <code>http://{status.config.host}:{status.config.port}/gw/v1/*</code>。
-        </p>
-        <form className="row" onSubmit={createToken}>
-          <input value={name} onChange={(event) => setName(event.target.value)} placeholder="例如：claude-code-办公室" />
-          <button type="submit">创建 Token</button>
-        </form>
-        {newToken ? (
-          <div className="notice">
-            <div>新 Token 只显示这一次，请立即保存：</div>
-            <code className="secret">{newToken}</code>
-            <button className="link" onClick={() => void navigator.clipboard.writeText(newToken)}>
-              复制
-            </button>
-          </div>
-        ) : null}
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>名称</th>
-                <th>类型</th>
-                <th>创建时间</th>
-                <th>状态</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {tokens.map((token) => (
-                <tr key={token.id}>
-                  <td>{token.name}</td>
-                  <td>{token.kind}</td>
-                  <td>{new Date(token.createdAt).toLocaleString()}</td>
-                  <td>{token.disabled ? "已停用" : "可用"}</td>
-                  <td className="right">
-                    {token.kind !== "admin" ? (
-                      <>
-                        <button
-                          className="secondary small"
-                          onClick={() => void api.patchToken(token.id, !token.disabled).then(load)}
-                        >
-                          {token.disabled ? "启用" : "停用"}
-                        </button>
-                        <button className="danger small" onClick={() => void api.deleteToken(token.id).then(load)}>
-                          删除
-                        </button>
-                      </>
-                    ) : (
-                      <span className="muted small">管理员凭证</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <RoutingPolicyPanel />
-
-      <div className="panel">
-        <h3>模型路由</h3>
-        <p className="muted small">
-          默认引擎 <strong>{status.defaultEngine}</strong>。规则按优先级匹配，支持 <code>pool/*</code>、<code>magpie/*</code> 或精确模型名。
-          前缀约定：<code>pool/</code> 强制 Agent2API，<code>magpie/</code> 强制 Magpie。
-        </p>
-        <form className="row wrap" onSubmit={addRoute}>
-          <input value={pattern} onChange={(event) => setPattern(event.target.value)} placeholder="模型模式，例如 pool/*" />
-          <select value={engine} onChange={(event) => setEngine(event.target.value)}>
-            <option value="agent2api">Agent2API</option>
-            <option value="magpie">Magpie</option>
-          </select>
-          <input value={targetModel} onChange={(event) => setTargetModel(event.target.value)} placeholder="目标模型（可空）" />
-          <button type="submit">添加规则</button>
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => void api.setDefaultEngine(engine).then(load)}
-          >
-            设为默认
-          </button>
-        </form>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>模式</th>
-                <th>引擎</th>
-                <th>目标模型</th>
-                <th>优先级</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {routes.map((route) => (
-                <tr key={route.id}>
-                  <td className="mono">{route.pattern}</td>
-                  <td>{route.engine}</td>
-                  <td className="mono">{route.targetModel ?? "—"}</td>
-                  <td>{route.priority}</td>
-                  <td className="right">
-                    <button className="danger small" onClick={() => void api.deleteRoute(route.id).then(load)}>
-                      删除
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div className="panel">
-        <div className="panel-head">
-          <div>
-            <h3>模型目录（{models.length}）</h3>
-            <p className="muted small">
-              上游新增模型由引擎自动同步（WorkBuddy 等约每分钟一轮）；点「立即同步」可当场实拉一次。被引擎禁用的模型不会出现在这里。
-            </p>
-          </div>
-          <div className="row">
-            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="筛选模型…" />
-            <button className="secondary" disabled={syncing} onClick={() => void syncModels()}>
-              {syncing ? "同步中…" : "立即同步上游目录"}
-            </button>
-          </div>
-        </div>
-        {syncNotice ? <p className="notice">{syncNotice}</p> : null}
-        <div className="model-grid">
-          {filteredModels.slice(0, 300).map((model) => {
-            const fixed = fixedReasoning.get(catalogKey(model.id));
-            const fixedText = fixed ? [...fixed].join(" / ") : null;
-            const levels = model.reasoningLevels?.length ? model.reasoningLevels.join(" / ") : null;
-            // Only label non-chat classes: a "CHAT" badge on 1000 rows is noise.
-            const mediaKind = model.kind && model.kind !== "chat" ? model.kind : null;
-            const outputs = mediaKind && model.outputModalities?.length ? model.outputModalities.join(" / ") : null;
-            return (
-              <div className="model" key={model.id}>
-                <span className="mono">{model.id}</span>
-                {model.name ? <small className="muted">{model.name}</small> : null}
-                {mediaKind ? <span className="badge media">{mediaKind}</span> : null}
-                {model.supportsImageGeneration && !model.supportsImageEditing ? (
-                  <span className="badge">生图</span>
-                ) : null}
-                {model.supportsImageEditing ? <span className="badge">改图</span> : null}
-                {outputs ? <small className="muted">输出 {outputs}</small> : null}
-                {fixedText ? <span className="badge running">固定 {fixedText}</span> : null}
-                {!fixedText && levels ? <span className="badge">可选 {levels}</span> : null}
-              </div>
-            );
-          })}
-        </div>
-        {filteredModels.length === 0 ? (
-          <p className="muted">
-            {models.length === 0
-              ? "模型目录为空：账号页开启了「托管目录」时，这里只列出账号页已发布的模型，还没发布任何模型就是空的；没开启时引擎运行后会从两侧合并。"
-              : "没有匹配筛选条件的模型。"}
-          </p>
-        ) : null}
-      </div>
-      {error ? <p className="error-text">{error}</p> : null}
-    </section>
-  );
 }
 
 /**

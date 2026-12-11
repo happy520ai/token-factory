@@ -1,9 +1,30 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import AihotPanel from "./AihotPanel.js";
-import RadarPanel from "./RadarPanel.js";
-import { api, type BenefitItem, type BenefitsSnapshot } from "./api.js";
+import OnboardLauncher from "./OnboardLauncher.js";
+import { api, type AihotDeal, type BenefitItem, type BenefitsSnapshot, type DealsSnapshot } from "./api.js";
+import { categoryLabel, freshnessLabel, obtainLabel, scoreTier } from "./deal-display.js";
 
-type Filter = "all" | "missing" | "partial" | "connected";
+const OBTAIN_FILTERS = [
+  ["", "全部获取方式"],
+  ["free", "直接白嫖"],
+  ["conditional", "有条件"],
+  ["trial", "试用"],
+  ["lottery", "抽奖"],
+  ["promo", "推广"],
+] as Array<[string, string]>;
+
+const CATEGORY_FILTERS = [
+  ["", "全部领域"],
+  ["ai", "AI 额度"],
+  ["cloud", "云服务"],
+  ["game", "游戏"],
+  ["software", "软件"],
+  ["goods", "实物"],
+] as Array<[string, string]>;
+
+/** 归一化平台名：小写 + 去掉非字母数字，让「Chutes.ai」和「chutes-ai」能对上。 */
+function normKey(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
 
 function contextText(value: number | null): string {
   if (!value) return "—";
@@ -12,26 +33,48 @@ function contextText(value: number | null): string {
   return String(value);
 }
 
+/** 融合后的平台行：该平台的全部活动 + freellm provider 状态合在一起。 */
+interface MergedProvider {
+  key: string;
+  name: string;
+  deals: AihotDeal[];
+  benefit?: BenefitItem;
+}
+
 /**
- * 免费额度/福利监控页。
+ * 福利聚合页：多源羊毛 feed + 免费 Provider 目录合成一张表。
  *
- * 数据来自公开数据源（awesome-free-llm-apis 的 status.json，每日自动健康检查），
- * 由控制面每天同步一次。这一页只做「发现与接入」：注册新账号仍需你本人在平台完成，
- * 拿到 key 之后用「账号」页的注册入口入库。
+ * 以前是三个标签页（福利雷达 / Token 羊毛 / 免费额度监控），现在按平台归并：
+ * 同一平台的多条活动、免费模型数、池内接入状态、一键接入入口都在同一行。
+ * 数据来自 /api/deals（11 个源聚合，含 AIHOT 活动、雷达源、freellm provider）
+ * 和 /api/benefits（provider 级池内状态），两边按归一化平台名 join。
  */
 export default function Benefits() {
-  const [data, setData] = useState<BenefitsSnapshot | null>(null);
-  const [filter, setFilter] = useState<Filter>("all");
-  const [busy, setBusy] = useState(false);
+  const [deals, setDeals] = useState<DealsSnapshot | null>(null);
+  const [benefits, setBenefits] = useState<BenefitsSnapshot | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [obtain, setObtain] = useState("");
+  const [category, setCategory] = useState("");
+  const [source, setSource] = useState("");
+  const [freebieOnly, setFreebieOnly] = useState(true);
+  const [freshOnly, setFreshOnly] = useState(true);
+  const [onlyPool, setOnlyPool] = useState(false);
   const [keys, setKeys] = useState<Record<string, string>>({});
   const [connecting, setConnecting] = useState<string | null>(null);
-  const [tab, setTab] = useState<"providers" | "deals" | "radar">("radar");
+  const [launch, setLaunch] = useState<{ providerId: string; label: string } | null>(null);
+  const [working, setWorking] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      setData(await api.benefits());
+      const [dealData, benefitData] = await Promise.all([
+        api.deals(),
+        api.benefits().catch(() => ({ items: [], syncedAt: null, syncError: null }) as BenefitsSnapshot),
+      ]);
+      setDeals(dealData);
+      setBenefits(benefitData);
       setError(null);
     } catch (e) {
       setError((e as Error).message);
@@ -42,89 +85,34 @@ export default function Benefits() {
     void load();
   }, [load]);
 
-  // 一键接入：填密钥 → 原生 provider 直接入池，其余自动建自定义 provider
-  const connect = async (item: BenefitItem) => {
-    const token = (keys[item.slug] || "").trim();
-    if (!token) {
-      setError("请先粘贴该平台的 API Key");
-      return;
-    }
-    setConnecting(item.slug);
-    setError(null);
-    setNotice(null);
-    try {
-      const result = await api.connectBenefit({ slug: item.slug, token, name: item.provider });
-      const mode =
-        result.mode === "native"
-          ? "原生 provider"
-          : result.mode === "custom"
-            ? "新建自定义 provider"
-            : "复用自定义 provider";
-      setNotice(`已接入 ${item.provider}（${mode}${result.models ? `，拉取 ${result.models} 个模型` : ""}）`);
-      setKeys((prev) => ({ ...prev, [item.slug]: "" }));
-      await load();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setConnecting(null);
-    }
-  };
-
   const refresh = async () => {
-    setBusy(true);
+    setBusy("sync");
     setError(null);
     setNotice(null);
     try {
-      const result = await api.refreshBenefits();
-      setNotice(`已同步 ${result.count} 家 provider`);
+      const [dealResult, benefitResult] = await Promise.allSettled([api.refreshDeals(), api.refreshBenefits()]);
+      const parts: string[] = [];
+      if (dealResult.status === "fulfilled") {
+        const ok = dealResult.value.sources.filter((item) => item.ok).length;
+        const failed = dealResult.value.sources.filter((item) => !item.ok);
+        parts.push(
+          failed.length
+            ? `羊毛源 ${ok}/${dealResult.value.sources.length}（失败：${failed.map((item) => item.name).join("、")}）`
+            : `羊毛源 ${ok} 个全部成功`,
+        );
+      }
+      if (benefitResult.status === "fulfilled") parts.push(`Provider 目录 ${benefitResult.value.count} 家`);
+      const rejected = [dealResult, benefitResult].filter((r) => r.status === "rejected");
+      if (rejected.length) parts.push(`${rejected.length} 项同步失败`);
+      setNotice(`同步完成：${parts.join(" · ")}`);
       await load();
-    } catch (e) {
-      setError((e as Error).message);
     } finally {
-      setBusy(false);
-    }
-  };
-
-  const refreshModels = async (item: BenefitItem) => {
-    setConnecting(item.slug);
-    setError(null);
-    setNotice(null);
-    try {
-      const result = await api.refreshBenefitModels(item.slug);
-      setNotice(
-        result.models > 0
-          ? `${item.provider}：已登记 ${result.models} 个模型`
-          : `${item.provider}：上游没有返回模型（检查密钥或上游地址）`,
-      );
-      await load();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setConnecting(null);
-    }
-  };
-
-  const probe = async (item: BenefitItem) => {
-    setConnecting(item.slug);
-    setError(null);
-    setNotice(null);
-    try {
-      const result = await api.probeBenefit(item.slug);
-      setNotice(
-        result.status === "ok"
-          ? `${item.provider}：验证通过（${result.model}）`
-          : `${item.provider}：验证失败（${result.error || "未知原因"}）`,
-      );
-      await load();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setConnecting(null);
+      setBusy(null);
     }
   };
 
   const probeAll = async () => {
-    setBusy(true);
+    setBusy("probe");
     setError(null);
     setNotice(null);
     try {
@@ -134,97 +122,296 @@ export default function Benefits() {
     } catch (e) {
       setError((e as Error).message);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
 
-  const dismiss = async (item: BenefitItem) => {
+  /** 一键接入（引擎支持的 provider）：交给统一启动器处理 oauth / browser / sms / token。 */
+  const connect = (row: MergedProvider) => {
+    const deal = row.deals.find((item) => item.providerId);
+    if (!deal?.providerId) {
+      setError(`${row.name} 不在引擎支持的清单里，只能看活动页自行注册`);
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    setLaunch({ providerId: deal.providerId, label: row.name });
+  };
+
+  /** 密钥接入（freellm provider）：粘贴 API Key 直接入池。 */
+  const submitToken = async (value: string) => {
+    if (!launch) return;
+    setWorking(launch.providerId);
     setError(null);
     setNotice(null);
     try {
-      await api.dismissBenefit(item.slug);
-      setNotice(`已清掉 ${item.provider}（之后同步不再恢复）`);
+      const result = await api.onboardWithToken({
+        provider: launch.providerId,
+        token: value,
+        name: launch.label,
+      });
+      setNotice(
+        `${launch.label} ${result.updated ? "密钥已更新" : "已接入"}（账号 ${result.accountId}），现在就能在网关 pool/ 调用`,
+      );
+      setLaunch(null);
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+      throw e;
+    } finally {
+      setWorking(null);
+    }
+  };
+
+  const connectBenefit = async (row: MergedProvider) => {
+    const benefit = row.benefit;
+    if (!benefit) return;
+    const token = (keys[benefit.slug] || "").trim();
+    if (!token) {
+      setError("请先粘贴该平台的 API Key");
+      return;
+    }
+    setConnecting(benefit.slug);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await api.connectBenefit({ slug: benefit.slug, token, name: benefit.provider });
+      const mode =
+        result.mode === "native"
+          ? "原生 provider"
+          : result.mode === "custom"
+            ? "新建自定义 provider"
+            : "复用自定义 provider";
+      setNotice(`已接入 ${benefit.provider}（${mode}${result.models ? `，拉取 ${result.models} 个模型` : ""}）`);
+      setKeys((prev) => ({ ...prev, [benefit.slug]: "" }));
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setConnecting(null);
+    }
+  };
+
+  const refreshModels = async (row: MergedProvider) => {
+    if (!row.benefit) return;
+    setConnecting(row.benefit.slug);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await api.refreshBenefitModels(row.benefit.slug);
+      setNotice(
+        result.models > 0
+          ? `${row.benefit.provider}：已登记 ${result.models} 个模型`
+          : `${row.benefit.provider}：上游没有返回模型（检查密钥或上游地址）`,
+      );
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setConnecting(null);
+    }
+  };
+
+  const probe = async (row: MergedProvider) => {
+    if (!row.benefit) return;
+    setConnecting(row.benefit.slug);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await api.probeBenefit(row.benefit.slug);
+      setNotice(
+        result.status === "ok"
+          ? `${row.benefit.provider}：验证通过（${result.model}）`
+          : `${row.benefit.provider}：验证失败（${result.error || "未知原因"}）`,
+      );
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setConnecting(null);
+    }
+  };
+
+  const dismiss = async (row: MergedProvider) => {
+    if (!row.benefit) return;
+    setError(null);
+    setNotice(null);
+    try {
+      await api.dismissBenefit(row.benefit.slug);
+      setNotice(`已清掉 ${row.benefit.provider}（之后同步不再恢复）`);
       await load();
     } catch (e) {
       setError((e as Error).message);
     }
   };
 
-  const items = useMemo(() => data?.items ?? [], [data]);
-  const counts = useMemo(() => {
-    const connected = items.filter((item) => item.poolStatus === "connected").length;
-    const partial = items.filter((item) => item.poolStatus === "partial").length;
-    return { total: items.length, connected, partial, missing: items.length - connected - partial };
-  }, [items]);
-  const visible = useMemo(() => items.filter((item) => filter === "all" || item.poolStatus === filter), [
-    items,
-    filter,
-  ]);
+  // ---- 融合：deals 按平台分组，benefits 按归一化名并进来 ----
+  const merged = useMemo(() => {
+    const byKey = new Map<string, MergedProvider>();
+    const benefitByKey = new Map<string, BenefitItem>();
+    for (const benefit of benefits?.items ?? []) {
+      for (const key of [normKey(benefit.provider), normKey(benefit.slug)]) {
+        if (key && !benefitByKey.has(key)) benefitByKey.set(key, benefit);
+      }
+    }
+    for (const deal of deals?.items ?? []) {
+      const key = normKey(deal.provider) || deal.id;
+      let row = byKey.get(key);
+      if (!row) {
+        row = { key, name: deal.provider, deals: [] };
+        byKey.set(key, row);
+      }
+      row.deals.push(deal);
+    }
+    for (const [key, benefit] of benefitByKey) {
+      const row = byKey.get(key);
+      if (row) {
+        row.benefit = benefit;
+        // provider 目录的官方名优先展示（比活动标题里的简写更准）。
+        row.name = benefit.provider;
+      } else {
+        byKey.set(key, { key, name: benefit.provider, deals: [], benefit });
+      }
+    }
+    for (const row of byKey.values()) {
+      row.deals.sort((left, right) => (right.score ?? 0) - (left.score ?? 0));
+    }
+    return [...byKey.values()].sort((left, right) => {
+      const leftScore = left.deals[0]?.score ?? 0;
+      const rightScore = right.deals[0]?.score ?? 0;
+      if (leftScore !== rightScore) return rightScore - leftScore;
+      return left.name.localeCompare(right.name, "zh-CN");
+    });
+  }, [deals, benefits]);
+
+  const poolOf = useCallback((row: MergedProvider): boolean => {
+    if (row.benefit?.poolStatus === "connected" || row.benefit?.poolStatus === "partial") return true;
+    return row.deals.some((deal) => deal.inPool);
+  }, []);
+
+  const rows = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return merged.filter((row) => {
+      const best = row.deals[0];
+      if (obtain && !row.deals.some((deal) => deal.obtain === obtain)) return false;
+      if (category && !row.deals.some((deal) => deal.category === category)) return false;
+      if (source && !row.deals.some((deal) => deal.source === source)) return false;
+      if (freebieOnly && !(row.benefit || row.deals.some((deal) => deal.isFreebie))) return false;
+      if (freshOnly && !(row.benefit || row.deals.some((deal) => deal.isFresh && !deal.isExpired))) return false;
+      if (onlyPool && !poolOf(row)) return false;
+      if (!needle) return true;
+      const haystack = [
+        row.name,
+        row.benefit?.tagline ?? "",
+        ...row.deals.map((deal) => `${deal.title} ${deal.detail} ${deal.provider} ${(deal.codes ?? []).join(" ")}`),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(needle);
+    });
+  }, [merged, query, obtain, category, source, freebieOnly, freshOnly, onlyPool, poolOf]);
+
+  const stats = useMemo(() => {
+    const inPool = merged.filter((row) => poolOf(row)).length;
+    const connected = merged.filter((row) => row.benefit?.poolStatus === "connected").length;
+    const freebieDeals = (deals?.items ?? []).filter((item) => item.isFreebie).length;
+    return {
+      providers: merged.length,
+      dealCount: deals?.items.length ?? 0,
+      freebieDeals,
+      inPool,
+      connected,
+    };
+  }, [merged, deals, poolOf]);
+
+  const topSource = useMemo(() => {
+    const sources = deals?.sources ?? [];
+    const failed = sources.filter((item) => !item.ok);
+    return { total: sources.length, failed };
+  }, [deals]);
 
   return (
     <section className="stack">
       <div className="row">
-        {(
-          [
-            ["radar", "福利雷达"],
-            ["providers", "免费 API Provider"],
-            ["deals", "Token 羊毛"],
-          ] as Array<["providers" | "deals" | "radar", string]>
-        ).map(([value, label]) => (
-          <button
-            key={value}
-            className={tab === value ? "" : "secondary"}
-            onClick={() => setTab(value)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      {tab === "radar" ? <RadarPanel /> : null}
-      {tab === "deals" ? <AihotPanel /> : null}
-      {tab === "providers" ? (
-        <>
-      <div className="row">
-        <h2>免费额度监控</h2>
-        <button className="secondary" disabled={busy} onClick={() => void refresh()}>
-          {busy ? "同步中…" : "立即同步"}
+        <h2>福利聚合</h2>
+        <button className="secondary" disabled={busy !== null} onClick={() => void refresh()}>
+          {busy === "sync" ? "同步中…" : "同步全部源"}
         </button>
-        <button className="secondary" disabled={busy} onClick={() => void probeAll()}>
-          全部验证
+        <button className="secondary" disabled={busy !== null} onClick={() => void probeAll()}>
+          {busy === "probe" ? "验证中…" : "全部验证"}
         </button>
         <span className="muted small">
-          {data?.syncedAt ? `上次同步 ${new Date(data.syncedAt).toLocaleString()}` : "尚未同步"} · 数据源
-          awesome-free-llm-apis（每日自动健康检查）
+          {topSource.total
+            ? `来源 ${topSource.total - topSource.failed.length}/${topSource.total} 正常`
+            : "来源加载中…"}
+          {benefits?.syncedAt ? ` · Provider 目录同步于 ${new Date(benefits.syncedAt).toLocaleString()}` : ""}
         </span>
       </div>
 
       <div className="row">
-        {(
-          [
-            ["all", `全部 ${counts.total}`],
-            ["missing", `未接入 ${counts.missing}`],
-            ["partial", `待补模型 ${counts.partial}`],
-            ["connected", `可用 ${counts.connected}`],
-          ] as Array<[Filter, string]>
-        ).map(([value, label]) => (
-          <button
-            key={value}
-            className={filter === value ? "" : "secondary"}
-            onClick={() => setFilter(value)}
-          >
-            {label}
-          </button>
-        ))}
+        <input
+          type="search"
+          placeholder="搜索平台、活动或兑换码…"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+        <select value={obtain} onChange={(event) => setObtain(event.target.value)} aria-label="获取方式">
+          {OBTAIN_FILTERS.map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+        <select value={category} onChange={(event) => setCategory(event.target.value)} aria-label="领域">
+          {CATEGORY_FILTERS.map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+        <select value={source} onChange={(event) => setSource(event.target.value)} aria-label="来源">
+          <option value="">全部来源</option>
+          {(deals?.sources ?? []).map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.name}（{item.count}）
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="row">
+        <button className={freebieOnly ? "" : "secondary"} onClick={() => setFreebieOnly((v) => !v)}>
+          只看真福利（活动 {stats.freebieDeals}）
+        </button>
+        <button className={freshOnly ? "" : "secondary"} onClick={() => setFreshOnly((v) => !v)}>
+          只看时效内
+        </button>
+        <button className={onlyPool ? "" : "secondary"} onClick={() => setOnlyPool((v) => !v)}>
+          只看池内平台（{stats.inPool}）
+        </button>
+        <span className="muted small">
+          平台 {rows.length}/{stats.providers} · 活动条目 {stats.dealCount} · 已接入 {stats.connected} 家 ·
+          判定口径与推送共用同一套规则
+        </span>
       </div>
 
       {error ? <p className="error-text">{error}</p> : null}
       {notice ? <p className="notice">{notice}</p> : null}
+      {launch ? (
+        <OnboardLauncher
+          providerId={launch.providerId}
+          label={launch.label}
+          onToken={submitToken}
+          onComplete={load}
+          onClose={() => setLaunch(null)}
+        />
+      ) : null}
 
       <div className="panel">
         <div className="panel-head">
-          <h3>免费 Provider（{visible.length}）</h3>
+          <h3>平台（{rows.length}）</h3>
           <span className="muted small">
-            「可用」= 已接入且有模型；「待补模型」= 有账号但模型清单为空，点「拉取模型」补全后即可调用。
+            同一平台的活动、免费模型与池内状态合并在一行；有密钥入口的可直接粘贴 Key 接入。
           </span>
         </div>
         <div className="table-wrap">
@@ -232,100 +419,36 @@ export default function Benefits() {
             <thead>
               <tr>
                 <th>平台</th>
-                <th>状态</th>
-                <th>免费模型</th>
-                <th>已登记模型</th>
-                <th>上下文</th>
-                <th>说明</th>
-                <th>你的接入</th>
-                <th>入口</th>
-                <th>操作</th>
+                <th>活动 / 福利</th>
+                <th>获取方式</th>
+                <th>判定</th>
+                <th>时效</th>
+                <th>价值</th>
+                <th>你的池</th>
+                <th>接入</th>
+                <th>原文</th>
               </tr>
             </thead>
             <tbody>
-              {visible.map((item: BenefitItem) => (
-                <tr key={item.slug}>
-                  <td>
-                    <div>{item.provider}</div>
-                    <div className="muted small">{item.protocols.join(" / ") || "—"}</div>
-                  </td>
-                  <td>
-                    <span className="badge running">{item.status}</span>
-                  </td>
-                  <td>{item.freeModels || "—"}</td>
-                  <td>{item.modelCount < 0 ? <span className="muted small">引擎目录</span> : item.modelCount}</td>
-                  <td className="small">{contextText(item.maxContext)}</td>
-                  <td className="small">{item.tagline || "—"}</td>
-                  <td>
-                    {item.poolStatus === "connected" ? (
-                      item.probeStatus === "ok" ? (
-                        <span className="badge running">可用 · 已验证</span>
-                      ) : item.probeStatus === "failed" ? (
-                        <span className="badge stopped" title={item.probeError}>
-                          验证失败
-                        </span>
-                      ) : (
-                        <span className="badge running">可用 · 待验证</span>
-                      )
-                    ) : item.poolStatus === "partial" ? (
-                      <span className="badge stopped">待补模型</span>
-                    ) : (
-                      <span className="badge stopped">未接入</span>
-                    )}
-                  </td>
-                  <td className="small">
-                    {item.apiKeyUrl ? (
-                      <a href={item.apiKeyUrl} target="_blank" rel="noreferrer">
-                        获取密钥
-                      </a>
-                    ) : (
-                      "—"
-                    )}{" "}
-                    {item.baseUrl ? (
-                      <a href={item.baseUrl} target="_blank" rel="noreferrer">
-                        接口
-                      </a>
-                    ) : null}
-                  </td>
-                  <td>
-                    <div className="stack">
-                      <form
-                        className="row"
-                        onSubmit={(event) => {
-                          event.preventDefault();
-                          void connect(item);
-                        }}
-                      >
-                        <input
-                          type="password"
-                          placeholder={item.poolStatus === "missing" ? "粘贴 API Key" : "新密钥（可选）"}
-                          value={keys[item.slug] || ""}
-                          onChange={(event) => setKeys((prev) => ({ ...prev, [item.slug]: event.target.value }))}
-                        />
-                        <button type="submit" disabled={connecting === item.slug || !(keys[item.slug] || "").trim()}>
-                          {connecting === item.slug ? "提交中…" : item.poolStatus === "missing" ? "接入" : "更新密钥"}
-                        </button>
-                      </form>
-                      {item.poolStatus === "partial" ? (
-                        <button className="secondary small" disabled={connecting === item.slug} onClick={() => void refreshModels(item)}>
-                          {connecting === item.slug ? "拉取中…" : "拉取模型"}
-                        </button>
-                      ) : item.poolStatus === "connected" ? (
-                        <button className="secondary small" disabled={connecting === item.slug} onClick={() => void probe(item)}>
-                          {connecting === item.slug ? "验证中…" : "验证"}
-                        </button>
-                      ) : null}
-                      <button className="link small" onClick={() => void dismiss(item)}>
-                        清掉
-                      </button>
-                    </div>
-                  </td>
-                </tr>
+              {rows.map((row) => (
+                <ProviderRow
+                  key={row.key}
+                  row={row}
+                  keys={keys}
+                  setKeys={setKeys}
+                  connecting={connecting}
+                  working={working}
+                  onConnect={connect}
+                  onConnectBenefit={connectBenefit}
+                  onRefreshModels={refreshModels}
+                  onProbe={probe}
+                  onDismiss={dismiss}
+                />
               ))}
-              {visible.length === 0 ? (
+              {rows.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="muted small">
-                    没有符合条件的条目。
+                    没有符合条件的平台。
                   </td>
                 </tr>
               ) : null}
@@ -333,8 +456,234 @@ export default function Benefits() {
           </table>
         </div>
       </div>
-        </>
+
+      {deals?.sources?.length ? (
+        <div className="panel">
+          <div className="panel-head">
+            <h3>来源健康（{deals.sources.length}）</h3>
+            <span className="muted small">每个源独立成败，失败不影响其它源</span>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>来源</th>
+                  <th>状态</th>
+                  <th>条目</th>
+                  <th>最近同步</th>
+                  <th>失败原因</th>
+                </tr>
+              </thead>
+              <tbody>
+                {deals.sources.map((item) => (
+                  <tr key={item.id}>
+                    <td className="small">
+                      <a href={item.homepage} target="_blank" rel="noreferrer">
+                        {item.name}
+                      </a>
+                    </td>
+                    <td>
+                      <span className={`badge ${item.ok ? "running" : "failed"}`}>{item.ok ? "正常" : "失败"}</span>
+                    </td>
+                    <td className="small">{item.count}</td>
+                    <td className="small muted">{item.at ? new Date(item.at).toLocaleString() : "—"}</td>
+                    <td className="small muted">{item.error || "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       ) : null}
     </section>
+  );
+}
+
+/** 单个平台行：多条活动折叠成首条 + 数量，池内状态优先取 provider 目录。 */
+function ProviderRow({
+  row,
+  keys,
+  setKeys,
+  connecting,
+  working,
+  onConnect,
+  onConnectBenefit,
+  onRefreshModels,
+  onProbe,
+  onDismiss,
+}: {
+  row: MergedProvider;
+  keys: Record<string, string>;
+  setKeys: React.Dispatch<React.SetStateAction<Record<string, string>>>;
+  connecting: string | null;
+  working: string | null;
+  onConnect: (row: MergedProvider) => void;
+  onConnectBenefit: (row: MergedProvider) => Promise<void>;
+  onRefreshModels: (row: MergedProvider) => Promise<void>;
+  onProbe: (row: MergedProvider) => Promise<void>;
+  onDismiss: (row: MergedProvider) => Promise<void>;
+}) {
+  const best = row.deals[0];
+  const benefit = row.benefit;
+  const codes = best?.codes ?? [];
+  const models = best?.models ?? [];
+  const inPool =
+    benefit?.poolStatus === "connected" ||
+    benefit?.poolStatus === "partial" ||
+    row.deals.some((deal) => deal.inPool);
+  const onboardable = row.deals.some((deal) => deal.onboardable);
+  const tier = best ? scoreTier(best.score ?? 0) : "low";
+  const sourceNames = [...new Set(row.deals.map((deal) => deal.sourceName))];
+  const primaryUrl = best?.url || benefit?.apiKeyUrl || "";
+  const slug = benefit?.slug;
+
+  return (
+    <tr>
+      <td>
+        <div>{row.name}</div>
+        {sourceNames.length ? <div className="muted small">{sourceNames.slice(0, 3).join(" · ")}</div> : null}
+        {benefit?.protocols.length ? (
+          <div className="muted small">{benefit.protocols.join(" / ")}</div>
+        ) : null}
+      </td>
+      <td className="small">
+        {best ? (
+          <>
+            <div>{best.title}</div>
+            {best.face ? <div className="muted small">{best.face}</div> : null}
+            {models.length ? <div className="muted small">{models.slice(0, 2).join("、")}</div> : null}
+            {codes.length ? <div className="muted small mono">兑换码：{codes.join("、")}</div> : null}
+            {row.deals.length > 1 ? (
+              <div className="muted small">另有 {row.deals.length - 1} 条活动</div>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <div className="muted small">{benefit?.tagline || "—"}</div>
+            {benefit ? (
+              <div className="muted small">
+                免费 {benefit.freeModels} 模型 · 上下文 {contextText(benefit.maxContext)}
+              </div>
+            ) : null}
+          </>
+        )}
+      </td>
+      <td className="small">{best ? obtainLabel(best.obtain) : "免费"}</td>
+      <td className="small">
+        {best ? (
+          <>
+            <span className={`badge ${tier === "high" ? "running" : tier === "mid" ? "starting" : "stopped"}`}>
+              {best.isFreebie ? `真福利 ${best.score ?? 0}` : `非福利 ${best.score ?? 0}`}
+            </span>
+            <div className="muted small" title={best.reason}>
+              {categoryLabel(best.category)} · {best.reason}
+            </div>
+          </>
+        ) : (
+          <span className="badge stopped">provider 级</span>
+        )}
+      </td>
+      <td className="small">
+        {best
+          ? freshnessLabel({
+              isExpired: best.isExpired,
+              isStale: best.isStale,
+              ageDays: best.ageDays,
+              endsAt: best.endsAt,
+            })
+          : "常青"}
+      </td>
+      <td className="small">
+        {best?.worth != null ? `≈ ${best.worth}` : best?.yuan != null ? `≈ ¥${best.yuan}` : "—"}
+      </td>
+      <td>
+        {benefit?.poolStatus === "connected" ? (
+          benefit.probeStatus === "ok" ? (
+            <span className="badge running">已接入 · 已验证</span>
+          ) : benefit.probeStatus === "failed" ? (
+            <span className="badge stopped" title={benefit.probeError}>
+              验证失败
+            </span>
+          ) : (
+            <span className="badge running">已接入 · 待验证</span>
+          )
+        ) : benefit?.poolStatus === "partial" ? (
+          <span className="badge stopped">待补模型</span>
+        ) : inPool ? (
+          <span className="badge running">池内 {row.deals.find((deal) => deal.inPool)?.accountCount ?? 0}</span>
+        ) : onboardable ? (
+          <span className="badge stopped">可接入</span>
+        ) : (
+          <span className="muted small">—</span>
+        )}
+      </td>
+      <td>
+        <div className="stack">
+          {onboardable && !inPool ? (
+            <button className="secondary small" disabled={working !== null} onClick={() => onConnect(row)}>
+              {working === row.deals.find((deal) => deal.providerId)?.providerId ? "发起中…" : "一键接入"}
+            </button>
+          ) : null}
+          {benefit ? (
+            <form
+              className="row"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void onConnectBenefit(row);
+              }}
+            >
+              <input
+                type="password"
+                placeholder={benefit.poolStatus === "missing" ? "粘贴 API Key" : "新密钥（可选）"}
+                value={keys[benefit.slug] || ""}
+                onChange={(event) => setKeys((prev) => ({ ...prev, [benefit.slug]: event.target.value }))}
+              />
+              <button type="submit" disabled={connecting === benefit.slug || !(keys[benefit.slug] || "").trim()}>
+                {connecting === benefit.slug ? "提交中…" : benefit.poolStatus === "missing" ? "接入" : "更新"}
+              </button>
+            </form>
+          ) : null}
+          {benefit?.poolStatus === "partial" ? (
+            <button
+              className="secondary small"
+              disabled={connecting === benefit.slug}
+              onClick={() => void onRefreshModels(row)}
+            >
+              {connecting === benefit.slug ? "拉取中…" : "拉取模型"}
+            </button>
+          ) : benefit?.poolStatus === "connected" ? (
+            <button
+              className="secondary small"
+              disabled={connecting === benefit.slug}
+              onClick={() => void onProbe(row)}
+            >
+              {connecting === benefit.slug ? "验证中…" : "验证"}
+            </button>
+          ) : null}
+          {benefit ? (
+            <button className="link small" onClick={() => void onDismiss(row)}>
+              清掉
+            </button>
+          ) : null}
+        </div>
+      </td>
+      <td className="small">
+        {primaryUrl ? (
+          <a href={primaryUrl} target="_blank" rel="noreferrer">
+            原文
+          </a>
+        ) : (
+          "—"
+        )}
+        {benefit?.apiKeyUrl ? (
+          <>
+            {" "}
+            <a href={benefit.apiKeyUrl} target="_blank" rel="noreferrer">
+              密钥
+            </a>
+          </>
+        ) : null}
+      </td>
+    </tr>
   );
 }
