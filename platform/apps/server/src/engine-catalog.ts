@@ -61,3 +61,35 @@ export function orderCandidates(
 export function shouldFailover(status: number): boolean {
   return status === 404 || status === 429 || status >= 500;
 }
+
+/**
+ * Session-scoped quota refusals: `session_turn_limit_exceeded` and friends.
+ *
+ * These arrive as HTTP 400, which the rule above deliberately never fails
+ * over — a malformed request really does fail the same way everywhere. A turn
+ * cap is different: it is a property of *this conversation on this account*,
+ * so another account serving the identical payload succeeds. Treating it as an
+ * ordinary 4xx is what made a long session die mid-task with no recourse.
+ */
+export function isSessionTurnLimit(code: string | undefined): boolean {
+  if (!code) return false;
+  const key = code.toLowerCase();
+  return key.includes("turn_limit") || key.includes("session_limit");
+}
+
+/**
+ * Engines that strip the provider code still name the cap in the message
+ * (Magpie's chat-completions wrapper sends `code: null` on the session-mapped
+ * slow path, with the refusal text verbatim). These phrasings are the upstream's
+ * own turn-cap template, so they cannot fire on ordinary 400s.
+ *
+ * Two shapes live here, both payload-scoped on this home (2026-11-25): the
+ * retired 20-user-turn cap said 「已满 N 轮对话」, and the live 100-model-turn cap
+ * says 「模型已回复 N 轮」 / "N model turns" with a /compact suggestion. In the
+ * payload the model's replies are assistant items, so shrinking the replayed
+ * history fixes both — the trim counts user anchors only.
+ */
+export function isTurnLimitMessage(message: string | undefined): boolean {
+  if (!message) return false;
+  return /已满\s*\d+\s*轮|已回复\s*\d+\s*轮|has reached\s+\d+\s+(?:model\s+)?turns|start a new session|run \/compact/i.test(message);
+}

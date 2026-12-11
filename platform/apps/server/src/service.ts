@@ -26,6 +26,8 @@ import { getQuworkClientVersion, getQuworkDeviceInfo } from "./quwork-local.js";
 import { VibeClient } from "./vibe.js";
 import { MaiaAuthManager } from "./maia-auth.js";
 import { BiviaClient } from "./bivia.js";
+import { DumateBridge } from "./dumate.js";
+import { PenguinBridge } from "./penguin.js";
 import { HordeImages } from "./image-horde.js";
 import { HexideImages } from "./image-hexide.js";
 import { SnowCheckinManaged } from "./snow-checkin-managed.js";
@@ -107,6 +109,8 @@ export class PlatformService {
   readonly quworkApi: QuworkApi;
   readonly quworkManaged: QuworkManagedManager;
   readonly snowCheckinManaged: SnowCheckinManaged;
+  readonly dumateBridge: DumateBridge;
+  readonly penguinBridge: PenguinBridge;
   private started = false;
   private debugPruneTimer: NodeJS.Timeout | null = null;
   private benefitsTimer: NodeJS.Timeout | null = null;
@@ -199,6 +203,8 @@ export class PlatformService {
       onTerminal: (job) => store.recordGatewayRequest({ ...job, engine: "direct", stream: false }),
     });
     this.hexideImages = new HexideImages({ store, secrets: secretBox, dataDir: config.dataDir });
+    this.dumateBridge = new DumateBridge(store, secretBox, adapters.magpie, `http://127.0.0.1:${config.port}/gw/dumate/v1`);
+    this.penguinBridge = new PenguinBridge(store, secretBox, adapters.magpie, `http://127.0.0.1:${config.port}/gw/penguin/v1`);
     this.engineKeys = engineKeys;
     this.sessionSecret = sessionSecret;
     this.aggregator = new Aggregator(store, [adapters.magpie, adapters.agent2api], logger);
@@ -956,6 +962,21 @@ export class PlatformService {
     const lagging = managedOnly
       ? mappedAccountModels(this.store).filter((item) => !listed.has(item.model.toLowerCase()))
       : [];
+    // MAIA 是平台自建的会话通道，账号靠登录后注册进内存。一个会话都没有时，
+    // 这 22 个 maia/* 只会出现在目录里却必然报「无 MAIA 账号」，不要列。
+    const maiaModels: EngineModel[] =
+      this.maiaSessions.list().length > 0
+        ? MAIA_MODELS.map((model) => ({
+            id: `maia/${model.id}`,
+            name: model.name,
+            ownedBy: "maia",
+            supportsReasoning: model.thinking || undefined,
+            reasoningLevels: model.thinking ? ["low", "standard", "high", "maximum"] : undefined,
+            kind: "chat",
+            inputModalities: ["text"],
+            outputModalities: ["text"],
+          }))
+        : [];
     return [
       ...published,
       // Built-in aliases are gateway capabilities, not upstream releases. Do
@@ -986,16 +1007,7 @@ export class PlatformService {
       ...(managedOnly
         ? []
         : [
-            ...MAIA_MODELS.map((model) => ({
-              id: `maia/${model.id}`,
-              name: model.name,
-              ownedBy: "maia",
-              supportsReasoning: model.thinking || undefined,
-              reasoningLevels: model.thinking ? ["low", "standard", "high", "maximum"] : undefined,
-              kind: "chat",
-              inputModalities: ["text"],
-              outputModalities: ["text"],
-            })),
+            ...maiaModels,
             ...(this.vibeClient?.models() ?? []),
             ...this.hordeImages.models(),
             ...this.hexideImages.models(),

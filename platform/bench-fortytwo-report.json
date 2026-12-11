@@ -1,0 +1,74 @@
+{
+  "measuredAt": "2026-12-04T14:45:12.281Z",
+  "upstream": "https://api.fortytwo.network/v1",
+  "maxTokens": 200,
+  "prompt": "用三句话介绍一下杭州。",
+  "summary": {
+    "model": "deepseek/deepseek-v4.1-flash-1017:free",
+    "runs": 5,
+    "ok": 5,
+    "fail": 0,
+    "stalled": 0,
+    "ttftMedianMs": 8312,
+    "ttftMinMs": 5041,
+    "ttftMaxMs": 18377,
+    "totalMedianMs": 9938,
+    "totalMinMs": 6213,
+    "tokPerSecMedian": 68.26568265682657,
+    "tokPerSecEstimated": 122.87822878228783,
+    "completionTokensAvg": 0,
+    "errors": []
+  },
+  "samples": [
+    {
+      "ok": true,
+      "totalMs": 20465,
+      "ttftMs": 18377,
+      "promptTokens": 0,
+      "completionTokens": 0,
+      "contentChars": 112,
+      "reasoningChars": 0,
+      "stalled": false
+    },
+    {
+      "ok": true,
+      "totalMs": 9938,
+      "ttftMs": 8312,
+      "promptTokens": 0,
+      "completionTokens": 0,
+      "contentChars": 111,
+      "reasoningChars": 0,
+      "stalled": false
+    },
+    {
+      "ok": true,
+      "totalMs": 13179,
+      "ttftMs": 11293,
+      "promptTokens": 0,
+      "completionTokens": 0,
+      "contentChars": 103,
+      "reasoningChars": 0,
+      "stalled": false
+    },
+    {
+      "ok": true,
+      "totalMs": 6213,
+      "ttftMs": 5041,
+      "promptTokens": 0,
+      "completionTokens": 0,
+      "contentChars": 101,
+      "reasoningChars": 0,
+      "stalled": false
+    },
+    {
+      "ok": true,
+      "totalMs": 8168,
+      "ttftMs": 7153,
+      "promptTokens": 0,
+      "completionTokens": 0,
+      "contentChars": 108,
+      "reasoningChars": 0,
+      "stalled": false
+    }
+  ]
+}

@@ -3051,6 +3051,46 @@ test("星驰工具流安全缓冲截止：硬缩窗重放后成功，不把 300s
   }
 });
 
+test("星驰流上游超时：请求没有派生会话键也会缩窗重放一次", { timeout: 10_000 }, async () => {
+  clearTurnCapWitness();
+  clearStreamUnstable();
+  clearRotationState();
+  const model = "xingchi/gpt-6.1-sol";
+  markStreamUnstable(`magpie/${model}`);
+  const timeoutFrame = 'data: {"error":{"message":"Upstream response stream timed out"}}\n\n';
+  const success = 'data: {"choices":[{"delta":{"content":"completed"},"finish_reason":null}]}\n\n'
+    + 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
+  const engine = await fakeEngine((_session, index) => ({
+    status: 200,
+    contentType: "text/event-stream",
+    body: index === 0 ? timeoutFrame : success,
+  }));
+  const { service, calls } = makeService({ magpieBase: engine.url, candidates: [{ engine: "magpie", model }], route: { engine: "magpie", model, ruleId: null } });
+  const server = await hub(service);
+  const messages: Array<Record<string, unknown>> = [{ role: "assistant", content: "prior answer" }];
+  for (let i = 0; i < 8; i++) {
+    messages.push({ role: "user", content: `第 ${i} 轮小问题` });
+    messages.push({ role: "assistant", content: "ok" });
+  }
+  try {
+    const response = await post(server.url, { model: `magpie/${model}`, stream: true, messages });
+    assert.equal(response.status, 200, response.text);
+    assert.match(response.text, /completed/);
+    assert.doesNotMatch(response.text, /upstream_stream_error|timed out/);
+    assert.equal(engine.payloads.length, 2, "无派生会话键时只缩窗重放一次，不轮换账号");
+    assert.deepEqual(engine.sessionIds, ["", ""], "不伪造上游会话头");
+    const firstMsgs = (engine.payloads[0]?.messages ?? []) as unknown[];
+    const secondMsgs = (engine.payloads[1]?.messages ?? []) as unknown[];
+    assert.ok(secondMsgs.length < firstMsgs.length, `重放窗口没有变小：${firstMsgs.length} → ${secondMsgs.length}`);
+    assert.deepEqual(calls.map((call) => call.status), [200]);
+  } finally {
+    await server.close();
+    await engine.close();
+    clearStreamUnstable();
+    clearRotationState();
+  }
+});
+
 test("星驰工具流缓冲截止且无内容可缩：换一把 key 重试，而不是直接报错", { timeout: 10_000 }, async (t) => {
   clearTurnCapWitness();
   clearStreamUnstable();

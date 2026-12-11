@@ -7,6 +7,9 @@ import fastifyWebsocket from "@fastify/websocket";
 import { CCodeManager } from "./ccode.js";
 import { createCCodeRuntime } from "./ccode-runtime.js";
 import { registerCCodeRoutes } from "./ccode-routes.js";
+import { AcpHost } from "./acp-host.js";
+import { createAcpLauncher } from "./acp-launch.js";
+import { registerAcpRoutes } from "./acp-routes.js";
 import { authenticateAdmin, bearerToken, SESSION_COOKIE } from "./auth.js";
 import { createWebLoginBrowser } from "./web-login-browser.js";
 import { createWebLoginEngine } from "./web-login-engine.js";
@@ -19,6 +22,8 @@ import { handleMaiaGateway } from "./maia-gateway.js";
 import { handleVoiceGateway } from "./voice-gateway.js";
 import { handleVibeGateway } from "./vibe-gateway.js";
 import { handleBiviaGateway } from "./bivia-gateway.js";
+import { handleDumateGateway } from "./dumate-gateway.js";
+import { handlePenguinGateway } from "./penguin-gateway.js";
 import { handleHordeGateway } from "./image-horde-gateway.js";
 import { createLeakCheckRoutes } from "./leak-check-routes.js";
 import { LeakCheck } from "./leak-check.js";
@@ -117,6 +122,8 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env): Promise
     // 语音模型由控制面直连上游（Rime），不经引擎；非语音模型返回 false 后
     // 照旧走引擎转发，旧路径行为不变。
     if (await handleVoiceGateway(request, reply, service)) return;
+    if (await handleDumateGateway(request, reply, service)) return;
+    if (await handlePenguinGateway(request, reply, service)) return;
     if (await handleBiviaGateway(request, reply, service)) return;
     if (await handleHordeGateway(request, reply, service)) return;
     if (await handleVibeGateway(request, reply, service)) return;
@@ -126,18 +133,40 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env): Promise
 
   await app.register(fastifyWebsocket, { options: { maxPayload: 32 * 1024, perMessageDeflate: false } });
   const ccode = new CCodeManager(createCCodeRuntime(service));
+  // 托管 CLI / ACP 会话的 owner 派生规则：管理员 Token 或登录 Cookie 各成一路，
+  // 换凭证即换 owner，旧会话不会被新凭证接管。
+  const ownerOf = (request: FastifyRequest): string | null => {
+    const principal = authenticateAdmin(request, service);
+    if (!principal) return null;
+    const cookie = request.headers.cookie?.split(";").map((part) => part.trim())
+      .find((part) => part.startsWith(`${SESSION_COOKIE}=`))?.slice(SESSION_COOKIE.length + 1);
+    const credential = principal.via === "token" ? bearerToken(request) : cookie;
+    if (!credential) return null;
+    return createHmac("sha256", service.sessionSecret).update(`${principal.via}:${principal.id}:${credential}`).digest("hex");
+  };
   registerCCodeRoutes(app, {
     manager: ccode,
     publicOrigin: env.CODING_HUB_PUBLIC_ORIGIN,
-    authorize(request) {
-      const principal = authenticateAdmin(request, service);
-      if (!principal) return null;
-      const cookie = request.headers.cookie?.split(";").map((part) => part.trim())
-        .find((part) => part.startsWith(`${SESSION_COOKIE}=`))?.slice(SESSION_COOKIE.length + 1);
-      const credential = principal.via === "token" ? bearerToken(request) : cookie;
-      if (!credential) return null;
-      return createHmac("sha256", service.sessionSecret).update(`${principal.via}:${principal.id}:${credential}`).digest("hex");
+    authorize: ownerOf,
+  });
+  // ACP Host：托管 Nuwax 自带的 ACP Agent（stdio JSON-RPC），模型走 Nuwax 模型代理。
+  // 未完成 OAuth 授权时 /api/acp/status 会返回未配置原因，不影响其它功能。
+  const acpLauncher = createAcpLauncher(env, config.dataDir);
+  const acp = new AcpHost({
+    launch: (owner, input) => acpLauncher.launch(owner, input),
+    workspaceRoot: join(config.dataDir, "acp-workspace"),
+    authMethodId: env.PLATFORM_ACP_AUTH_METHOD?.trim() || undefined,
+    idleMinutes: Number(env.PLATFORM_ACP_IDLE_MINUTES ?? 30) || 30,
+    maxSessionsPerOwner: Number(env.PLATFORM_ACP_MAX_SESSIONS ?? 4) || 4,
+    logger: {
+      info: (channel, message) => service.logger.info(channel, message),
+      warn: (channel, message) => service.logger.warn(channel, message),
     },
+  });
+  registerAcpRoutes(app, {
+    host: acp,
+    publicOrigin: env.CODING_HUB_PUBLIC_ORIGIN,
+    authorize: ownerOf,
   });
   registerControlRoutes(app, service);
   // 手机扫码登录：桌面版与可信局域网的「免 Token 登录」入口。
@@ -199,6 +228,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env): Promise
       // Cancel CLI work before Fastify waits for in-flight requests to drain.
       service.vibeClient?.close();
       ccode.close();
+      await acp.close();
       await app.close();
       await service.stop();
     },

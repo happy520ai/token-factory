@@ -1,0 +1,43 @@
+{
+  "measuredAt": "2026-12-04T14:41:53.723Z",
+  "upstream": "https://api.fortytwo.network/v1",
+  "maxTokens": 200,
+  "prompt": "用三句话介绍一下杭州。",
+  "summary": {
+    "model": "deepseek/deepseek-v4.1-flash-1017:free",
+    "runs": 2,
+    "ok": 2,
+    "fail": 0,
+    "stalled": 0,
+    "ttftMedianMs": 11220.5,
+    "ttftMinMs": 8606,
+    "ttftMaxMs": 13835,
+    "totalMedianMs": 11831.5,
+    "totalMinMs": 9094,
+    "tokPerSecMedian": null,
+    "completionTokensAvg": 0,
+    "errors": []
+  },
+  "samples": [
+    {
+      "ok": true,
+      "totalMs": 14569,
+      "ttftMs": 13835,
+      "promptTokens": 0,
+      "completionTokens": 0,
+      "contentChars": 106,
+      "reasoningChars": 0,
+      "stalled": false
+    },
+    {
+      "ok": true,
+      "totalMs": 9094,
+      "ttftMs": 8606,
+      "promptTokens": 0,
+      "completionTokens": 0,
+      "contentChars": 103,
+      "reasoningChars": 0,
+      "stalled": false
+    }
+  ]
+}

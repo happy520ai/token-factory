@@ -17,6 +17,8 @@ import { getQuworkCaptchaConfig, getQuworkCaptchaSdk } from "./quwork-local.js";
 import { rawBody } from "./gateway.js";
 import { maskKey, rimeVoiceCatalog, testVoiceKey, VOICE_PROTOCOLS } from "./voice.js";
 import { registerBiviaControlRoutes } from "./bivia-routes.js";
+import { registerDumateRoutes } from "./dumate-routes.js";
+import { registerPenguinRoutes } from "./penguin-routes.js";
 import type { PlatformService } from "./service.js";
 import { RoutingPreferenceError } from "./routing-policy.js";
 import { registerWorkboardRoutes } from "./workboard.js";
@@ -100,6 +102,8 @@ export function requireAdmin(service: PlatformService) {
 /** Routes that require an authenticated admin; everything below is admin-only. */
 export function registerControlRoutes(app: FastifyInstance, service: PlatformService): void {
   registerBiviaControlRoutes(app, service);
+  registerDumateRoutes(app, service);
+  registerPenguinRoutes(app, service);
   registerWorkboardRoutes(app, service);
   registerWorkboardModelRoutes(app, service);
   registerAccountModelRoutes(app, service);

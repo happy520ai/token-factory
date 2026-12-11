@@ -521,7 +521,7 @@ test("降级：账号清单读取失败时写 notes，看板仍然可用", async
       query(),
     );
     assert.equal(snapshot.summary.requests, 1);
-    assert.ok(snapshot.notes.some((note) => note.includes("账号清单读取失败")));
+    assert.ok(snapshot.notes.some((note) => note.includes("账号清单读取失败") && note.includes("调度网炸了")));
   });
 });
 
@@ -956,6 +956,55 @@ test("实时：来源异常时写 notes，不影响其它数据", async () => {
 
 // ── 供给关系 ────────────────────────────────────────────────────────────────
 
+test("调度网慢算时优先返回旧快照，不等待后台刷新", async () => {
+  const stale = emptyMesh();
+  stale.accounts = [meshAccount("cached-account") as never];
+  let resolveRefresh!: (value: MeshSnapshot) => void;
+  const pending = new Promise<MeshSnapshot>((resolve) => { resolveRefresh = resolve; });
+  const snapshot = await buildWorkBoardSnapshot(
+    deps({ mesh: () => pending, meshStale: () => stale }),
+    query({ status: "active" }),
+  );
+  assert.equal(snapshot.summary.accounts, 1);
+  assert.equal(snapshot.accounts[0]!.id, "cached-account");
+  assert.deepEqual(snapshot.requests.items, []);
+  resolveRefresh(emptyMesh());
+});
+
+test("调度网冷算超时后后台拒绝已被接住", async () => {
+  let onUnhandled!: (reason: unknown) => void;
+  const processError = new Promise<unknown>((resolve) => {
+    onUnhandled = resolve;
+    process.on("unhandledRejection", onUnhandled);
+  });
+  const snapshot = await buildWorkBoardSnapshot(
+    deps({
+      mesh: () => new Promise<MeshSnapshot>((_resolve, reject) => {
+        setTimeout(() => reject(new Error("late mesh failure")), 800);
+      }),
+    }),
+    query({ status: "active" }),
+  );
+  assert.ok(snapshot.notes.some((note) => note.includes("仍在后台刷新")));
+  const unhandled = await Promise.race([
+    processError,
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 1_000)),
+  ]);
+  process.off("unhandledRejection", onUnhandled);
+  assert.equal(unhandled, null, `后台 mesh rejection 未被处理：${String(unhandled)}`);
+});
+
+test("调度网首次冷算超时有上界并降级返回", async () => {
+  const started = Date.now();
+  const snapshot = await buildWorkBoardSnapshot(
+    deps({ mesh: () => new Promise<MeshSnapshot>(() => undefined) }),
+    query({ status: "active" }),
+  );
+  assert.ok(Date.now() - started < 2_000, `冷调度网等待超出上界：${Date.now() - started}ms`);
+  assert.equal(snapshot.summary.accounts, 0);
+  assert.ok(snapshot.notes.some((note) => note.includes("仍在后台刷新")));
+});
+
 test("供给：账号×模型关系带上 enabled/blocked/state 与统计量", async () => {
   await withTempDir(async (dir) => {
     const a2a = makeAgent2ApiDb(dir, [
@@ -1169,6 +1218,33 @@ test("账号最近使用：Agent2API 取全历史非 test 行的 MAX(ts)，不�
     // summary 的既有口径不回归。
     assert.equal(snapshot.summary.accounts, 2);
     assert.equal(snapshot.summary.trafficAccounts, 1, "只有 acct-new 在 24h 窗口内跑过");
+  });
+});
+
+test("账号最近使用：全历史聚合在 TTL 内复用，过期后刷新", async () => {
+  await withTempDir(async (dir) => {
+    const a2a = makeAgent2ApiDb(dir, [
+      { ts: NOW - 10_000, accountId: "acct-1", status: 200 },
+    ]);
+    const mesh = emptyMesh();
+    mesh.accounts = [meshAccount("acct-1") as never];
+    let now = NOW;
+    const baseDeps = deps({ agent2apiDbPath: a2a, mesh: async () => mesh, now: () => now });
+    const first = await buildWorkBoardSnapshot(baseDeps, query());
+    assert.equal(first.accounts[0]!.lastUsedAt, NOW - 10_000);
+
+    const db = new DatabaseSync(a2a);
+    db.prepare("INSERT INTO requests (id, ts, model, account_id, account_name, status, duration_ms, first_response_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .run("newer-request", NOW - 100, "glm-5.3", "acct-1", "账号一", 200, 900, 100);
+    db.close();
+
+    now += 1_000;
+    const cached = await buildWorkBoardSnapshot(baseDeps, query());
+    assert.equal(cached.accounts[0]!.lastUsedAt, NOW - 10_000, "TTL 内保持已缓存的全历史结果");
+
+    now += 5 * 60_000 + 1;
+    const refreshed = await buildWorkBoardSnapshot(baseDeps, query());
+    assert.equal(refreshed.accounts[0]!.lastUsedAt, NOW - 100, "5 分钟 TTL 过期后重新读取数据库");
   });
 });
 

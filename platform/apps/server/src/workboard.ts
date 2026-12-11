@@ -73,6 +73,19 @@ export const WORKBOARD_MAX_OFFSET = 10_000;
 export const WORKBOARD_MAX_SUPPLIES = 500;
 /** 错误摘要最大长度。 */
 const ERROR_MAX_LENGTH = 240;
+/** 全历史 last-used 聚合每 5 分钟刷新，避免看板轮询反复扫描大表。 */
+const LAST_USED_CACHE_TTL_MS = 5 * 60_000;
+const LAST_USED_CACHE_LIMIT = 8;
+/** 调度网冷计算会串并行查询许多模型队列，首次等待必须有上界。 */
+const WORKBOARD_MESH_WAIT_MS = 750;
+
+type LastUsedIndex = Map<string, { lastTs: number | null }>;
+interface LastUsedCacheEntry {
+  at: number;
+  value: LastUsedIndex;
+}
+const agent2ApiLastUsedCache = new Map<string, LastUsedCacheEntry>();
+const gatewayLastUsedCache = new Map<string, LastUsedCacheEntry>();
 
 const WINDOWS: readonly (1 | 24 | 168)[] = [1, 24, 168];
 const HISTORY_GRAINS: readonly WorkBoardHistoryGrain[] = ["hour", "day", "week", "month", "year"];
@@ -313,10 +326,36 @@ export interface WorkBoardDeps {
   platformDbPath: string | null;
   /** 账号清单 + 候选队列（通常来自调度网缓存）。 */
   mesh: () => Promise<MeshSnapshot>;
+  /** 可立即返回最近一次计算结果；供慢刷新时 stale-while-revalidate。 */
+  meshStale?: () => MeshSnapshot | null;
   /** 实时请求（网关层）。 */
   live: () => WorkBoardRequest[];
   /** 时钟，便于测试固定时间。 */
   now?: () => number;
+}
+
+async function meshWithin(
+  load: () => Promise<MeshSnapshot>,
+  stale: (() => MeshSnapshot | null) | undefined,
+  waitMs: number,
+  now: number,
+): Promise<{ snapshot: MeshSnapshot | null; staleAgeMs: number | null }> {
+  const current = stale?.() ?? null;
+  const pending: Promise<{ snapshot: MeshSnapshot | null; error: Error | null }> = load().then(
+    (snapshot) => ({ snapshot, error: null }),
+    (error: unknown) => ({ snapshot: null, error: error instanceof Error ? error : new Error(String(error)) }),
+  );
+  if (current) {
+    return { snapshot: current, staleAgeMs: Math.max(0, now - current.generatedAt) };
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), waitMs);
+  });
+  const result = await Promise.race([pending, timeout]).finally(() => clearTimeout(timer));
+  if (!result) return { snapshot: null, staleAgeMs: null };
+  if (result.error) throw result.error;
+  return { snapshot: result.snapshot, staleAgeMs: null };
 }
 
 interface Row {
@@ -836,16 +875,40 @@ function readGatewayProviderLastUsed(
  * - 只有 Magpie provider 记录 → gateway；
  * - 两边都没有 → lastUsedAt=null、lastUsedSource=null（不伪造天数）。
  */
+function cachedLastUsed(
+  cache: Map<string, LastUsedCacheEntry>,
+  path: string | null,
+  read: () => LastUsedIndex,
+  now: number,
+): LastUsedIndex {
+  if (!path) return new Map();
+  const current = cache.get(path);
+  if (current && now - current.at < LAST_USED_CACHE_TTL_MS) {
+    // Refresh insertion order for bounded LRU eviction.
+    cache.delete(path);
+    cache.set(path, current);
+    return current.value;
+  }
+  const value = read();
+  cache.delete(path);
+  cache.set(path, { at: now, value });
+  while (cache.size > LAST_USED_CACHE_LIMIT) cache.delete(cache.keys().next().value!);
+  return value;
+}
+
 function buildLastUsedFacts(
   accounts: MeshAccountRow[],
   a2aDb: DatabaseSync | null,
   gwDb: DatabaseSync | null,
+  a2aPath: string | null,
+  gwPath: string | null,
   notes: string[],
+  now: number,
 ): Map<string, { lastUsedAt: number | null; lastUsedSource: WorkBoardLastUsedSource | null }> {
   const a2aByAccount =
     a2aDb
       ? safeRead(
-          () => readAgent2ApiLastUsed(a2aDb as DatabaseSync),
+          () => cachedLastUsed(agent2ApiLastUsedCache, a2aPath, () => readAgent2ApiLastUsed(a2aDb as DatabaseSync), now),
           "账号最近使用（Agent2API 明细）读取失败",
           notes,
           new Map<string, { lastTs: number | null }>(),
@@ -854,7 +917,7 @@ function buildLastUsedFacts(
   const gatewayByProvider =
     gwDb
       ? safeRead(
-          () => readGatewayProviderLastUsed(gwDb as DatabaseSync),
+          () => cachedLastUsed(gatewayLastUsedCache, gwPath, () => readGatewayProviderLastUsed(gwDb as DatabaseSync), now),
           "账号最近使用（平台网关）读取失败",
           notes,
           new Map<string, { lastTs: number | null }>(),
@@ -1082,7 +1145,13 @@ export async function buildWorkBoardSnapshot(
     // ── 账号清单（复用调度网缓存，不重新刷所有队列）──
     let meshSnapshot: MeshSnapshot | null = null;
     try {
-      meshSnapshot = await deps.mesh();
+      const meshResult = await meshWithin(deps.mesh, deps.meshStale, WORKBOARD_MESH_WAIT_MS, now);
+      meshSnapshot = meshResult.snapshot;
+      if (meshResult.staleAgeMs !== null && meshResult.staleAgeMs > 0) {
+        notes.push(`账号状态使用 ${Math.floor(meshResult.staleAgeMs / 1000)} 秒前的调度网快照，后台正在刷新`);
+      } else if (!meshSnapshot) {
+        notes.push("调度网快照仍在后台刷新；当前看板暂缺账号状态与候选队列，请稍后刷新");
+      }
     } catch (error) {
       notes.push(`账号清单读取失败，账号状态与候选队列缺失：${(error as Error).message}`);
     }
@@ -1295,14 +1364,22 @@ export async function buildWorkBoardSnapshot(
       "账号总数取调度网账号表（含窗口内零流量与停用账号）；能供模型但窗口内没跑量的账号不会出现在供给矩阵里，其数量见 trafficAccounts",
     );
     notes.push(
-      "账号 lastUsedAt 是绝对最近使用时间：Agent2API 取本地明细全历史非探测行的 MAX(ts)，Magpie 取网关 engine='magpie' 的 provider MAX(ts)；不受统计窗口限制，lastUsedSource 标注证据来源，无记录为 null",
+      `账号 lastUsedAt 是绝对最近使用时间：Agent2API 取本地明细全历史非探测行的 MAX(ts)，Magpie 取网关 engine='magpie' 的 provider MAX(ts)；结果缓存 ${LAST_USED_CACHE_TTL_MS / 1000} 秒，不受统计窗口限制，lastUsedSource 标注证据来源，无记录为 null`,
     );
 
     const accounts = query.accountId
       ? facts.accounts.filter((account) => account.id === query.accountId)
       : facts.accounts;
     // 拷贝账号行，补绝对最近使用事实；不改动 mesh 缓存里的原对象。
-    const lastUsedFacts = buildLastUsedFacts(accounts, a2aDb, gwDb, notes);
+    const lastUsedFacts = buildLastUsedFacts(
+      accounts,
+      a2aDb,
+      gwDb,
+      deps.agent2apiDbPath,
+      deps.platformDbPath,
+      notes,
+      now,
+    );
     const accountRows: WorkBoardAccountRow[] = accounts.map((account) => {
       const fact = lastUsedFacts.get(account.id) ?? { lastUsedAt: null, lastUsedSource: null };
       return {
@@ -1407,6 +1484,7 @@ export function createWorkBoardDeps(service: PlatformService): WorkBoardDeps {
     agent2apiDbPath: join(dataDir, "engines", "agent2api", "agent2api.db"),
     platformDbPath: join(dataDir, "platform.db"),
     mesh: async () => service.mesh.snapshot(false),
+    meshStale: () => service.mesh.stale(),
     live: () => liveGatewayRequests(service) as WorkBoardRequest[],
   };
 }

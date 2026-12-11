@@ -2342,7 +2342,7 @@ async function forwardGatewayRequest(
       // out", ~3 min). A much smaller replay finishes inside that window, so
       // retry once with a tighter budget on a fresh conversation — the only
       // lever left when the answer itself is what takes too long.
-      if (timedOut && !hardTrimmed && candidateParsed && rotationKey && rotationsLeft > 0) {
+      if (timedOut && !hardTrimmed && candidateParsed && rotationsLeft > 0) {
         const smaller = trimSessionBody(candidateParsed, 6, 30, 48 * 1024);
         if (smaller) {
           hardTrimmed = true;
@@ -2350,7 +2350,7 @@ async function forwardGatewayRequest(
           candidateBody = Buffer.from(JSON.stringify(smaller));
           trimmedOnce = true;
           rotationsLeft -= 1;
-          bumpRotation(rotationKey);
+          if (rotationKey) bumpRotation(rotationKey);
           attempts.push(`${candidate.engine}/${candidate.model}: upstream timeout — replaying a much smaller window`);
           service.logger.warn(
             "gateway",
