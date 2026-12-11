@@ -25,6 +25,22 @@ _share/
 .env.*
 *token*.txt
 
+# ── 本地研究 / 审计证据 / 临时产物（不进仓库） ────────
+# ANO 本地账本与缓存（cache 1.1G + ledger 230M，仅本机有效）
+.ano/
+# 渗透审计证据、抓取结果与站点凭据笔记（含真实 token）
+external/
+# 一次性研究页与抓取产物
+.research-*/
+# 临时脚本与调试目录（platform/.tmp-*.mjs 等）
+.tmp-*
+/tmp/
+/platform/tmp/
+/platform/runtime/
+/headers.txt
+# 实测结果 / 托管归属报表（含账号敏感数据）
+*.xlsx
+
 # ── 操作系统噪音 ──────────────────────────────────────
 .DS_Store
 Thumbs.db
