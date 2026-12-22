@@ -43,6 +43,8 @@ function fromAihot(deal: AihotDeal): FeedRow {
     kind: deal.kind,
     baseUrl: "",
     apiKeyUrl: "",
+    worth: null,
+    code: "",
   };
 }
 
@@ -89,6 +91,8 @@ const freellmSource: DealSource = {
           kind: "free",
           baseUrl: String(item.base_url ?? ""),
           apiKeyUrl: String(item.api_key_url ?? ""),
+          worth: null,
+          code: "",
         };
       })
       .filter((row) => row.provider);
@@ -135,6 +139,8 @@ const aihotNewsSource: DealSource = {
           kind: "news",
           baseUrl: registry?.baseUrl ?? "",
           apiKeyUrl: registry?.apiKeyUrl ?? "",
+          worth: null,
+          code: "",
         };
       });
   },

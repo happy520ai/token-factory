@@ -120,6 +120,8 @@ const freetokenSource: DealSource = {
           kind: "free",
           baseUrl: "",
           apiKeyUrl: source.url || platform.url,
+          worth: null,
+          code: "",
         };
       })
       .filter((row): row is FeedRow => Boolean(row));
@@ -162,6 +164,8 @@ const aiWelfareSource: DealSource = {
           kind: "free",
           baseUrl: registry?.baseUrl ?? "",
           apiKeyUrl: registry?.apiKeyUrl ?? "",
+          worth: null,
+          code: "",
         };
       })
       .filter((row): row is FeedRow => Boolean(row));

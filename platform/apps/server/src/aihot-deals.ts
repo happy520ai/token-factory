@@ -190,6 +190,9 @@ export interface DealItem {
   kind: string;
   baseUrl: string;
   apiKeyUrl: string;
+  worth: number | null;
+  code: string;
+  firstSeenAt: number;
   fetchedAt: number;
   // 以下来自 AIHOT 活动明细（provider 级源为空）
   validity: string;
@@ -256,6 +259,9 @@ export function decorateDealFeed(input: {
       kind: row.kind,
       baseUrl,
       apiKeyUrl,
+      worth: row.worth,
+      code: row.code,
+      firstSeenAt: row.firstSeenAt ?? row.fetchedAt,
       fetchedAt: row.fetchedAt,
       validity: aihot?.validity ?? "",
       face: aihot?.face ?? "",

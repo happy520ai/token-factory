@@ -1,5 +1,6 @@
 import type { Store } from "@coding-hub/core";
 import type { Agent2ApiAdapter } from "@coding-hub/engines";
+import { WEB_LOGIN_PROVIDERS } from "./web-login.js";
 
 /**
  * 账号接入的统一入口：把「想接的 provider」变成「池子里可调用的账号」。
@@ -15,7 +16,7 @@ import type { Agent2ApiAdapter } from "@coding-hub/engines";
 
 type Log = (level: "info" | "warn", message: string) => void;
 
-export type OnboardMode = "oauth" | "token" | "sms";
+export type OnboardMode = "oauth" | "token" | "sms" | "browser";
 
 export interface OnboardCapability {
   providerId: string;
@@ -93,6 +94,7 @@ const OAUTH_CAPABLE = new Set([
 const SMS_CAPABLE = new Set(["loomy"]);
 
 export function onboardModeFor(providerId: string): OnboardMode {
+  if (WEB_LOGIN_PROVIDERS.some((provider) => provider.id === providerId)) return "browser";
   if (SMS_CAPABLE.has(providerId)) return "sms";
   if (OAUTH_CAPABLE.has(providerId)) return "oauth";
   return "token";
@@ -124,6 +126,9 @@ export async function startOnboard(
   }
   if (mode === "sms") {
     return { mode, providerId, label: option.label, instructions: "输入手机号获取验证码，再填验证码完成登录" };
+  }
+  if (mode === "browser") {
+    return { mode, providerId, label: option.label, instructions: "请在网页内的隔离授权窗口完成登录，再点击完成授权；无需安装桌面版" };
   }
 
   try {
