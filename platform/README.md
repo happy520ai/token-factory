@@ -285,7 +285,7 @@ export ANTHROPIC_API_KEY=cp_xxx
 | `pool/<model>` | Agent2API | 前缀自动剥离，进入账号池 |
 | `magpie/<model>` | Magpie | 前缀自动剥离 |
 | `vibe/zai-glm-5-3-flash` | 官方 Vibe CLI | 可选文本直连适配器，不参加引擎接力 |
-| `smart-route` / `smart-route-fast` / `smart-route-strong` / `smart-route-auto` | 内置动态选型 | 请求模型精确为这些名字时在派发前实时选型，见「smart-route 内置动态选型」 |
+| `smart-route` | 内置动态选型 | 请求模型精确为此名称时，按请求画像选择内部档位并在派发前动态选型，见「smart-route 内置动态选型」 |
 | 显式规则匹配 | 规则指定引擎 | 控制台“模型路由”可增删 |
 | 其他 | 默认引擎（默认 magpie） | 可在控制台切换默认引擎 |
 
@@ -363,27 +363,25 @@ node --import tsx --test apps/server/test/vibe.test.ts
 兼容性从严：仅支持文本及函数 tools；图片/音频/文件输入、严格 JSON 输出、非函数工具与依赖 `previous_response_id` 等服务端会话状态的请求不自动换中转或模型。备用请求从原始历史构建，保留工具定义和其他参数，仅替换 `model`。
 
 时间与流式边界：
-- 账号、引擎、中转与备用模型共用最多 12 次出站尝试；开始后超过 150 秒不再启动新尝试，但不会中断已经正常进行的响应。备用尝试和 smart-route 等待上游响应头最多 45 秒（`PLATFORM_SMART_ROUTE_HEADERS_TIMEOUT_MS`），超时即换下一个。
+- 账号、引擎、中转与备用模型共用最多 12 次出站尝试；普通请求开始后超过 420 秒不再启动新尝试，星驰缓冲流使用 480 秒固定预算，但不会中断已经正常进行的响应。备用尝试和 smart-route 等待上游响应头最多 45 秒（`PLATFORM_SMART_ROUTE_HEADERS_TIMEOUT_MS`），超时即换下一个。
 - 显式指定模型的首次请求默认不设首包超时，以免误切思考较慢但正常的模型。管理员可通过 `PLATFORM_EXPLICIT_MODEL_HEADERS_TIMEOUT_MS` opt-in，配置范围 100–300000ms；仅等待响应头，收到响应头后不再计时。超时会惩罚该模型/引擎 60 秒，并按已有显式模型接续策略尝试已证明成功的备用模型；不配置时行为不变。
 - **输出一旦开始流向客户端，就不再切换**，避免答案与工具调用混入另一模型，这种情况下仍可能以流错误结束。缓冲模式（不稳定上游的流先在网关完整缓冲，期间只发 keepalive）不受此限：原尝试的内容从未发出，可以安全地换中转或换模型；但此时响应头已提交，`x-platform-resolved-model` 仍是第一个候选、也不会出现 `x-platform-model-fallback`，实际服务目标以回答正文里的 `model` 字段、`model-fallback` 日志和审计记录为准。
 
 成功接续时写入 `model-fallback` 日志，网关请求记录中的 `engine/model` 为实际服务目标，并附响应头 `x-platform-model-fallback: true`、`x-platform-requested-model`、`x-platform-resolved-model`、`x-platform-fallback-reason`；模型名头值使用 URI 编码。所有候选都失败时保留最后的上游错误。
 
-内置别名的含义不受影响：只有请求模型**精确等于下表列出的内置别名**才触发动态选型；`pool/smart-route`、`magpie/smart-route` 仍按指定引擎的字面模型名转发，失败时按显式名规则接续，但不会变成动态选型。已有 `smart-route → agent2api/glm-5.3` 之类存储规则会被内置别名忽略，但不会被修改或删除。
+内置入口的含义不受影响：只有请求模型**精确等于 `smart-route`**才触发动态选型；`pool/smart-route`、`magpie/smart-route` 仍按指定引擎的字面模型名转发，失败时按显式名规则接续，但不会变成动态选型。已有 `smart-route → agent2api/glm-5.3` 之类存储规则会被内置入口忽略，但不会被修改或删除。
 
 ### smart-route 内置动态选型（派发前一次性选型）
 
-请求模型**精确等于**下列别名之一时，网关在派发前实时选择一个具体模型。支持 `/gw/v1/chat/completions`、`/gw/v1/responses` 与 Anthropic `/gw/v1/messages`（含 `count_tokens`），含函数/客户端工具历史及 JSON/SSE 响应：
+请求模型**精确等于 `smart-route`** 时，网关在派发前按请求画像选择 fast 或 strong 内部档位，再选择一个具体模型。支持 `/gw/v1/chat/completions`、`/gw/v1/responses` 与 Anthropic `/gw/v1/messages`（含 `count_tokens`），含函数/客户端工具历史及 JSON/SSE 响应：
 
-| 别名 | 排序 | 适用 |
+| 入口 | 内部排序 | 适用 |
 |---|---|---|
-| `smart-route` / `smart-route-fast` | 实测速度 → 能力榜名次 | 简单、要快的任务（原行为不变） |
-| `smart-route-strong` | 能力榜名次 → 实测速度 | 写代码等需要强模型的子代理 |
-| `smart-route-auto` | 每个请求按请求本身判定 fast 或 strong | 同一客户端既有简单问答又有智能体任务 |
+| `smart-route` | 请求画像决定 fast/strong；同档按证据、速度、能力、可靠性、缓存、公平度、实时负载和回捞惩罚动态评分 | 同一入口覆盖简单问答、长上下文和智能体任务 |
 
-- **客户端发现**：`GET /gw/v1/models` 和控制面的 `GET /api/models` 都列出上述四个**裸别名**，owner 为 `coding-hub`。它们代表网关的文本路由能力，不是某个固定上游；目录可发现不等于当前有可用候选，没有证据时仍返回 503。不声明固定价格、上下文上限或通用思考参数兼容性。引擎里的同名模型仍使用 `pool/` 或 `magpie/` 命名空间，互不覆盖。
+- **客户端发现**：`GET /gw/v1/models` 和控制面的 `GET /api/models` 都列出唯一的 `smart-route` **裸入口**，owner 为 `coding-hub`。它代表网关的文本路由能力，不是某个固定上游；目录可发现不等于当前有可用候选，没有证据时仍返回 503。不声明固定价格、上下文上限或通用思考参数兼容性。引擎里的同名模型仍使用 `pool/` 或 `magpie/` 命名空间，互不覆盖。
 - **客户端会话**：建议显式发送稳定的 `x-session-id`，每个独立子任务使用不同 ID；浏览器 CORS 预检允许该头。它在调用者凭据与请求别名下隔离，不应把所有并行子代理放进同一个 ID。
-- **auto 档位判定**（只读请求体，不发探测、不调用分类模型），取第一个命中的信号：客户端显式低强度（`reasoning_effort` / `reasoning.effort` / `output_config.effort` 为 none/minimal/low）→ fast；显式高强度（high/xhigh/max）或 Anthropic `thinking` 为 enabled/adaptive → strong；历史中已有工具调用轮次（Chat `tool_calls`/`role:tool`、Responses `function_call`、Messages `tool_use`/`tool_result`）→ strong；提供 3 个及以上函数工具（智能体编排）→ strong；估算提示 ≥ 32k token → strong；其余为简单请求 → fast。阈值见 `SMART_ROUTE_PROFILE`。会话固定优先于档位：会话第一轮决定的模型在后续轮次仍合格时继续使用。
+- **请求画像判定**（只读请求体，不发探测、不调用分类模型），取第一个命中的信号：客户端显式低强度（`reasoning_effort` / `reasoning.effort` / `output_config.effort` 为 none/minimal/low）→ fast；显式高强度（high/xhigh/max）或 Anthropic `thinking` 为 enabled/adaptive → strong；历史中已有工具调用轮次（Chat `tool_calls`/`role:tool`、Responses `function_call`、Messages `tool_use`/`tool_result`）→ strong；提供 3 个及以上函数工具（智能体编排）→ strong；估算提示 ≥ 32k token → strong；其余为简单请求 → fast。阈值见 `SMART_ROUTE_PROFILE`。会话固定优先于档位：会话第一轮决定的模型在后续轮次仍合格时继续使用。
 - **提示长度估算**：系统提示/instructions、历史与工具定义的 UTF-8 字节数 ÷ 4，是粗略估算，不是分词器计数；对 JSON 和中文偏低估，即偏向少降权。
 
 - **候选需要证据**：仅限当前引擎目录中受支持的**文本类**模型（能力榜前 40 名单中的发行版，见 `MODEL_CAPABILITY_LIMIT`），且满足其一——最近 24 小时内有 2xx 成功调用记录，或不到 60 秒的新鲜「可用账号 > 0」推荐（推荐路径仅覆盖 Agent2API 候选；若为临期推荐，还要求积分尚未到期）。**不发测速、余额或推理探测，不猜测价格，不承诺免费**；被引擎熔断惩罚的候选排除。
@@ -392,16 +390,16 @@ node --import tsx --test apps/server/test/vibe.test.ts
 - **排序**：会话已用模型 → 近 24 小时最终成功率低于 80%（至少 10 次有结果的请求；5xx、鉴权、余额、限流、模型不存在算失败，400/413/客户端取消不算）的降到后面 → 有轮次上限、会裁剪历史的上游降到后面 → **长提示（估算 ≥ 8k token）时，近 24 小时没有在同等长度上成功过的候选降到后面**（以 2xx 记录的 输入 + 缓存读取 token 最大值为准；失败记录没有用量数据，所以只证明「装得下」，不推断「装不下」；无数据也算未证实）→ 实测不命中前缀缓存的降到后面 → 按档位排速度与能力 → 临期积分优先。降权只改顺序，不剔除候选。速度与缓存观测分别来自 Agent2API 的路由记录和 Magpie 的被动使用日志，均按精确引擎/模型统计，不互相借用。选定后保留该具体模型的同模型跨引擎与账号级联。
 - **存储规则被忽略**：控制台里同名的存储路由规则对内置别名无效（不被修改或删除）；其他显式配置别名与 `pool/`、`magpie/` 前缀保持各自固定语义。
 - **400 / 503**：带 `previous_response_id` 等服务端会话状态、图片/音频/文档、非函数工具或 Anthropic 服务端工具（`web_search_*`、`bash_*` 等）、结构化输出等不兼容请求体直接 400（`unsupported_smart_route`），不转发；无合格候选时 503（`smart_route_unavailable`），不转发。
-- **级联与回退次序**：同模型的引擎/账号级联始终先走；仅当原候选在**响应头提交或任何输出开始之前**失败，才懒加载有界的跨模型备用（沿用「跨模型故障转移」的证据与兼容性规则，`smart-route-strong` 及 auto 判定为 strong 的请求备用同样能力优先；长提示同样优先已在同等长度成功过的备用）。请求体与对话历史保持不变，仅替换 `model`。裸模型名的 `/v1/messages` 请求仍不跨模型回退。
+- **级联与回退次序**：同模型的引擎/账号级联始终先走；仅当原候选在**响应头提交或任何输出开始之前**失败，才懒加载有界的跨模型备用（沿用「跨模型故障转移」的证据与兼容性规则；`smart-route` 根据本次请求画像选择的 strong 档备用按能力优先，fast 档按速度优先）。请求体与对话历史保持不变，仅替换 `model`。裸模型名的 `/v1/messages` 请求仍不跨模型回退。
 - **响应头**：成功时 `x-platform-smart-route: true`、`x-platform-requested-model`（所用别名）、`x-platform-resolved-model`（实际服务目标，URI 编码）、`x-platform-route-profile`（如 `strong;reason=agent-loop;prompt-tokens=12345`，固定别名的 reason 为 `alias`）；发生跨模型回退时另附 `x-platform-model-fallback: true` 与 `x-platform-fallback-reason`。
-- **能力与质量边界**：auto 是可解释的协议特征启发式，不是语义难度分类器；短问题也可能很难，此类请求应显式用 `smart-route-strong` 或发送高强度提示。模型能力榜只作为静态先验，2xx 成功率只证明调用稳定性，历史最大提示只证明处理过相近规模，不保证模型没有在内部裁剪。它们都不等价于回答正确率、官方上下文上限或任务完成质量。没有真实任务评测，不宣称达到最优路由或世界领先。
-- **作为子代理使用**：网关对单个请求的重试总时长上限为 150 秒，子代理编排器的单请求超时应大于它，否则网关仍在换账号重试时客户端已放弃。
+- **能力与质量边界**：smart-route 的档位判定是可解释的协议特征启发式，不是语义难度分类器；短问题也可能很难。模型能力榜只作为静态先验，2xx 成功率只证明调用稳定性，历史最大提示只证明处理过相近规模，不保证模型没有在内部裁剪。它们都不等价于回答正确率、官方上下文上限或任务完成质量。没有真实任务评测，不宣称达到最优路由或世界领先。
+- **作为子代理使用**：普通网关请求的重试总时长上限为 420 秒，星驰流式请求为 480 秒；子代理编排器的单请求超时应大于对应预算，否则网关仍在换账号重试时客户端已放弃。
 
 典型 Chat 请求（发送到 `/gw/v1/chat/completions`，使用平台 client token）：
 
 ```json
 {
-  "model": "smart-route-auto",
+  "model": "smart-route",
   "messages": [{ "role": "user", "content": "请用三句话解释这段日志" }],
   "stream": true
 }

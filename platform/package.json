@@ -29,7 +29,7 @@
     "ccode": "node scripts/ccode-client.mjs",
     "build:server": "node scripts/build-server-bundle.mjs",
     "build:smart-route-tests": "node scripts/build-smart-route-tests.mjs",
-    "test:smart-route": "npm run build:smart-route-tests && node --test apps/server/dist/smart-route-tests/*.test.cjs",
+    "test:smart-route": "node --import tsx --test apps/server/test/smart-route.test.ts apps/server/test/model-fallback.test.ts apps/server/test/model-performance.test.ts apps/server/test/routing-observations.test.ts apps/server/test/magpie-observations.test.ts apps/server/test/service-model-fallback.test.ts apps/server/test/model-performance-service.test.ts apps/server/test/smart-route-discovery.test.ts apps/server/test/gateway-smart-route-process.test.ts apps/server/test/gateway-smart-route-http.test.ts apps/server/test/gateway-model-fallback-http.test.ts",
     "test:smart-route-dynamic": "node --import tsx --test apps/server/test/smart-route-dynamic.test.ts apps/server/test/gateway-recovery.test.ts apps/server/test/routing-speed-floor.test.ts",
     "build:desktop": "npm run build:server && npm run build:ui && node scripts/build-desktop-zip.mjs",
     "build:server-zip": "npm run build && node scripts/build-server-zip.mjs",
