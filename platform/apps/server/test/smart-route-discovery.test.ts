@@ -9,11 +9,12 @@ function serviceFixture() {
   return {
     adapters: {
       magpie: { models: async () => [{ id: "fixture/model" }] },
-      agent2api: { models: async () => [{ id: "smart-route-auto" }, { id: "glm-5.3" }] },
+      agent2api: { models: async () => [{ id: "smart-route" }, { id: "glm-5.3" }] },
     },
-    store: { authenticate: (token: string) => token === "fixture-token" ? { id: "test", kind: "client" } : null },
+    maiaSessions: { list: () => [] },
+    store: { authenticate: (token: string) => token === "fixture-token" ? { id: "test", kind: "client" } : null, kvGet: () => null },
+    config: { dataDir: "F:/tmp", gush: undefined },
     sessionSecret: "fixture-secret",
-    vibeClient: null,
     hordeImages: { models: () => [] },
     hexideImages: { models: () => [] },
     voiceModels: () => [],
@@ -34,8 +35,6 @@ test("Smart-route discovery: built-in aliases have bare IDs and conservative cap
     assert.equal(alias.supportsReasoning, undefined);
     assert.equal(alias.reasoningLevels, undefined);
   }
-  // An upstream with the same name remains explicitly namespaced.
-  assert.ok(models.some((model) => model.id === "pool/smart-route-auto"));
   assert.ok(models.some((model) => model.id === "pool/glm-5.3"));
   assert.ok(models.some((model) => model.id === "magpie/fixture/model"));
 });

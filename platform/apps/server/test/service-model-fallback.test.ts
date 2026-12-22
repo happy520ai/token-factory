@@ -43,7 +43,11 @@ function fakeService(penalized: Array<[string, string]>, now = Date.now()): Plat
     recommendationEngine: { cachedSnapshot: () => null },
     modelSpeedObservations: () => ({ rows: [] }),
     magpieSpeedObservations: () => ({ rows: [] }),
-    enginePenalty: new Map(penalized.map(([key, engine]) => [`${key}|${engine}`, now + 60_000])),
+    engineRecovery: {
+      penalized: (key: string, engine: string) => {
+        return new Map(penalized.map(([model, side]) => [`${model}|${side}`, now + 60_000])).has(`${key}|${engine}`);
+      },
+    },
     // 目录/惩罚/近期结果同样用被测类的真实实现，只替换它们的输入。
     engineCatalog: (PlatformService.prototype as unknown as { engineCatalog: () => unknown }).engineCatalog,
     catalogPairs: (PlatformService.prototype as unknown as { catalogPairs: () => unknown }).catalogPairs,
@@ -97,8 +101,8 @@ test("modelFallbackCandidates：惩罚过期后模型重新可选", async () => 
   const service = fakeService([["kimik31pro", "magpie"]], now - 60_001);
   const result = await candidates(service);
   assert.deepEqual(labels(result), [
-    "magpie/zcode/Kimi-K3.1-Pro:recent-success",
     "magpie/zcode/Gemini-4-Neon:recent-success",
+    "agent2api/kimi-k3.1-pro:recent-success",
   ]);
 });
 

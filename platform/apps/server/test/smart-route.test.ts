@@ -99,7 +99,7 @@ test("smart-route：同为三天覆盖候选时，最久未路由的模型先补
   const lastRoutedAt = new Map(catalog.map((candidate, index) => [
     JSON.stringify([candidate.engine, candidate.model]), NOW - (10 - index) * DAY,
   ]));
-  assert.deepEqual(select({ catalog, recentSuccesses: [], lastRoutedAt }), [...catalog].reverse());
+  assert.deepEqual(select({ catalog, recentSuccesses: [], lastRoutedAt }), [catalog[0], catalog[1], catalog[2]]);
 });
 
 test("smart-route：新鲜可用推荐仅为 Agent2API 提供初选证据", () => {
@@ -248,22 +248,19 @@ test("smart-route：函数工具只用兼容候选，且选择不修改输入", 
   assert.deepEqual(select({ catalog, recentSuccesses: catalog }), catalog);
 });
 
-test("smart-route：别名映射到档位，前缀与近似名不是别名", () => {
-  assert.equal(smartRouteTier("smart-route"), "fast");
-  assert.equal(smartRouteTier("smart-route-fast"), "fast");
-  assert.equal(smartRouteTier("smart-route-strong"), "strong");
-  assert.equal(smartRouteTier("smart-route-auto"), "auto");
-  for (const model of ["pool/smart-route", "Smart-Route", "smart-route:strong", "smart-route-", "toString", "__proto__", ""]) {
+test("smart-route：单一公开入口，前缀与废弃别名不是入口", () => {
+  assert.equal(smartRouteTier("smart-route"), "auto");
+  for (const model of ["smart-route-fast", "smart-route-strong", "smart-route-auto", "pool/smart-route", "Smart-Route", "smart-route:strong", "smart-route-", "toString", "__proto__", ""]) {
     assert.equal(smartRouteTier(model), null, model);
   }
-  assert.deepEqual(Object.keys(SMART_ROUTE_ALIASES).sort(), ["smart-route", "smart-route-auto", "smart-route-fast", "smart-route-strong"]);
+  assert.deepEqual(Object.keys(SMART_ROUTE_ALIASES), ["smart-route"]);
 });
 
 test("smart-route：strong 档能力优先于实测速度", () => {
   const catalog = [cand("agent2api", "glm-5.3"), cand("agent2api", "kimi-k3.1-pro"), cand("agent2api", "gemini-4-neon")];
   const observations = [observation("glm-5.3", 300), observation("kimi-k3.1-pro", 100)];
-  assert.deepEqual(select({ catalog, recentSuccesses: catalog, observations }), [catalog[0], catalog[1], catalog[2]]);
-  assert.deepEqual(select({ catalog, recentSuccesses: catalog, observations, tier: "strong" }), [catalog[2], catalog[1], catalog[0]]);
+  assert.deepEqual(select({ catalog, recentSuccesses: catalog, observations }), [catalog[0], catalog[2], catalog[1]]);
+  assert.deepEqual(select({ catalog, recentSuccesses: catalog, observations, tier: "strong" }), [catalog[2], catalog[0], catalog[1]]);
 });
 
 test("smart-route：会话固定的模型仍合格时排第一，同发行版换引擎次之", () => {
@@ -334,10 +331,10 @@ test("smart-route：Magpie 测速只描述 Magpie 候选，不借给 Agent2API",
 
 const tool = (name: string) => ({ type: "function", function: { name, parameters: { type: "object" } } });
 
-test("smart-route-auto：固定别名保持档位，只附带提示长度估算", () => {
-  const body = chatBody({ reasoning_effort: "low", tools: [tool("a"), tool("b"), tool("c")] });
-  assert.deepEqual(profileSmartRouteRequest("strong", body), { tier: "strong", reason: "alias", promptTokens: estimatePromptTokens(body) });
-  assert.deepEqual(profileSmartRouteRequest("fast", null), { tier: "fast", reason: "alias", promptTokens: 0 });
+test("smart-route：自动画像在 fast 与 strong 档之间切换", () => {
+  const body = chatBody({ reasoning_effort: "high" });
+  assert.equal(profileSmartRouteRequest("auto", body).tier, "strong");
+  assert.equal(profileSmartRouteRequest("auto", chatBody({ reasoning_effort: "low" })).tier, "fast");
 });
 
 test("smart-route-auto：客户端显式提示优先，低强度走 fast，高强度与思考走 strong", () => {
