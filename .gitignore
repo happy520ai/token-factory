@@ -48,3 +48,6 @@ external/
 # ── 操作系统噪音 ──────────────────────────────────────
 .DS_Store
 Thumbs.db
+NUL
+.video_agent/
+**/.video_agent/
