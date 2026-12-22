@@ -3,6 +3,7 @@ const paths = {
   usage: "M4 20V10h4v10 M10 20V4h4v16 M16 20v-7h4v7 M3 20h18",
   workboard: "M4 4h16v16H4z M4 9h16 M10 9v11 M13 13h4 M13 16h3",
   gateway: "M3 7h6v10H3z M15 3h6v6h-6z M15 15h6v6h-6z M9 12h3 M12 6v12 M12 6h3 M12 18h3",
+  "model-pools": "M4 6h16 M4 12h16 M4 18h16 M8 4v4 M16 10v4 M10 16v4",
   mesh: "M9 9h6v6H9z M3 3h4v4H3z M17 3h4v4h-4z M3 17h4v4H3z M17 17h4v4h-4z M7 7l2 2 M15 9l2-2 M7 17l2-2 M15 15l2 2",
   accounts: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M17 4a4 4 0 0 1 0 8 M22 21v-2a4 4 0 0 0-3-3.87",
   engines: "M4 3h16v7H4z M4 14h16v7H4z M7 6.5h.01 M7 17.5h.01 M11 6.5h6 M11 17.5h6",
@@ -20,6 +21,10 @@ const paths = {
   client: "M3 4h18v13H3z M8 21h8 M12 17v4 M7 8l-2 2 2 2 M17 8l2 2-2 2",
   refresh: "M20 7V3l-4 4h4 M20 7a8 8 0 1 0 0 10",
   ccode: "M4 17l6-6-6-6 M12 19h8",
+  gush: "M12 3l8 5v8l-8 5-8-5V8l8-5z M8 12h8 M12 8v8",
+  phanthy: "M12 3v18 M5 8h14 M7 8c0 6 4 9 10 10",
+  "phanthy-cli": "M4 17l6-6-6-6 M12 19h8 M15 5h5",
+  "phanthy-gui": "M3 5h18v14H3z M7 9h10 M7 13h6 M17 13h.01",
 } as const;
 
 export type IconName = keyof typeof paths;

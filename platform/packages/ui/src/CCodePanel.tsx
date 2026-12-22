@@ -26,7 +26,26 @@ function formatTime(value: number): string {
  * 打开终端都由用户显式点击触发。终端走「单次票据 + 同源 cookie」的 WebSocket，
  * 与官方 UI 一致，不经过网关转发。
  */
-export default function CCodePanel() {
+export interface CCodePanelApi {
+  ccodeStatus: typeof api.ccodeStatus;
+  ccodeConnect: typeof api.ccodeConnect;
+  ccodeCreateSession: typeof api.ccodeCreateSession;
+  ccodeTicket: typeof api.ccodeTicket;
+  ccodeStopSession: typeof api.ccodeStopSession;
+  terminalPath?: string;
+}
+
+export default function CCodePanel({
+  clientApi = api,
+  pageTitle = "CCode 官方 CLI",
+  description = "官方 CLI 在服务端受控 PTY 中运行，输出自动脱敏。",
+  allowConnectMode = true,
+}: {
+  clientApi?: CCodePanelApi;
+  pageTitle?: string;
+  description?: string;
+  allowConnectMode?: boolean;
+}) {
   const [status, setStatus] = useState<CCodeStatus | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -38,12 +57,12 @@ export default function CCodePanel() {
 
   const load = useCallback(async () => {
     try {
-      setStatus(await api.ccodeStatus());
+      setStatus(await clientApi.ccodeStatus());
       setLoadError(null);
     } catch (e) {
       setLoadError((e as Error).message);
     }
-  }, []);
+  }, [clientApi]);
 
   // 挂载读取一次 + 轻量轮询保持会话列表新鲜；失败时保留上次快照。
   useEffect(() => {
@@ -75,11 +94,11 @@ export default function CCodePanel() {
     setError(null);
     setNotice(null);
     try {
-      const session = await api.ccodeCreateSession({
+      const session = await clientApi.ccodeCreateSession({
         cols: 80,
         rows: 24,
         title: title.trim() || undefined,
-        mode,
+        mode: allowConnectMode ? mode : "open",
       });
       setTitle("");
       setOpen(session);
@@ -93,11 +112,11 @@ export default function CCodePanel() {
   };
 
   const connectManaged = () =>
-    act("connect", () => api.ccodeConnect(), "托管账号已连接，可以创建会话了。");
+    act("connect", () => clientApi.ccodeConnect(), "托管账号已连接，可以创建会话了。");
 
   const stopSession = async (session: CCodeSessionSummary) => {
     if (!window.confirm(`确定结束会话「${session.title}」？已产生的输出会保留在回放里。`)) return;
-    await act(`stop:${session.id}`, () => api.ccodeStopSession(session.id), `已结束会话「${session.title}」。`);
+    await act(`stop:${session.id}`, () => clientApi.ccodeStopSession(session.id), `已结束会话「${session.title}」。`);
   };
 
   const sessions = status?.sessions ?? [];
@@ -115,10 +134,8 @@ export default function CCodePanel() {
       <div className="panel">
         <div className="panel-head">
           <div>
-            <h3>托管账号</h3>
-            <p className="muted small">
-              官方 ccode 命令行在服务端受控 PTY 中运行，凭据由托管账号统一管理，输出自动脱敏；本页不转发模型请求。
-            </p>
+            <h3>{pageTitle}</h3>
+            <p className="muted small">{description}</p>
           </div>
           <div className="row">
             {status ? (
@@ -162,7 +179,7 @@ export default function CCodePanel() {
                 ))}
               </ul>
             ) : null}
-            {needsConnect ? (
+            {allowConnectMode && needsConnect ? (
               <div className="row">
                 <button disabled={busy !== null} onClick={() => void connectManaged()}>
                   {busy === "connect" ? "连接中…" : "连接托管账号"}
@@ -198,19 +215,19 @@ export default function CCodePanel() {
             aria-label="会话名称"
             maxLength={60}
           />
-          <select
+          {allowConnectMode ? <select
             value={mode}
             onChange={(event) => setMode(event.target.value === "connect" ? "connect" : "open")}
             aria-label="启动模式"
           >
             <option value="open">打开新对话</option>
             <option value="connect">配置 / 信任工作区（connect）</option>
-          </select>
+          </select> : null}
           <button type="submit" disabled={busy !== null || !canCreate}>
             {busy === "create" ? "创建中…" : "创建会话"}
           </button>
         </form>
-        {mode === "connect" ? (
+        {allowConnectMode && mode === "connect" ? (
           <p className="muted small">
             首次接入：CLI / 终端可用即可创建 connect 会话（不需要 Key）。遇到官方 UI 的「信任工作区」提示时，
             请亲自确认信任；结束该会话后，再到上方点击「连接托管账号」，官方 UI 会自动导入已托管的
@@ -276,7 +293,7 @@ export default function CCodePanel() {
       </div>
 
       {open ? (
-        <CCodeTerminal key={open.id} session={open} onClose={() => setOpen(null)} onChanged={refresh} />
+        <CCodeTerminal key={open.id} session={open} onClose={() => setOpen(null)} onChanged={refresh} clientApi={clientApi} terminalPath={clientApi.terminalPath} clientLabel={pageTitle} />
       ) : null}
     </section>
   );
@@ -293,10 +310,16 @@ function CCodeTerminal({
   session,
   onClose,
   onChanged,
+  clientApi,
+  terminalPath = "/api/ccode",
+  clientLabel = "CLI",
 }: {
   session: CCodeSessionSummary;
   onClose: () => void;
   onChanged: () => void;
+  clientApi: CCodePanelApi;
+  terminalPath?: string;
+  clientLabel?: string;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -407,11 +430,11 @@ function CCodeTerminal({
 
     const openSocket = async () => {
       try {
-        const { ticket } = await api.ccodeTicket(session.id);
+        const { ticket } = await clientApi.ccodeTicket(session.id);
         if (cancelled || generation !== generationRef.current) return;
         const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
         const socket = new WebSocket(
-          `${protocol}//${window.location.host}/api/ccode/sessions/${session.id}/terminal?ticket=${encodeURIComponent(ticket)}`,
+          `${protocol}//${window.location.host}${terminalPath}/sessions/${session.id}/terminal?ticket=${encodeURIComponent(ticket)}`,
         );
         socketRef.current = socket;
         socket.onmessage = (event) => {
@@ -473,13 +496,13 @@ function CCodeTerminal({
       socketRef.current?.close();
       if (socketRef.current) socketRef.current = null;
     };
-  }, [session.id, retry]);
+  }, [clientApi, session.id, terminalPath, retry]);
 
   const stop = async () => {
     if (!window.confirm(`确定结束会话「${session.title}」？`)) return;
     setStopping(true);
     try {
-      await api.ccodeStopSession(session.id);
+      await clientApi.ccodeStopSession(session.id);
       onChangedRef.current();
     } catch (e) {
       setError((e as Error).message);
@@ -496,7 +519,7 @@ function CCodeTerminal({
     <div className="panel ccode-terminal">
       <div className="panel-head">
         <div>
-          <h3>终端 · {session.title}</h3>
+          <h3>{clientLabel} 终端 · {session.title}</h3>
           <p className="muted small mono">
             {session.id.slice(0, 8)}… · {phaseLabel}
             {closedByExit && exitCode !== null ? ` · 退出码 ${exitCode}` : ""}

@@ -257,6 +257,42 @@ export class MagpieAdapter implements EngineAdapter {
     return this.webJson<Record<string, unknown>>("/api/agents/rescan", { method: "POST" }, 60_000);
   }
 
+  /**
+   * Ask Magpie to fetch one provider's vendor model list again — the same call
+   * as the provider editor's "Fetch models". The page sends the saved endpoints
+   * with an empty key so Magpie reuses the stored credential. We mirror that
+   * payload and never read or log the credential here.
+   */
+  async refreshProviderModels(providerId: string): Promise<Record<string, unknown>> {
+    const id = providerId.trim();
+    if (!id) throw new Error("provider id required");
+    const config = await this.providerConfig();
+    const rows = Array.isArray(config) ? config : Array.isArray(config.providers) ? config.providers : [];
+    const provider = rows.find(
+      (item): item is Record<string, unknown> =>
+        Boolean(item) && typeof item === "object" && String((item as Record<string, unknown>).id ?? "") === id,
+    );
+    if (!provider) throw new Error(`Magpie 找不到号池 ${id}`);
+    const text = (value: unknown): string => (typeof value === "string" ? value : "");
+    const body = {
+      id,
+      typed: true,
+      key: "",
+      chat: text(provider.chat),
+      responses: text(provider.responses),
+      anthropic: text(provider.anthropic),
+      gemini: text(provider.gemini),
+      modelsURL: text(provider.modelsURL),
+      insecureTLS: provider.insecureTLS === true,
+      http1: provider.http1 === true,
+    };
+    return this.webJson<Record<string, unknown>>(
+      "/api/provider/models",
+      { method: "POST", body: JSON.stringify(body) },
+      120_000,
+    );
+  }
+
   /** Ask Magpie to re-read vendor quota/balance data (30s per-card throttle). */
   async refreshQuotas(provider?: string, user?: string): Promise<Record<string, unknown>> {
     const query = new URLSearchParams();

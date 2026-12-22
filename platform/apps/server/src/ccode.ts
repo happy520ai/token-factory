@@ -143,7 +143,10 @@ export class CCodeManager {
     this.pending++;
     const epoch = this.ownerEpoch.get(owner) ?? 0;
     try {
-      const spawned = await this.runtime.spawn(options);
+      const runtimeOptions = this.runtime.ownerWorkspace
+        ? { ...options, owner: createHash("sha256").update(owner).digest("hex") }
+        : options;
+      const spawned = await this.runtime.spawn(runtimeOptions);
       if (this.closed || epoch !== (this.ownerEpoch.get(owner) ?? 0)) {
         try { spawned.process.kill(); } catch { /* process already exited */ }
         throw new CCodeError("会话启动已取消", 410);

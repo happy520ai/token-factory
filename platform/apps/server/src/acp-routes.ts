@@ -22,6 +22,7 @@ export function registerAcpRoutes(app: FastifyInstance, options: {
   host: AcpHost;
   authorize(request: FastifyRequest): string | null;
   publicOrigin?: string;
+  prefix?: string;
 }): void {
   const { host } = options;
   app.addHook("preClose", async () => { await host.close(); });
@@ -133,5 +134,5 @@ export function registerAcpRoutes(app: FastifyInstance, options: {
         cleanup();
       }
     });
-  }, { prefix: "/api/acp" });
+  }, { prefix: options.prefix ?? "/api/acp" });
 }

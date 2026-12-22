@@ -24,6 +24,7 @@ import { RoutingPreferenceError } from "./routing-policy.js";
 import { registerWorkboardRoutes } from "./workboard.js";
 import { registerWorkboardModelRoutes } from "./workboard-models.js";
 import { registerAccountModelRoutes } from "./account-models.js";
+import { registerZcodePoolRoutes } from "./zcode-pools.js";
 
 type EngineId = "magpie" | "agent2api";
 const ENGINE_IDS = new Set<EngineId>(["magpie", "agent2api"]);
@@ -107,6 +108,7 @@ export function registerControlRoutes(app: FastifyInstance, service: PlatformSer
   registerWorkboardRoutes(app, service);
   registerWorkboardModelRoutes(app, service);
   registerAccountModelRoutes(app, service);
+  registerZcodePoolRoutes(app, service);
   registerQuworkRoutes(app, {
     api: service.quworkApi,
     manager: service.quworkManaged,

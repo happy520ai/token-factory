@@ -208,6 +208,51 @@ export interface ModelMapping {
   reasoning?: string | null;
 }
 
+/** ACP Agent 会话摘要。 */
+export interface AcpSessionSummary {
+  id: string;
+  title: string;
+  cwd: string;
+  status: "starting" | "idle" | "busy" | "error" | "closed";
+  approval: "deny" | "allow";
+  createdAt: number;
+  lastUsedAt: number;
+  stopReason: string | null;
+  error: string | null;
+  promptChars: number;
+}
+
+export interface AcpSessionEvent {
+  seq: number;
+  at: number;
+  type: string;
+  text?: string;
+  raw?: unknown;
+}
+
+export interface AcpStatus {
+  configured: boolean;
+  issues: string[];
+  sessions: AcpSessionSummary[];
+  agents: Array<{ owner: string; pid: number | null; alive: boolean; stderrTail: string }>;
+}
+
+export interface GushSessionSummary {
+  id: string;
+  owner: string;
+  title: string;
+  cwd: string;
+  model: string;
+  status: "starting" | "idle" | "busy" | "error" | "closed";
+  createdAt: number;
+  lastUsedAt: number;
+  turnId: string | null;
+  error: string | null;
+  promptChars: number;
+}
+export interface GushSessionEvent { seq: number; at: number; type: string; text?: string; raw?: unknown }
+export interface GushStatus { configured: boolean; issues: string[]; binary: string; authPath: string; model: string; workspace: string; sessions: GushSessionSummary[]; limits: { maxSessions: number; idleMinutes: number } }
+
 /** CCode 官方 CLI 托管终端：一条会话的摘要（服务端直接返回该对象）。 */
 export interface CCodeSessionSummary {
   id: string;
@@ -247,6 +292,45 @@ export type CCodeServerEvent =
 export type CCodeClientMessage =
   | { type: "input"; data: string }
   | { type: "resize"; cols: number; rows: number };
+
+/** Official PhanthyWork GUI sidecar bridge session. */
+export interface PhanthyGuiSession {
+  id: string;
+  title?: string;
+  createdAt?: string;
+  modifiedAt?: string;
+  messageCount?: number;
+  projectPath?: string;
+  projectRoot?: string;
+  workDir?: string;
+  workDirExists?: boolean;
+  permissionMode?: string;
+  runtimeProviderId?: string | null;
+  runtimeModelId?: string | null;
+  [key: string]: unknown;
+}
+
+export type PhanthyGuiMessage = Record<string, unknown>;
+
+export interface PhanthyGuiModel {
+  id: string;
+  name?: string;
+  description?: string;
+  recommended?: boolean;
+  reasoningVariants?: string[];
+  tier?: string;
+  capabilities?: Record<string, unknown>;
+}
+
+export interface PhanthyGuiStatus {
+  ready: boolean;
+  configured: boolean;
+  installed: boolean;
+  version: string;
+  baseUrl: string;
+  sessions: PhanthyGuiSession[];
+  issues?: string[];
+}
 
 export interface OnboardOAuthStart {
   authUrl?: string;
@@ -1808,6 +1892,27 @@ export const api = {
       body: JSON.stringify(input),
     }),
 
+  // ── Gush Studio app-server 托管 ────────────────────────────────────────
+  gushStatus: () => request<GushStatus>("/api/gush/status"),
+  gushCreateSession: (input: { title?: string; cwd?: string; model?: string }) => request<GushSessionSummary>("/api/gush/sessions", { method: "POST", body: JSON.stringify(input) }),
+  gushEvents: (id: string, after = 0) => request<{ events: GushSessionEvent[]; lastSeq: number }>(`/api/gush/sessions/${encodeURIComponent(id)}/events?after=${after}`),
+  gushPrompt: (id: string, text: string) => request<{ turn: { threadId: string; turnId: string; status: string; text: string; error?: string }; events: GushSessionEvent[] }>(`/api/gush/sessions/${encodeURIComponent(id)}/prompt`, { method: "POST", body: JSON.stringify({ text }) }),
+  gushCancel: (id: string) => request<{ ok: true }>(`/api/gush/sessions/${encodeURIComponent(id)}/cancel`, { method: "POST", body: "{}" }),
+  gushCloseSession: (id: string) => request<{ ok: true }>(`/api/gush/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  // ── Phanthy Code ACP 托管 ───────────────────────────────────────────────
+  phanthyAcpStatus: () => request<AcpStatus>("/api/phanthy/acp/status"),
+  phanthyAcpCreateSession: (input: { title?: string; cwd?: string; approval?: "deny" | "allow" }) =>
+    request<AcpSessionSummary>("/api/phanthy/acp/sessions", { method: "POST", body: JSON.stringify(input) }),
+  phanthyAcpEvents: (id: string, after = 0) =>
+    request<{ events: AcpSessionEvent[]; lastSeq: number }>(`/api/phanthy/acp/sessions/${encodeURIComponent(id)}/events?after=${after}`),
+  phanthyAcpPrompt: (id: string, text: string) =>
+    request<{ stopReason: string | null; events: AcpSessionEvent[] }>(`/api/phanthy/acp/sessions/${encodeURIComponent(id)}/prompt`, { method: "POST", body: JSON.stringify({ text }) }),
+  phanthyAcpCancel: (id: string) =>
+    request<{ ok: true }>(`/api/phanthy/acp/sessions/${encodeURIComponent(id)}/cancel`, { method: "POST", body: "{}" }),
+  phanthyAcpCloseSession: (id: string) =>
+    request<{ ok: true }>(`/api/phanthy/acp/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
   // ── CCode 官方 CLI 托管终端 ────────────────────────────────────────────
   /** 官方 CLI 与托管账号就绪状态 + 当前用户会话列表。 */
   ccodeStatus: () => request<CCodeStatus>("/api/ccode/status"),
@@ -1825,4 +1930,24 @@ export const api = {
   /** 结束运行中的会话（已退出会话为幂等操作）。 */
   ccodeStopSession: (id: string) =>
     request<{ ok: true }>(`/api/ccode/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  // ── Phanthy PCL 官方 CLI 终端 ───────────────────────────────────────────
+  phanthyCliStatus: () => request<CCodeStatus>("/api/phanthy/cli/status"),
+  phanthyCliConnect: () => request<{ ok: true }>("/api/phanthy/cli/connect", { method: "POST", body: "{}" }),
+  phanthyCliCreateSession: (input: { title?: string; cols?: number; rows?: number; mode?: "open" | "connect" }) =>
+    request<CCodeSessionSummary>("/api/phanthy/cli/sessions", { method: "POST", body: JSON.stringify(input) }),
+  phanthyCliTicket: (id: string) => request<{ ticket: string; expiresAt: number }>(`/api/phanthy/cli/sessions/${encodeURIComponent(id)}/ticket`, { method: "POST", body: "{}" }),
+  phanthyCliStopSession: (id: string) => request<{ ok: true }>(`/api/phanthy/cli/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  // ── PhanthyWork official GUI loopback bridge ───────────────────────────
+  phanthyGuiStatus: () => request<PhanthyGuiStatus>("/api/phanthy/gui/status"),
+  phanthyGuiModels: () => request<{ models: PhanthyGuiModel[] }>("/api/phanthy/gui/models"),
+  phanthyGuiCreateSession: (input: { workDir?: string; workspaceKind?: "space" | "task" }) =>
+    request<PhanthyGuiSession>("/api/phanthy/gui/sessions", { method: "POST", body: JSON.stringify(input) }),
+  phanthyGuiMessages: (id: string) =>
+    request<{ messages: PhanthyGuiMessage[] }>(`/api/phanthy/gui/sessions/${encodeURIComponent(id)}/messages`),
+  phanthyGuiTicket: (id: string) =>
+    request<{ ticket: string; expiresAt: number }>(`/api/phanthy/gui/sessions/${encodeURIComponent(id)}/ticket`, { method: "POST", body: "{}" }),
+  phanthyGuiDeleteSession: (id: string) =>
+    request<{ ok: true }>(`/api/phanthy/gui/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
 };

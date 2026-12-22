@@ -6,10 +6,14 @@ import fastifyStatic from "@fastify/static";
 import fastifyWebsocket from "@fastify/websocket";
 import { CCodeManager } from "./ccode.js";
 import { createCCodeRuntime } from "./ccode-runtime.js";
+import { createPhanthyCliRuntime } from "./phanthy-cli-runtime.js";
+import { registerPhanthyGuiRoutes } from "./phanthy-gui-bridge.js";
+import { registerGushRoutes } from "./gush-routes.js";
 import { registerCCodeRoutes } from "./ccode-routes.js";
 import { AcpHost } from "./acp-host.js";
 import { createAcpLauncher } from "./acp-launch.js";
 import { registerAcpRoutes } from "./acp-routes.js";
+import { createPhanthyAcpLauncher } from "./phanthy-acp-launch.js";
 import { authenticateAdmin, bearerToken, SESSION_COOKIE } from "./auth.js";
 import { createWebLoginBrowser } from "./web-login-browser.js";
 import { createWebLoginEngine } from "./web-login-engine.js";
@@ -21,10 +25,14 @@ import { handleArenaGateway } from "./arena-gateway.js";
 import { handleMaiaGateway } from "./maia-gateway.js";
 import { handleVoiceGateway } from "./voice-gateway.js";
 import { handleVibeGateway } from "./vibe-gateway.js";
+import { handleDoubaoCliGateway } from "./doubao-cli-gateway.js";
 import { handleBiviaGateway } from "./bivia-gateway.js";
 import { handleDumateGateway } from "./dumate-gateway.js";
 import { handlePenguinGateway } from "./penguin-gateway.js";
 import { handleHordeGateway } from "./image-horde-gateway.js";
+import { handleKeyruoCodexGateway } from "./keyruo-codex-gateway.js";
+import { handleGushGateway } from "./gush-gateway.js";
+import { handlePhanthyGateway } from "./phanthy-gateway.js";
 import { createLeakCheckRoutes } from "./leak-check-routes.js";
 import { LeakCheck } from "./leak-check.js";
 import { FreeLeakCheck } from "./free-leak-check.js";
@@ -113,6 +121,8 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env): Promise
       return;
     }
     if (rejectUnpublishedAccountModel(request, reply, service)) return;
+    // Phanthy 的受限文本聊天通过官方 GUI loopback 协议桥接；只认唯一发布模型。
+    if (await handlePhanthyGateway(request, reply, service, env.PLATFORM_PHANTHY_GUI_SIDECAR_URL)) return;
     // Arena 评估走直连上游（独立 client，不是引擎）；未命中返回 false，
     // 其余请求保持原有引擎转发路径不变。
     if (await handleArenaGateway(request, reply, service)) return;
@@ -127,12 +137,19 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env): Promise
     if (await handleBiviaGateway(request, reply, service)) return;
     if (await handleHordeGateway(request, reply, service)) return;
     if (await handleVibeGateway(request, reply, service)) return;
+    // 豆包工作官方 CLI：同样只认显式 doubao-cli/ 命名空间，未命中返回 false。
+    if (await handleDoubaoCliGateway(request, reply, service)) return;
+    // KeyRuo 只放行官方 Codex 交互式客户端：这条入口用真实 Codex app-server，
+    // 仅开 keyruo-codex/ 命名空间；未命中返回 false，其它模型照旧走引擎。
+    if (await handleKeyruoCodexGateway(request, reply, service)) return;
+    if (service.gushHost && await handleGushGateway(request, reply, service)) return;
     if (await leakCheckRoutes.handleGateway(request, reply)) return;
     await handleGatewayForward(request, reply, service);
   });
 
   await app.register(fastifyWebsocket, { options: { maxPayload: 32 * 1024, perMessageDeflate: false } });
   const ccode = new CCodeManager(createCCodeRuntime(service));
+  const phanthyCli = new CCodeManager(createPhanthyCliRuntime({ platformRoot: config.platformRoot, dataDir: config.dataDir, env }));
   // 托管 CLI / ACP 会话的 owner 派生规则：管理员 Token 或登录 Cookie 各成一路，
   // 换凭证即换 owner，旧会话不会被新凭证接管。
   const ownerOf = (request: FastifyRequest): string | null => {
@@ -149,6 +166,20 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env): Promise
     publicOrigin: env.CODING_HUB_PUBLIC_ORIGIN,
     authorize: ownerOf,
   });
+  registerCCodeRoutes(app, {
+    manager: phanthyCli,
+    publicOrigin: env.CODING_HUB_PUBLIC_ORIGIN,
+    authorize: ownerOf,
+    prefix: "/api/phanthy/cli",
+  });
+  // 官方 PhanthyWork GUI 回环协议桥接：仅转发官方 sidecar 自己使用的会话 REST/WS，
+  // 不读取凭据、不提取进程内存、不伪造上游鉴权；默认仅接受 127.0.0.1:50205。
+  registerPhanthyGuiRoutes(app, {
+    publicOrigin: env.CODING_HUB_PUBLIC_ORIGIN,
+    authorize: ownerOf,
+    sidecarUrl: env.PLATFORM_PHANTHY_GUI_SIDECAR_URL,
+  });
+  registerGushRoutes(app, { host: service.gushHost, publicOrigin: env.CODING_HUB_PUBLIC_ORIGIN, authorize: ownerOf });
   // ACP Host：托管 Nuwax 自带的 ACP Agent（stdio JSON-RPC），模型走 Nuwax 模型代理。
   // 未完成 OAuth 授权时 /api/acp/status 会返回未配置原因，不影响其它功能。
   const acpLauncher = createAcpLauncher(env, config.dataDir);
@@ -167,6 +198,27 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env): Promise
     host: acp,
     publicOrigin: env.CODING_HUB_PUBLIC_ORIGIN,
     authorize: ownerOf,
+  });
+  // Phanthy 官方 CLI 提供 ACP over stdio；不读取凭据，也不触碰私有上游 API。
+  const phanthyLauncher = createPhanthyAcpLauncher(env);
+  const phanthyAcp = new AcpHost({
+    launch: (owner, input) => phanthyLauncher.launch(owner, input),
+    workspaceRoot: env.PLATFORM_PHANTHY_ACP_WORKSPACE?.trim() || join(config.dataDir, "phanthy-acp-workspace"),
+    ownerWorkspace: true,
+    authMethodId: env.PLATFORM_PHANTHY_ACP_AUTH_METHOD?.trim() || "opencode-login",
+    envAllowlist: ["PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "SystemRoot", "WINDIR"],
+    idleMinutes: Number(env.PLATFORM_PHANTHY_ACP_IDLE_MINUTES ?? 30) || 30,
+    maxSessionsPerOwner: Number(env.PLATFORM_PHANTHY_ACP_MAX_SESSIONS ?? 4) || 4,
+    logger: {
+      info: (channel, message) => service.logger.info(channel, message),
+      warn: (channel, message) => service.logger.warn(channel, message),
+    },
+  });
+  registerAcpRoutes(app, {
+    host: phanthyAcp,
+    publicOrigin: env.CODING_HUB_PUBLIC_ORIGIN,
+    authorize: ownerOf,
+    prefix: "/api/phanthy/acp",
   });
   registerControlRoutes(app, service);
   // 手机扫码登录：桌面版与可信局域网的「免 Token 登录」入口。
@@ -227,7 +279,9 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env): Promise
     async close() {
       // Cancel CLI work before Fastify waits for in-flight requests to drain.
       service.vibeClient?.close();
+      service.doubaoCliClient?.close();
       ccode.close();
+      phanthyCli.close();
       await acp.close();
       await app.close();
       await service.stop();

@@ -106,7 +106,16 @@ export function sectionScrollOptions(reducedMotion: boolean): { behavior: "auto"
   return reducedMotion ? { behavior: "auto", block: "start" } : { behavior: "smooth", block: "start" };
 }
 
-export default function GatewayPanel({ status, onChanged }: { status: StatusResponse; onChanged: () => Promise<void> }) {
+export default function GatewayPanel({
+  status,
+  onChanged,
+  catalogRefreshNonce,
+}: {
+  status: StatusResponse;
+  onChanged: () => Promise<void>;
+  /** Incremented by the shell's manual refresh button to reload the catalog snapshot. */
+  catalogRefreshNonce: number;
+}) {
   const [tokens, setTokens] = useState<Array<{ id: string; name: string; kind: string; masked: string; disabled: boolean; createdAt: number }>>([]);
   const [routes, setRoutes] = useState<RouteRecord[]>([]);
   const [models, setModels] = useState<CatalogModel[]>([]);
@@ -156,9 +165,9 @@ export default function GatewayPanel({ status, onChanged }: { status: StatusResp
 
   useEffect(() => {
     void load();
-    // 回到页面或每 60 秒补读一次：托管目录开关、别处的发布/撤下要能在这里看到。
+    // 回到页面或每 60 秒补读一次；外层手动刷新信号变化时立即重读目录。
     return subscribeVisibleRefresh(() => load(), { intervalMs: 60_000 });
-  }, [load]);
+  }, [catalogRefreshNonce, load]);
 
   // 变更类操作统一走这里：成功则重载，失败给出可见错误（不产生未处理 rejection）。
   const mutate = useCallback(

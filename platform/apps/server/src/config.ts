@@ -59,6 +59,21 @@ export interface RuntimeConfig {
   arena: ArenaConfig;
   /** Optional legacy plaintext Snow credential file; migration is admin-triggered and retains its source by default. */
   snowCheckinLegacyPath?: string;
+  /**
+   * KeyRuo only admits the official interactive Codex client, so its gateway
+   *入口 needs a real `codex app-server` binary. `PLATFORM_KEYRUO_CODEX_BIN`
+   * points at one; unset keeps the entry disabled and every other route as-is.
+   */
+  keyruoCodex?: { binary: string };
+  /** Gush Studio app-server and local login/model catalog paths. */
+  gush?: {
+    binary: string;
+    authPath: string;
+    modelsPath: string;
+    model: string;
+    upstreamBaseUrl: string;
+    workspace: string;
+  };
 }
 
 /**
@@ -83,6 +98,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
       : resolve(process.cwd());
   const dataDir = env.PLATFORM_DATA_DIR?.trim() ? resolve(env.PLATFORM_DATA_DIR) : join(platformRoot, "data");
   const enginesDir = env.PLATFORM_ENGINES_DIR?.trim() ? resolve(env.PLATFORM_ENGINES_DIR) : join(platformRoot, "engines");
+  const gushBinary = env.PLATFORM_GUSH_CODEX_BIN?.trim() || (env.GUSH_DESKTOP_CODEX_BIN?.trim() || "E:/Gush Studio/runtime/gush/bin/gush-app-server.exe");
+  const gushAuth = env.PLATFORM_GUSH_AUTH?.trim() || "C:/Users/Administrator/AppData/Roaming/cc.gush.desktop/auth.json";
+  const gushModels = env.PLATFORM_GUSH_MODELS?.trim() || "C:/Users/Administrator/AppData/Roaming/cc.gush.desktop/models.json";
+  const gushModel = env.PLATFORM_GUSH_MODEL?.trim() || "gemini-4-neon";
+  const gushUpstream = env.PLATFORM_GUSH_UPSTREAM?.trim() || "https://api.gush.cc/v1";
+  const gushWorkspace = env.PLATFORM_GUSH_WORKSPACE?.trim() || join(dataDir, "gush-workspace");
   const explicitModelHeadersTimeoutMs = optionalPositiveInteger(env.PLATFORM_EXPLICIT_MODEL_HEADERS_TIMEOUT_MS);
   return {
     platformRoot,
@@ -116,6 +137,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
       timeoutMs: optionalPositiveInteger(env.ARENA_TIMEOUT_MS),
     },
     snowCheckinLegacyPath: env.SNOW_CHECKIN_CONFIG?.trim() || "D:\\密钥\\snow-checkin\\accounts.json",
+    keyruoCodex: env.PLATFORM_KEYRUO_CODEX_BIN?.trim() ? { binary: env.PLATFORM_KEYRUO_CODEX_BIN.trim() } : undefined,
+    gush: { binary: gushBinary, authPath: gushAuth, modelsPath: gushModels, model: gushModel, upstreamBaseUrl: gushUpstream, workspace: gushWorkspace },
 
   };
 }

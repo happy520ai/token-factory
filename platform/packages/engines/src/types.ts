@@ -10,6 +10,8 @@ export interface EngineModel {
   id: string;
   name?: string;
   ownedBy?: string;
+  /** Model can return client-side function tool calls through the gateway. */
+  supportsToolCall?: boolean;
   /** Upstream declares a selectable reasoning effort (thinking level). */
   supportsReasoning?: boolean;
   /**

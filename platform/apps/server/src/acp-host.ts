@@ -11,6 +11,7 @@
 //    会话创建时显式 allow 才自动选 allow 类选项。
 
 import { spawn as nodeSpawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ccodeStreamRedactor } from "./ccode.js";
@@ -83,6 +84,10 @@ export interface AcpHostOptions {
   authMethodId?: string;
   logger?: { info(channel: string, message: string): void; warn(channel: string, message: string): void };
   spawn?: AcpSpawn;
+  /** 仅允许 Agent 子进程继承这些环境变量；不设时保持现有继承行为。 */
+  envAllowlist?: string[];
+  /** 给每个 owner 派生独立工作区根。 */
+  ownerWorkspace?: boolean;
   now?: () => number;
 }
 
@@ -184,7 +189,8 @@ export class AcpHost {
     const limit = this.options.maxSessionsPerOwner ?? 4;
     if (mine.length >= limit) throw new AcpError(409, `会话数已达上限 ${limit}，先结束旧会话`);
 
-    const workspace = this.prepareWorkspace(input.cwd);
+    const ownerRoot = this.options.ownerWorkspace ? join(this.options.workspaceRoot, createHash("sha256").update(owner).digest("hex")) : this.options.workspaceRoot;
+    const workspace = this.prepareWorkspace(input.cwd, ownerRoot);
     const agent = await this.ensureAgent(owner, workspace);
     const created = (await agent.connection.request(
       "session/new",
@@ -320,8 +326,8 @@ export class AcpHost {
     return session;
   }
 
-  private prepareWorkspace(cwd?: string): string {
-    const root = resolve(this.options.workspaceRoot);
+  private prepareWorkspace(cwd?: string, workspaceRoot = this.options.workspaceRoot): string {
+    const root = resolve(workspaceRoot);
     const target = cwd?.trim() || ".";
     // 只允许 root 之下：绝对路径与 .. 穿越都按 relative 结果判定，避免前缀误判。
     const resolved = resolve(root, target);
@@ -352,9 +358,12 @@ export class AcpHost {
         .filter(([name]) => /(?:API_KEY|_TOKEN|_SECRET|PASSWORD)$/i.test(name))
         .map(([, value]) => value),
     );
+    const inherited = this.options.envAllowlist
+      ? Object.fromEntries(this.options.envAllowlist.flatMap((name) => process.env[name] === undefined ? [] : [[name, process.env[name]]]))
+      : process.env;
     const child = this.spawn(spec.command, spec.args, {
       cwd: spec.cwd,
-      env: { ...process.env, ...spec.env },
+      env: { ...inherited, ...spec.env },
       windowsHide: true,
     });
     const agent: AgentRuntime = {

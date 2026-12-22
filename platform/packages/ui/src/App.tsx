@@ -4,6 +4,10 @@ import ArenaPanel from "./ArenaPanel.js";
 import AStudioOnboardPage, { ASTUDIO_ONBOARD_PATH } from "./AStudioOnboardPage.js";
 import Benefits from "./Benefits.js";
 import CCodePanel from "./CCodePanel.js";
+import GushPanel from "./GushPanel.js";
+import PhanthyPanel from "./PhanthyPanel.js";
+import PhanthyCliPanel from "./PhanthyCliPanel.js";
+import PhanthyGuiPanel from "./PhanthyGuiPanel.js";
 import GrowthPanel from "./GrowthPanel.js";
 import ImageGenPanel from "./ImageGenPanel.js";
 import OnboardingPanel from "./OnboardingPanel.js";
@@ -20,6 +24,7 @@ import Icon from "./Icon.js";
 import MeshPanel from "./MeshPanel.js";
 import WorkBoardPanel from "./WorkBoardPanel.js";
 import AccountModelsPanel from "./AccountModelsPanel.js";
+import ModelPoolsPanel from "./ModelPoolsPanel.js";
 import { subscribeVisibleRefresh } from "./visible-refresh.js";
 import { rememberRecentPage } from "./console-navigation.js";
 import ConsoleNavigation from "./ConsoleNavigation.js";
@@ -45,7 +50,7 @@ import {
   type UsageChangeItem,
 } from "./api.js";
 
-type Page = "overview" | "engines" | "accounts" | "workboard" | "mesh" | "benefits" | "image" | "arena" | "tools" | "ccode" | "leakcheck" | "gateway" | "config" | "usage" | "settings";
+type Page = "overview" | "engines" | "accounts" | "workboard" | "mesh" | "benefits" | "image" | "arena" | "tools" | "ccode" | "gush" | "phanthy" | "phanthy-cli" | "phanthy-gui" | "leakcheck" | "gateway" | "model-pools" | "config" | "usage" | "settings";
 
 const PAGES: Array<{ id: Page; label: string; hint: string }> = [
   { id: "overview", label: "总览", hint: "两个引擎与统一网关的实时状态" },
@@ -58,18 +63,23 @@ const PAGES: Array<{ id: Page; label: string; hint: string }> = [
   { id: "arena", label: "Arena", hint: "独立双路评估面板：手动授权副作用" },
   { id: "tools", label: "AI 工具目录", hint: "按用途发现免费层级与本地 AI 工具" },
   { id: "ccode", label: "CCode 终端", hint: "官方 CLI 托管终端：受控 PTY、会话管理与托管账号连接" },
+  { id: "gush", label: "Gush 托管", hint: "直接托管 Gush app-server，统一模型调用与任务会话" },
+  { id: "phanthy", label: "Phanthy ACP", hint: "官方 Phanthy Code ACP 托管：隔离工作区、会话调用与审批" },
+  { id: "phanthy-cli", label: "Phanthy PCL 终端", hint: "通过官方 PCL 登录态启动 Phanthy Code 原生 CLI 终端" },
+  { id: "phanthy-gui", label: "Phanthy GUI 桥接", hint: "通过官方 PhanthyWork 本地 sidecar 转发会话协议" },
   { id: "leakcheck", label: "泄漏自查", hint: "默认仅查本地库；免费在线查询需单独授权，查询不留历史，未命中不代表安全" },
   { id: "config", label: "配置", hint: "语音密钥池、Agent2API 插件与 Magpie 配置" },
   { id: "gateway", label: "网关", hint: "客户端 Token、模型路由与模型目录" },
+  { id: "model-pools", label: "号池模型", hint: "按号池勾选模型、更新上游清单并热加载到 ZCode coding-hub 列表" },
   { id: "usage", label: "用量", hint: "两侧用量归一化后的日报" },
   { id: "settings", label: "设置", hint: "调试日志、模型别名与运行路径" },
 ];
 
 const NAV_GROUPS: Array<{ label: string; pages: Page[] }> = [
   { label: "监控", pages: ["overview", "usage", "workboard"] },
-  { label: "网关", pages: ["gateway", "mesh"] },
+  { label: "网关", pages: ["gateway", "model-pools", "mesh"] },
   { label: "资源", pages: ["accounts", "engines", "benefits"] },
-  { label: "工具", pages: ["tools", "ccode", "leakcheck", "image", "arena"] },
+  { label: "工具", pages: ["tools", "ccode", "gush", "phanthy-cli", "phanthy-gui", "phanthy", "leakcheck", "image", "arena"] },
   { label: "系统", pages: ["config", "settings"] },
 ];
 
@@ -95,10 +105,12 @@ export default function App() {
   const [commandOpen, setCommandOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState<number | null>(null);
+  const [catalogRefreshNonce, setCatalogRefreshNonce] = useState(0);
   const refreshInFlight = useRef(false);
 
   // 仅刷新控制面状态（api.status）：不碰上游、不重载应用；在途去重防并发。
-  const refresh = useCallback(async () => {
+  // 手动刷新时额外通知网关页重读模型目录，避免目录卡片停留旧快照。
+  const refresh = useCallback(async (reloadCatalog = false) => {
     if (refreshInFlight.current) return;
     refreshInFlight.current = true;
     setRefreshing(true);
@@ -107,6 +119,7 @@ export default function App() {
       setStatus(next);
       setError(null);
       setLastRefreshedAt(Date.now());
+      if (reloadCatalog) setCatalogRefreshNonce((value) => value + 1);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -244,7 +257,7 @@ export default function App() {
             commandOpen={commandOpen}
             onCloseCommand={() => setCommandOpen(false)}
             onNavigate={navigateTo}
-            onRefreshStatus={() => void refresh()}
+            onRefreshStatus={() => void refresh(true)}
             refreshing={refreshing}
           />
           <div className="page-title">
@@ -275,7 +288,12 @@ export default function App() {
 
         {page === "arena" ? <ArenaPanel /> : null}
         {page === "tools" ? <ToolCatalogPanel /> : null}
+        {page === "model-pools" ? <ModelPoolsPanel /> : null}
         {page === "ccode" ? <CCodePanel /> : null}
+        {page === "gush" ? <GushPanel /> : null}
+        {page === "phanthy-cli" ? <PhanthyCliPanel /> : null}
+        {page === "phanthy-gui" ? <PhanthyGuiPanel /> : null}
+        {page === "phanthy" ? <PhanthyPanel /> : null}
         {page === "leakcheck" ? <LeakCheckPage /> : null}
 
         {status ? (
@@ -288,11 +306,11 @@ export default function App() {
             {page === "benefits" ? <Benefits /> : null}
             {page === "image" ? <ImageGenPanel /> : null}
             {page === "config" ? <ConfigPage /> : null}
-            {page === "gateway" ? <GatewayPanel status={status} onChanged={refresh} /> : null}
+            {page === "gateway" ? <GatewayPanel status={status} onChanged={refresh} catalogRefreshNonce={catalogRefreshNonce} /> : null}
             {page === "usage" ? <Usage /> : null}
             {page === "settings" ? <SettingsPage status={status} /> : null}
           </>
-        ) : page !== "tools" && page !== "arena" && page !== "leakcheck" && page !== "ccode" ? (
+        ) : page !== "tools" && page !== "arena" && page !== "model-pools" && page !== "leakcheck" && page !== "ccode" && page !== "gush" && page !== "phanthy-cli" && page !== "phanthy-gui" ? (
           <div className="muted">加载中…</div>
         ) : null}
       </main>

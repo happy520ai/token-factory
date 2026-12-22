@@ -30,6 +30,7 @@ export function registerCCodeRoutes(app: FastifyInstance, options: {
   manager: CCodeManager;
   authorize(request: FastifyRequest): string | null;
   publicOrigin?: string;
+  prefix?: string;
 }): void {
   const { manager } = options;
   // Logout must invalidate already-upgraded sockets and outstanding tickets too.
@@ -158,5 +159,5 @@ export function registerCCodeRoutes(app: FastifyInstance, options: {
         socket.close(1008, "terminal unavailable"); cleanup();
       }
     });
-  }, { prefix: "/api/ccode" });
+  }, { prefix: options.prefix ?? "/api/ccode" });
 }

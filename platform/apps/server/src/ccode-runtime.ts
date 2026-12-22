@@ -33,7 +33,8 @@ export interface CCodeRuntimeStatus {
 export interface CCodeRuntime {
   status(): Promise<CCodeRuntimeStatus>;
   connect(): Promise<void>;
-  spawn(options: { cols: number; rows: number; mode: "open" | "connect" }): Promise<{ process: CCodeProcess; secrets: string[] }>;
+  readonly ownerWorkspace?: boolean;
+  spawn(options: { cols: number; rows: number; mode: "open" | "connect"; owner?: string }): Promise<{ process: CCodeProcess; secrets: string[] }>;
   close?(): void;
 }
 interface PtyModule {

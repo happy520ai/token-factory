@@ -205,6 +205,55 @@ test("AcpHost 拒绝越界工作目录、隔离 owner、限制会话数", async 
   }
 });
 
+test("AcpHost ownerWorkspace 为不同管理员分配独立根目录", async () => {
+  const workspace = tempWorkspace();
+  const { spawner, agent } = createFakeSpawner();
+  const host = new AcpHost({
+    workspaceRoot: workspace.root,
+    ownerWorkspace: true,
+    spawn: spawner,
+    launch: (_owner, input) => ({ command: "node", args: ["agent.js"], cwd: input.workspace, env: {} }),
+  });
+  try {
+    const first = await host.createSession("owner-a", {});
+    const second = await host.createSession("owner-b", {});
+    assert.notEqual(first.cwd, second.cwd);
+    assert.ok(first.cwd.startsWith(workspace.root));
+    assert.ok(second.cwd.startsWith(workspace.root));
+    assert.equal(agent.argv.length, 2);
+  } finally {
+    await host.close();
+    workspace.cleanup();
+  }
+});
+
+test("AcpHost 可用环境白名单避免把服务端秘密传给 Agent", async () => {
+  const workspace = tempWorkspace();
+  const { spawner, agent } = createFakeSpawner();
+  const previous = process.env.CODING_HUB_TEST_SECRET;
+  process.env.CODING_HUB_TEST_SECRET = "secret-that-must-stay-server-side";
+  try {
+    const host = new AcpHost({
+      workspaceRoot: workspace.root,
+      spawn: spawner,
+      envAllowlist: ["PATH"],
+      launch: () => ({ command: "node", args: ["agent.js"], cwd: workspace.root, env: {} }),
+    });
+    try {
+      await host.createSession("owner-a", {});
+      assert.equal(agent.argv[0]!.env.PATH, process.env.PATH);
+      assert.equal(agent.argv[0]!.env.CODING_HUB_TEST_SECRET, undefined);
+      assert.equal(agent.argv[0]!.env.PLATFORM_ADMIN_TOKEN, undefined);
+    } finally {
+      await host.close();
+    }
+  } finally {
+    if (previous === undefined) delete process.env.CODING_HUB_TEST_SECRET;
+    else process.env.CODING_HUB_TEST_SECRET = previous;
+    workspace.cleanup();
+  }
+});
+
 test("AcpHost 未配置凭证时 status 给出原因而不是崩溃", async () => {
   const workspace = tempWorkspace();
   const host = new AcpHost({

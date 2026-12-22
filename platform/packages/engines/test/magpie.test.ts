@@ -263,3 +263,46 @@ test("magpie state: ?last=1 fast path falls back to the full read only when null
     await close(mock);
   }
 });
+
+test("magpie refreshProviderModels: posts saved endpoints with empty key (same as Fetch models)", async () => {
+  const mock = await mockMagpie(({ method, url, body }) => {
+    if (method === "GET" && url.pathname === "/api/providers") {
+      return JSON.stringify({
+        providers: [
+          {
+            id: "xingchi",
+            name: "星驰 API",
+            chat: "https://api.xingchi.example/v1",
+            responses: "",
+            anthropic: "",
+            gemini: "",
+            modelsURL: "",
+            insecureTLS: false,
+            http1: true,
+          },
+        ],
+      });
+    }
+    if (method === "POST" && url.pathname === "/api/provider/models") {
+      const parsed = JSON.parse(body ?? "{}") as Record<string, unknown>;
+      assert.equal(parsed.id, "xingchi");
+      assert.equal(parsed.typed, true);
+      assert.equal(parsed.key, "");
+      assert.equal(parsed.chat, "https://api.xingchi.example/v1");
+      assert.equal(parsed.http1, true);
+      return JSON.stringify({ count: 3 });
+    }
+    throw new Error(`unexpected ${method} ${url.pathname}`);
+  });
+  try {
+    const magpie = adapter(mock);
+    const result = await magpie.refreshProviderModels("xingchi");
+    assert.deepEqual(result, { count: 3 });
+    assert.equal(mock.requests.length, 2);
+    const post = mock.requests.find((request) => request.path === "/api/provider/models");
+    assert.equal(post?.method, "POST");
+    assert.equal(post?.cookie, `magpie_web_${mock.webPort}=web-key`);
+  } finally {
+    await close(mock);
+  }
+});

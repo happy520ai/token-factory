@@ -13,11 +13,12 @@ import { DEFAULT_EXPIRY_PRIORITY_DAYS, DEFAULT_ROUTING_PERFORMANCE, RoutingPolic
 import { readRoutingObservations, type RoutingObservationsSnapshot } from "./routing-observations.js";
 import { readMagpieObservations } from "./magpie-observations.js";
 import { pruneSessionPins } from "./gateway.js";
-import { MODEL_FALLBACK_WINDOW_MS, SAME_RELEASE_EVIDENCE_MS, selectModelFallbacks, selectSameReleaseFallbacks, type ModelFallbackCandidate, type SmartRouteTier } from "./model-fallback.js";
+import { PHANTHY_GATEWAY_MODELS } from "./phanthy-models.js";
+import { MODEL_FALLBACK_WINDOW_MS, SAME_RELEASE_EVIDENCE_MS, providerSuggestedFallback, selectModelFallbacks, selectSameReleaseFallbacks, type ModelFallbackCandidate, type SmartRouteTier } from "./model-fallback.js";
 import { SMART_ROUTE_ALIASES, SMART_ROUTE_RELIABILITY, selectSmartRouteCandidates } from "./smart-route.js";
+import { modelReleaseKey } from "./model-performance.js";
 import { EngineRecoveryTracker } from "./gateway-recovery.js";
 import { gatewayEngineLoad } from "./gateway-load.js";
-import { modelReleaseKey } from "./model-performance.js";
 import { RecommendationEngine, type RecommendationOptions } from "./recommendations.js";
 import { MeshEngine } from "./mesh.js";
 import { VOICE_PROTOCOLS, VoicePool } from "./voice.js";
@@ -26,6 +27,7 @@ import { QuworkManagedManager } from "./quwork-managed.js";
 import { createQuworkPoolSync } from "./quwork-pool.js";
 import { getQuworkClientVersion, getQuworkDeviceInfo } from "./quwork-local.js";
 import { VibeClient } from "./vibe.js";
+import { DoubaoCliClient } from "./doubao-cli.js";
 import { MaiaAuthManager } from "./maia-auth.js";
 import { BiviaClient } from "./bivia.js";
 import { DumateBridge } from "./dumate.js";
@@ -33,6 +35,8 @@ import { PenguinBridge } from "./penguin.js";
 import { HordeImages } from "./image-horde.js";
 import { HexideImages } from "./image-hexide.js";
 import { SnowCheckinManaged } from "./snow-checkin-managed.js";
+import { GushHost } from "./gush-host.js";
+import { gushModels } from "./gush-config.js";
 import {
   isAccountModelInternalId,
   mappedAccountModels,
@@ -104,6 +108,9 @@ export class PlatformService {
   /** Live access-token clients exposed to the MAIA gateway. */
   readonly maiaSessions: MaiaSessionStore;
   readonly vibeClient: VibeClient | null;
+  /** 豆包工作官方 CLI 的文本入口；与 Vibe 同属显式命名空间，不参加引擎接力。 */
+  readonly doubaoCliClient: DoubaoCliClient | null;
+  readonly gushHost: GushHost;
   readonly hordeImages: HordeImages;
   /** Direct image provider (Hexide): not an engine, no supervisor, no failover. */
   readonly hexideImages: HexideImages;
@@ -207,6 +214,7 @@ export class PlatformService {
     maiaAuth: MaiaAuthManager,
     maiaSessions: MaiaSessionStore,
     vibeClient: VibeClient | null,
+    doubaoCliClient: DoubaoCliClient | null,
     engineKeys: PlatformSecrets,
     sessionSecret: string,
     adminToken: string,
@@ -225,6 +233,17 @@ export class PlatformService {
     this.maiaAuth = maiaAuth;
     this.maiaSessions = maiaSessions;
     this.vibeClient = vibeClient;
+    this.doubaoCliClient = doubaoCliClient;
+    this.gushHost = new GushHost({
+      binary: config.gush?.binary ?? "",
+      authPath: config.gush?.authPath ?? "",
+      workspaceRoot: config.gush?.workspace ?? join(config.dataDir, "gush-workspace"),
+      model: config.gush?.model ?? "gemini-4-neon",
+      upstreamBaseUrl: config.gush?.upstreamBaseUrl,
+      maxSessionsPerOwner: Number(process.env.PLATFORM_GUSH_MAX_SESSIONS ?? 4) || 4,
+      idleMinutes: Number(process.env.PLATFORM_GUSH_IDLE_MINUTES ?? 30) || 30,
+      logger: { info: (channel, message) => logger.info(channel, message), warn: (channel, message) => logger.warn(channel, message) },
+    });
     this.hordeImages = new HordeImages({ store, secrets: secretBox, dataDir: config.dataDir,
       onTerminal: (job) => store.recordGatewayRequest({ ...job, engine: "direct", stream: false }),
     });
@@ -303,6 +322,7 @@ export class PlatformService {
 
   static create(config: RuntimeConfig, env: NodeJS.ProcessEnv = process.env): PlatformService {
     const vibeClient = VibeClient.fromEnv(env);
+    const doubaoCliClient = DoubaoCliClient.fromEnv(env);
     mkdirSync(config.dataDir, { recursive: true });
     mkdirSync(config.logsDir, { recursive: true });
     const logger = new Logger(join(config.logsDir, "platform.log"));
@@ -469,6 +489,7 @@ export class PlatformService {
       maiaAuth,
       maiaSessions,
       vibeClient,
+      doubaoCliClient,
       { magpieWebKey, agent2apiApiKey },
       sessionSecret,
       adminToken,
@@ -610,6 +631,8 @@ export class PlatformService {
 
   async stop(): Promise<void> {
     this.vibeClient?.close();
+    this.doubaoCliClient?.close();
+    this.gushHost.close();
     this.maiaAuth.close();
     if (this.debugPruneTimer) clearInterval(this.debugPruneTimer);
     this.debugPruneTimer = null;
@@ -704,7 +727,9 @@ export class PlatformService {
   private recentModelOutcomes(now: number, windowMs = MODEL_FALLBACK_WINDOW_MS): RecentModelOutcomeSnapshot {
     const boundedWindowMs = Math.max(1, windowMs);
     const cached = this.modelOutcomeCache;
-    if (cached && cached.windowMs === boundedWindowMs && now >= cached.at && now - cached.at < 1_000) return cached.snapshot;
+    if (cached && cached.windowMs === boundedWindowMs && now >= cached.at && now - cached.at < 1_000) {
+      return cached.snapshot;
+    }
     const rows = this.store.db.prepare(
       "SELECT engine, model, " +
       "SUM(CASE WHEN status >= 200 AND status < 300 THEN 1 ELSE 0 END) AS ok, " +
@@ -778,7 +803,10 @@ export class PlatformService {
       observations: this.modelSpeedObservations(now).rows,
       magpieObservations: this.magpieSpeedObservations(now).rows,
       isPenalized: (candidate) => this.isPenalizedCandidate(candidate),
-      activeLoad: (candidate) => gatewayEngineLoad(this, candidate.engine),
+      activeLoad: (candidate) => gatewayEngineLoad(
+        this,
+        candidate.engine,
+      ),
       recoveryPenalty: (candidate) => this.engineRecoveryPenalty(
         modelKey(catalogName(candidate.engine, candidate.model)), candidate.engine,
       ),
@@ -836,6 +864,19 @@ export class PlatformService {
     });
   }
 
+  /** A provider's explicit pause notice may name a same-provider replacement. */
+  async providerSuggestedModelFallback(
+    original: EngineCandidate,
+    suggestedModel: string,
+  ): Promise<ModelFallbackCandidate | null> {
+    return providerSuggestedFallback(
+      original,
+      suggestedModel,
+      await this.catalogPairs(),
+      (candidate) => this.isPenalizedCandidate(candidate),
+    );
+  }
+
   /** Bounded, evidence-backed alternatives; only consulted after the original model fails. */
   async modelFallbackCandidates(
     model: string,
@@ -851,7 +892,6 @@ export class PlatformService {
       body,
       catalog: await this.catalogPairs(),
       recentSuccesses: outcomes.recentSuccesses,
-      lastRoutedAt: outcomes.lastRoutedAt,
       recommendations: this.recommendationEngine.cachedSnapshot(),
       observations: this.modelSpeedObservations(now).rows,
       magpieObservations: this.magpieSpeedObservations(now).rows,
@@ -1053,6 +1093,9 @@ export class PlatformService {
         : [
             ...maiaModels,
             ...(this.vibeClient?.models() ?? []),
+            ...(this.doubaoCliClient?.models() ?? []),
+            ...gushModels(this.config.gush ?? { binary: "", authPath: "", modelsPath: "", model: "gemini-4-neon", upstreamBaseUrl: "", workspace: join(this.config.dataDir, "gush-workspace") }),
+            ...PHANTHY_GATEWAY_MODELS,
             ...this.hordeImages.models(),
             ...this.hexideImages.models(),
             ...this.voiceModels(),
