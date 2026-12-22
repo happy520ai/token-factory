@@ -11,12 +11,69 @@ export interface ModelFallbackCandidate extends EngineCandidate {
    * `same-release`: the very same release on another relay or engine, tried
    * before any other model. The other two pick a different release.
    */
-  reason: "same-release" | "recent-success" | "expiring-credits";
+  reason: "same-release" | "recent-success" | "expiring-credits" | "provider-suggested";
 }
 
 /** Same-release relays need a success in this window; a week covers relays used only occasionally. */
 export const SAME_RELEASE_EVIDENCE_MS = 7 * 24 * 60 * 60 * 1000;
 export const SAME_RELEASE_LIMIT = 3;
+
+/** Parse a named replacement only when the refusal pauses the requested model. */
+export function parseProviderSuggestedModel(message: string, requestedModel: string): string | null {
+  const paused = /([a-z0-9][a-z0-9_.-]*(?:\/[a-z0-9][a-z0-9_.-]*)?)\s*(?:is\s+paused\b|暂停(?:供应|服务)?)/i.exec(message);
+  if (!paused || modelKey(modelReleaseKey(paused[1]!)) !== modelKey(modelReleaseKey(catalogName("agent2api", requestedModel)))) return null;
+  const suggestion = /(?:切换到|切换为|switch\s+to)\s*[`"']?([a-z0-9][a-z0-9_-]*(?:\.[a-z0-9_-]+)*(?:\/[a-z0-9][a-z0-9_.-]*)?)/i.exec(message);
+  return suggestion?.[1] ?? null;
+}
+
+/**
+ * A provider may explicitly tell the client that a model is paused and name a
+ * replacement. This path is deliberately separate from the capability-ranked
+ * fallback list: provider-suggested replacements are authoritative only when
+ * the requested pair and the replacement are published by the same engine.
+ */
+export function providerSuggestedFallback(
+  original: EngineCandidate,
+  suggestedModel: string,
+  catalog: readonly EngineCandidate[],
+  isPenalized?: (candidate: EngineCandidate) => boolean,
+): ModelFallbackCandidate | null {
+  const requestedProvider = providerPrefix(original);
+  const suggested = suggestedModel.trim();
+  if (!suggested || !requestedProvider) return null;
+  const candidate = catalog.find((entry) =>
+    entry.engine === original.engine &&
+    providerPrefix(entry) === requestedProvider &&
+    modelKey(modelReleaseKey(providerModelKey(entry, requestedProvider))) === modelKey(modelReleaseKey(suggested)) &&
+    modelKey(catalogName(entry.engine, entry.model)) !== modelKey(catalogName(original.engine, original.model)) &&
+    !isPenalized?.(entry),
+  );
+  return candidate ? { ...candidate, reason: "provider-suggested" } : null;
+}
+
+/** Keep provider-specific aliases together (`apifuli-gpt-6-astra`). */
+function providerPrefix(candidate: EngineCandidate): string | null {
+  if (candidate.engine === "magpie") {
+    const parts = candidate.model.split("/");
+    return parts.length > 1 ? parts.slice(0, -1).join("/").toLowerCase() : null;
+  }
+  const name = catalogName(candidate.engine, candidate.model).trim().toLowerCase();
+  const family = /(?:^|[-/])(gpt|chatgpt|claude|gemini|qwen|deepseek|glm|kimi|minimax|longcat)(?:[-_.\d]|$)/i.exec(name);
+  if (!family || family.index === undefined) return null;
+  const familyStart = family.index + (family[0]![0] === "-" || family[0]![0] === "/" ? 1 : 0);
+  return familyStart > 0 ? name.slice(0, familyStart - 1) : null;
+}
+
+function providerModelKey(candidate: EngineCandidate, provider: string): string {
+  const name = catalogName(candidate.engine, candidate.model).trim();
+  if (candidate.engine === "agent2api") {
+    for (const separator of ["-", "/"]) {
+      const prefix = `${provider}${separator}`;
+      if (name.toLowerCase().startsWith(prefix)) return modelKey(name.slice(prefix.length));
+    }
+  }
+  return modelKey(name);
+}
 
 /** Cross-model replay is only defined for text chat and the native Responses API. */
 export function canFallbackModel(endpoint: string, body: Record<string, unknown> | null): boolean {

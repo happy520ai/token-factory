@@ -44,6 +44,8 @@ const OTHER_MODELS = ["kimi-k3.1-pro", "gemini-4-neon"];
 /** Another relay of the original release on the same engine (casa- wrapper). */
 const RELAY = "casa-gpt-5.3";
 const MODELS = [ORIGINAL, ALTERNATIVE, ...OTHER_MODELS, RELAY];
+const APIFULI_PAUSED = "apifuli-gpt-6.3-astra";
+const APIFULI_REPLACEMENT = "apifuli-gpt-6-astra";
 const CHAT = "/v1/chat/completions";
 const RESPONSES = "/v1/responses";
 const frame = (value: unknown): string => `data: ${JSON.stringify(value)}\n\n`;
@@ -110,7 +112,11 @@ function requestBody(endpoint: string, extra: Record<string, unknown> = {}): Rec
   };
 }
 
-async function harness(t: TestContext, env: Record<string, string> = {}) {
+async function harness(
+  t: TestContext,
+  env: Record<string, string> = {},
+  engineModels: Partial<Record<Engine, string[]>> = {},
+) {
   const directory = mkdtempSync(join(tmpdir(), "coding-hub-model-fallback-"));
   const calls: EngineCall[] = [];
   const scripts = new Map<string, EngineScript>();
@@ -136,7 +142,7 @@ async function harness(t: TestContext, env: Record<string, string> = {}) {
     const app = Fastify({ logger: false });
     engines.push(app);
     app.get("/v1/models", async () => ({
-      data: MODELS.map((model) => ({ id: engine === "magpie" ? `fixture/${model}` : model, kind: "chat" })),
+      data: (engineModels[engine] ?? MODELS).map((model) => ({ id: engine === "magpie" ? `fixture/${model}` : model, kind: "chat" })),
     }));
     for (const endpoint of [CHAT, RESPONSES, "/v1/embeddings"]) {
       app.post(endpoint, async (request, reply) => {
@@ -148,6 +154,17 @@ async function harness(t: TestContext, env: Record<string, string> = {}) {
           : { body: success(String(call.body.model), endpoint) });
         reply.code(response.status ?? 200);
         if (response.sse) reply.type("text/event-stream");
+        if (response.body && typeof response.body === "object" && "__chunks" in response.body) {
+          const fixture = response.body as { __chunks: string[]; delayMs?: number; hang?: boolean };
+          reply.hijack();
+          reply.raw.writeHead(response.status ?? 200, { "content-type": "text/event-stream" });
+          fixture.__chunks.forEach((chunk, index) => setTimeout(() => {
+            if (reply.raw.destroyed) return;
+            reply.raw.write(chunk);
+            if (!fixture.hang && index === fixture.__chunks.length - 1) reply.raw.end();
+          }, (fixture.delayMs ?? 5) * (index + 1)));
+          return;
+        }
         return reply.send(response.body);
       });
     }
@@ -622,6 +639,87 @@ for (const refusal of [
   });
 }
 
+test("Provider-paused model: switch to the same provider's explicitly named replacement", { timeout: 20_000 }, async (t) => {
+  const h = await harness(t, {}, { magpie: [], agent2api: [APIFULI_PAUSED, APIFULI_REPLACEMENT] });
+  const before = 0;
+  assert.deepEqual(await h.service.providerSuggestedModelFallback(
+    { engine: "agent2api", model: APIFULI_PAUSED }, "gpt-6-astra",
+  ), { engine: "agent2api", model: APIFULI_REPLACEMENT, reason: "provider-suggested" });
+  h.script("agent2api", APIFULI_PAUSED, {
+    status: 400,
+    body: { error: { message: "上游返回 400: gpt-6.3-astra 暂停供应，恢复时间另行通知，请先切换到 gpt-6-astra 继续使用（Codex 输入 /model）。 gpt-6.3-astra is paused until further notice; please switch to gpt-6-astra.", type: "invalid_request_error", code: "invalid_request" } },
+  });
+  const body = requestBody(CHAT, { model: `pool/${APIFULI_PAUSED}` });
+  const response = await h.post(CHAT, body);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("x-platform-model-fallback"), "true");
+  assert.equal(decodeURIComponent(response.headers.get("x-platform-requested-model") ?? ""), `pool/${APIFULI_PAUSED}`);
+  assert.equal(decodeURIComponent(response.headers.get("x-platform-resolved-model") ?? ""), `agent2api/${APIFULI_REPLACEMENT}`);
+  assert.equal(response.headers.get("x-platform-fallback-reason"), "provider-suggested");
+  assert.deepEqual(await response.json(), success(APIFULI_REPLACEMENT, CHAT));
+  assert.deepEqual(h.calls.map((call) => `${call.engine}/${call.body.model}`), [
+    `agent2api/${APIFULI_PAUSED}`, `agent2api/${APIFULI_REPLACEMENT}`,
+  ]);
+  for (const call of h.calls) assert.deepEqual(call.body, { ...body, model: call.body.model });
+  assert.deepEqual((await h.audit(before)).slice(before).map((row) => [row.engine, row.model, row.status]), [
+    ["agent2api", APIFULI_REPLACEMENT, 200],
+  ]);
+});
+
+test("Apifuli Astra tool SSE idle timeout hands the unchanged request to one proven alternative", { timeout: 20_000 }, async (t) => {
+  const h = await harness(t, {}, { magpie: [], agent2api: [APIFULI_PAUSED, ALTERNATIVE] });
+  const before = await h.seed([ALTERNATIVE]);
+  const previousIdleTimeout = process.env.PLATFORM_APIFULI_ASTRA_TOOL_IDLE_MS;
+  process.env.PLATFORM_APIFULI_ASTRA_TOOL_IDLE_MS = "20";
+  t.after(() => {
+    if (previousIdleTimeout === undefined) delete process.env.PLATFORM_APIFULI_ASTRA_TOOL_IDLE_MS;
+    else process.env.PLATFORM_APIFULI_ASTRA_TOOL_IDLE_MS = previousIdleTimeout;
+  });
+  const body = requestBody(CHAT, {
+    model: `pool/${APIFULI_PAUSED}`,
+    stream: true,
+    tools: [{ type: "function", function: { name: "read_fixture", parameters: { type: "object", properties: { path: { type: "string" } } } } }],
+  });
+  h.script("agent2api", APIFULI_PAUSED, {
+    sse: true,
+    body: { __chunks: [frame({ id: "partial", model: APIFULI_PAUSED, choices: [{ index: 0, delta: { reasoning_content: "unreleased reasoning" }, finish_reason: null }] })], hang: true },
+  });
+  const response = await h.post(CHAT, body);
+  assert.equal(response.status, 200);
+  const stream = await response.text();
+  assert.match(stream, /fixture answer/);
+  assert.doesNotMatch(stream, /unreleased reasoning/);
+  assert.ok(stream.includes("[DONE]"));
+  assert.deepEqual(h.calls.map((call) => `agent2api/${call.body.model}`), [
+    `agent2api/${APIFULI_PAUSED}`, `agent2api/${ALTERNATIVE}`,
+  ]);
+  assert.deepEqual(h.calls[1]?.body, { ...body, model: ALTERNATIVE });
+  assert.deepEqual((await h.audit(before)).slice(before).map((row) => [row.engine, row.model, row.status]), [
+    ["agent2api", ALTERNATIVE, 200],
+  ]);
+});
+
+test("Provider-paused replacement failure does not fan out to unrelated models", { timeout: 20_000 }, async (t) => {
+  const h = await harness(t, {}, { magpie: [], agent2api: [APIFULI_PAUSED, APIFULI_REPLACEMENT, ALTERNATIVE] });
+  const before = await h.seed([APIFULI_REPLACEMENT]);
+  h.script("agent2api", APIFULI_PAUSED, {
+    status: 400,
+    body: { error: { message: "gpt-6.3-astra is paused; please switch to gpt-6-astra", type: "invalid_request_error" } },
+  });
+  h.script("agent2api", APIFULI_REPLACEMENT, {
+    status: 400,
+    body: { error: { message: "invalid tool schema", type: "invalid_request_error" } },
+  });
+  const response = await h.post(CHAT, requestBody(CHAT, { model: `pool/${APIFULI_PAUSED}` }));
+  assert.equal(response.status, 400);
+  assert.equal(response.headers.get("x-platform-model-fallback"), null);
+  await response.text();
+  assert.deepEqual(h.calls.map((call) => `${call.engine}/${call.body.model}`), [
+    `agent2api/${APIFULI_PAUSED}`, `agent2api/${APIFULI_REPLACEMENT}`,
+  ]);
+  assert.equal((await h.audit(before)).length, before + 1);
+});
+
 test("HTTP fallback: PLATFORM_EXPLICIT_MODEL_CONTINUITY=0 keeps an explicit pool name pinned", { timeout: 20_000 }, async (t) => {
   const h = await harness(t, { PLATFORM_EXPLICIT_MODEL_CONTINUITY: "0" });
   const before = await h.seed();
@@ -803,6 +901,8 @@ for (const overflow of [
   "prompt is too long: 100001 tokens > 100000 maximum",
   "OpenXLab 书端: estimated input tokens exceed the model's context limit",
   "invalid params, context window exceeds limit (2013)",
+  "上游返回 400: Prompt exceeds max_seq",
+  "Prompt exceeds max_seq_len",
 ]) {
   test(`Context overflow (${overflow.slice(0, 28)}): a larger window serves the same turn`, { timeout: 20_000 }, async (t) => {
     const h = await harness(t);
@@ -819,13 +919,59 @@ for (const overflow of [
   });
 }
 
-test("Context overflow with nowhere to go keeps the original 400", { timeout: 20_000 }, async (t) => {
+test("Context overflow with nowhere to go returns a standard context error", { timeout: 20_000 }, async (t) => {
   const h = await harness(t);
   const refusal = { status: 400, body: { error: { message: "prompt is too long: 100001 tokens > 100000 maximum", type: "invalid_request_error" } } };
   h.failOriginal(refusal);
   const response = await h.post(CHAT, requestBody(CHAT));
   assert.equal(response.status, 400);
+  assert.deepEqual(await response.json(), { error: { ...refusal.body.error, code: "context_length_exceeded" } });
+});
+
+const maxSeqError = { message: "上游返回 400: Prompt exceeds max_seq", type: "invalid_request_error", code: "invalid_request" };
+for (const endpoint of [CHAT, RESPONSES]) {
+  for (const failure of [
+    { name: "HTTP 400", response: { status: 400, body: { error: maxSeqError } }, stream: false },
+    { name: "plain-text HTTP 400", response: { status: 400, body: maxSeqError.message }, stream: false },
+    { name: "stream request with HTTP 400", response: { status: 400, body: { error: maxSeqError } }, stream: true },
+    { name: "HTTP 200 error envelope", response: { body: { error: maxSeqError } }, stream: false },
+    {
+      name: "pre-output SSE error", response: {
+        body: endpoint === RESPONSES ? event("response.failed", { response: { status: "failed", error: maxSeqError } }) : frame({ error: maxSeqError }),
+        sse: true,
+      }, stream: true,
+    },
+  ]) {
+    test(`Context overflow ${endpoint} ${failure.name}: normalize max_seq without trimming or rotating`, { timeout: 20_000 }, async (t) => {
+      const h = await harness(t);
+      h.failOriginal(failure.response);
+      const body = requestBody(endpoint, { model: `pool/${ORIGINAL}`, stream: failure.stream });
+      const response = await h.post(endpoint, body);
+      assert.equal(response.status, 400);
+      assert.match(response.headers.get("content-type") ?? "", /application\/json/);
+      const result = await response.json() as { error: { message: string; type: string; code: string; provider_code?: string } };
+      assert.equal(result.error.message, maxSeqError.message);
+      assert.equal(result.error.type, "invalid_request_error");
+      assert.equal(result.error.code, "context_length_exceeded");
+      if (typeof failure.response.body !== "string" || failure.response.sse) assert.equal(result.error.provider_code, "invalid_request");
+      assert.equal(response.headers.get("x-platform-model-fallback"), null);
+      assert.equal(h.calls.length, 1, "a model-wide max_seq error must not rotate accounts or silently change models");
+      assert.deepEqual(h.calls[0]?.body, { ...body, model: ORIGINAL });
+      assert.deepEqual((await h.audit()).map((row) => [row.engine, row.model, row.status, row.stream]), [
+        ["agent2api", ORIGINAL, 400, failure.stream ? 1 : 0],
+      ]);
+    });
+  }
+}
+
+test("Context overflow detection ignores request fields echoed in an unrelated refusal", { timeout: 20_000 }, async (t) => {
+  const h = await harness(t);
+  const refusal = { status: 400, body: { error: { message: "invalid tool schema", type: "invalid_request_error" }, request: { prompt: "Prompt exceeds max_seq" } } };
+  h.failOriginal(refusal);
+  const response = await h.post(CHAT, requestBody(CHAT, { model: `pool/${ORIGINAL}` }));
+  assert.equal(response.status, 400);
   assert.deepEqual(await response.json(), refusal.body);
+  assert.equal(h.calls.length, 1);
 });
 
 test("Continuity: an explicit relay that no longer has the model (404) moves to the same release elsewhere", { timeout: 20_000 }, async (t) => {
@@ -947,6 +1093,79 @@ test("account publication: a disabled tombstone is refused even when managedOnly
   assert.equal(response.status, 403);
   assert.match(JSON.stringify(await response.json()), /入口已禁用/);
   assert.equal(h.calls.length, 0, "撤下入口不得落回默认引擎池");
+});
+
+test("Doubao published SSE exposes headers before the first content delta", { timeout: 20_000 }, async (t) => {
+  const h = await harness(t);
+  const alias = "pool/doubaowork-person-deepseek-v4-1-flash-261017";
+  h.service.store.kvSet(ACCOUNT_MODELS_STATE_KEY, JSON.stringify([{
+    id: "pub-doubaowork", engine: "agent2api", accountId: "fixture-doubao", provider: "doubaowork",
+    accountName: "Doubao fixture", model: "person-deepseek-v4-1-flash-261017", alias, gatewayModel: alias, scope: "account",
+    enabled: true, verifiedAt: Date.now(), lastProbe: null,
+  }]));
+  h.service.store.kvSet(ACCOUNT_MODELS_SETTINGS_KEY, JSON.stringify({ managedOnly: false }));
+  h.script("agent2api", alias, () => ({
+    status: 200,
+    sse: true,
+    body: { __chunks: [
+      ": keepalive\n\n",
+      frame({ id: "chatcmpl_fixture", model: alias, choices: [{ index: 0, delta: { content: "PONG" }, finish_reason: null }] }) +
+        frame({ id: "chatcmpl_fixture", model: alias, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }) + "data: [DONE]\n\n",
+    ], delayMs: 5 },
+  }));
+  const started = Date.now();
+  const response = await h.post(CHAT, requestBody(CHAT, { model: alias, stream: true }));
+  const headersMs = Date.now() - started;
+  assert.equal(response.status, 200);
+  assert.ok(headersMs < 1_000, `Doubao SSE headers took ${headersMs}ms`);
+  assert.match(response.headers.get("content-type") ?? "", /text\/event-stream/);
+  const text = await response.text();
+  assert.ok(text.includes("data: [DONE]"));
+  assert.deepEqual(h.calls.map((call) => `${call.engine}/${call.body.model}`), [`agent2api/${alias}`]);
+  assert.equal(h.calls[0]?.body.reasoning_effort, "low");
+});
+
+test("Doubao published route reports a stream error without cross-model fallback", { timeout: 20_000 }, async (t) => {
+  const h = await harness(t);
+  const alias = "pool/doubaowork-person-deepseek-v4-1-flash-261017";
+  h.service.store.kvSet(ACCOUNT_MODELS_STATE_KEY, JSON.stringify([{
+    id: "pub-doubaowork-fixed", engine: "agent2api", accountId: "fixture-doubao", provider: "doubaowork",
+    accountName: "Doubao fixture", model: "person-deepseek-v4-1-flash-261017", alias, gatewayModel: alias, scope: "account",
+    enabled: true, verifiedAt: Date.now(), lastProbe: null,
+  }]));
+  h.service.store.kvSet(ACCOUNT_MODELS_SETTINGS_KEY, JSON.stringify({ managedOnly: false }));
+  let fallbackLookups = 0;
+  h.service.modelFallbackCandidates = async () => {
+    fallbackLookups++;
+    return [{ engine: "magpie", model: ALTERNATIVE, reason: "recent-success" }];
+  };
+  h.script("agent2api", alias, {
+    sse: true,
+    body: frame({ error: { message: "豆包工作：上游返回了无法解析的错误" } }),
+  });
+  const response = await h.post(CHAT, requestBody(CHAT, { model: alias, stream: true }));
+  const text = await response.text();
+  assert.equal(response.status, 200);
+  assert.match(text, /上游返回了无法解析的错误/);
+  assert.equal(fallbackLookups, 0, "账号公开发布必须保持固定路由");
+  assert.deepEqual(h.calls.map((call) => `${call.engine}/${call.body.model}`), [`agent2api/${alias}`]);
+  await h.audit();
+});
+
+test("Doubao pinned DeepSeek Flash alias preserves explicit reasoning effort", { timeout: 20_000 }, async (t) => {
+  const h = await harness(t);
+  const alias = "pool/doubaowork-person-deepseek-v4-1-flash-261017";
+  h.service.store.kvSet(ACCOUNT_MODELS_STATE_KEY, JSON.stringify([{
+    id: "pub-doubaowork", engine: "agent2api", accountId: "fixture-doubao", provider: "doubaowork",
+    accountName: "Doubao fixture", model: "person-deepseek-v4-1-flash-261017", alias, gatewayModel: alias, scope: "account",
+    enabled: true, verifiedAt: Date.now(), lastProbe: null,
+  }]));
+  h.service.store.kvSet(ACCOUNT_MODELS_SETTINGS_KEY, JSON.stringify({ managedOnly: false }));
+  h.script("agent2api", alias, { body: success(alias, CHAT) });
+  const response = await h.post(CHAT, requestBody(CHAT, { model: alias, reasoning_effort: "high" }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), success(alias, CHAT));
+  assert.equal(h.calls[0]?.body.reasoning_effort, "high");
 });
 
 test("account publication: an enabled alias stays pinned to its selected engine and alias", { timeout: 20_000 }, async (t) => {

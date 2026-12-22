@@ -15,6 +15,11 @@ import {
   streamUnstableNow,
   clearStreamUnstable,
   retryBudgetExceeded,
+  TOOL_BUFFER_DEADLINE_MS,
+  TOOL_BUFFER_RETRY_DEADLINE_MS,
+  TOOL_BUFFER_NO_CONTENT_DEADLINE_MS,
+  TOOL_BUFFER_NO_CONTENT_RETRY_DEADLINE_MS,
+  TOOL_LIMIT_FALLBACK_BUDGET_MS,
 } from "../src/gateway.js";
 import { gatewayEngineLoad } from "../src/gateway-load.js";
 import type { EngineCandidate } from "../src/engine-catalog.js";
@@ -304,11 +309,11 @@ test("跨模型总尝试预算：账号轮换与两个备用共用 12 次上限"
   }
 });
 
-test("跨模型时间预算：150 秒耗尽后保留上游错误，不再查询备用", async (t) => {
+test("跨模型时间预算：420 秒耗尽后保留上游错误，不再查询备用", async (t) => {
   let now = Date.now();
   t.mock.method(Date, "now", () => now);
   const engine = await fakeEngine(() => {
-    now += 150_001;
+    now += 420_001;
     return { status: 503, body: { error: { message: "original timeout failure" } } };
   });
   const { service } = makeService({ magpieBase: engine.url, candidates: [{ engine: "magpie", model: "m1" }] });
@@ -449,6 +454,51 @@ for (const mode of ["head", "buffered"] as const) {
       });
     }
   }
+}
+
+for (const mode of ["head", "buffered"] as const) {
+test(`Doubao deterministic parse error (${mode}) skips account rotation and enters model fallback`, { timeout: 10_000 }, async () => {
+  clearStreamUnstable();
+  clearRotationState();
+  const model = "doubaowork-person-deepseek-v4-1-flash-261017";
+  const fallbackModel = "doubao-fallback";
+  const refusal = mode === "head"
+    ? `event: error\ndata: ${JSON.stringify({ message: "豆包工作：上游返回了无法解析的错误" })}\n\n`
+    : `data: ${JSON.stringify({ error: { message: "豆包工作：上游返回了无法解析的错误" } })}\n\n`;
+  const done = 'data: {"choices":[{"delta":{"content":"fallback answer"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
+  const engine = await fakeEngine((_session, _index, payload) => payload?.model === model
+    ? { status: 200, contentType: "text/event-stream", body: refusal }
+    : { status: 200, contentType: "text/event-stream", body: done });
+  const { service, calls } = makeService({
+    magpieBase: engine.url,
+    agent2apiBase: engine.url,
+    candidates: [{ engine: "agent2api", model }],
+    route: { engine: "agent2api", model, ruleId: null },
+    modelFallbacks: [{ engine: "magpie", model: fallbackModel, reason: "recent-success" }],
+  });
+  if (mode === "buffered") markStreamUnstable(`agent2api/${model}`);
+  const server = await hub(service);
+  try {
+    const response = await post(
+      server.url,
+      { ...CONVERSATION, model: `pool/${model}`, stream: true },
+      "/v1/chat/completions",
+      { "x-session-id": "doubao-parse-error-fallback" },
+    );
+    assert.equal(response.status, 200, response.text);
+    assert.match(response.text, /fallback answer/);
+    assert.match(response.text, /\[DONE\]/);
+    assert.doesNotMatch(response.text, /无法解析|upstream_stream_error/);
+    assert.deepEqual(engine.payloads.map((payload) => payload?.model), [model, fallbackModel]);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]?.model, fallbackModel);
+  } finally {
+    clearStreamUnstable();
+    clearRotationState();
+    await server.close();
+    await engine.close();
+  }
+});
 }
 
 test("流头字节上限转直通：保留超限注释与后续首个内容帧", { timeout: 10_000 }, async () => {
@@ -2702,7 +2752,8 @@ test("retryBudgetExceeded: 重试有硬预算，不让一个回合磨十分钟",
   const started = 1_000_000;
   assert.equal(retryBudgetExceeded(started, started + 5_000), false, "5 秒内继续重试没问题");
   assert.equal(retryBudgetExceeded(started, started + 100_000), false, "100 秒还在预算内");
-  assert.equal(retryBudgetExceeded(started, started + 151_000), true, "超过预算必须停下并报最后一次失败");
+  assert.equal(retryBudgetExceeded(started, started + 300_000), false, "慢上游单次 100-280 秒后仍可级联");
+  assert.equal(retryBudgetExceeded(started, started + 421_000), true, "超过预算必须停下并报最后一次失败");
 });
 
 /** 60 KB 的填充文本，凑出远超 SESSION_PAYLOAD_BYTES 的请求体。 */
@@ -2910,7 +2961,7 @@ for (const endpoint of ["/v1/chat/completions", "/v1/responses"] as const) {
     clearRotationState();
     const schedule = globalThis.setTimeout;
     t.mock.method(globalThis, "setTimeout", ((callback: (...args: unknown[]) => void, ms: number, ...args: unknown[]) =>
-      schedule(callback, ms === 300_000 || ms === 240_000 ? 25 : ms, ...args)) as typeof setTimeout);
+      schedule(callback, ms === TOOL_BUFFER_DEADLINE_MS || ms === TOOL_BUFFER_RETRY_DEADLINE_MS ? 25 : ms, ...args)) as typeof setTimeout);
     const chat = endpoint === "/v1/chat/completions";
     const tool = chat
       ? 'data: {"choices":[{"delta":{"tool_calls":[{"id":"incomplete_call","type":"function","function":{"name":"write_file","arguments":"{}"}}]}}]}\n\n'
@@ -2961,7 +3012,7 @@ for (const limit of ["bytes", "deadline", "cancel", "exhausted"] as const) {
     if (limit === "deadline") {
       const schedule = globalThis.setTimeout;
       t.mock.method(globalThis, "setTimeout", ((callback: (...args: unknown[]) => void, ms: number, ...args: unknown[]) =>
-        schedule(callback, ms === 300_000 || ms === 240_000 ? 25 : ms, ...args)) as typeof setTimeout);
+        schedule(callback, ms === TOOL_BUFFER_DEADLINE_MS || ms === TOOL_BUFFER_RETRY_DEADLINE_MS ? 25 : ms, ...args)) as typeof setTimeout);
     }
     const prefix = 'data: {"choices":[{"delta":{"tool_calls":[{"id":"discarded_call","type":"function","function":{"name":"write_file","arguments":"{}"}}]}}]}\n\n';
     const engine = await fakeEngine(() => ({ status: 200, contentType: "text/event-stream", body: {
@@ -3009,7 +3060,7 @@ test("星驰工具流安全缓冲截止：硬缩窗重放后成功，不把 300s
   clearRotationState();
   const schedule = globalThis.setTimeout;
   t.mock.method(globalThis, "setTimeout", ((callback: (...args: unknown[]) => void, ms: number, ...args: unknown[]) =>
-    schedule(callback, ms === 300_000 || ms === 240_000 ? 25 : ms, ...args)) as typeof setTimeout);
+    schedule(callback, ms === TOOL_BUFFER_DEADLINE_MS || ms === TOOL_BUFFER_RETRY_DEADLINE_MS ? 25 : ms, ...args)) as typeof setTimeout);
   const model = "xingchi/gpt-6.1-sol";
   const tool = 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"discarded_call","type":"function","function":{"name":"write_file","arguments":"{}"}}]}}]}\n\n';
   const full = 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"completed_call","type":"function","function":{"name":"write_file","arguments":"{}"}}]}}]}\n\n'
@@ -3097,7 +3148,7 @@ test("星驰工具流缓冲截止且无内容可缩：换一把 key 重试，而
   clearRotationState();
   const schedule = globalThis.setTimeout;
   t.mock.method(globalThis, "setTimeout", ((callback: (...args: unknown[]) => void, ms: number, ...args: unknown[]) =>
-    schedule(callback, ms === 300_000 || ms === 240_000 ? 25 : ms, ...args)) as typeof setTimeout);
+    schedule(callback, ms === TOOL_BUFFER_DEADLINE_MS || ms === TOOL_BUFFER_RETRY_DEADLINE_MS ? 25 : ms, ...args)) as typeof setTimeout);
   const model = "xingchi/gpt-6.1-sol";
   const tool = 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"discarded_call","type":"function","function":{"name":"write_file","arguments":"{}"}}]}}]}\n\n';
   const full = 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"completed_call","type":"function","function":{"name":"write_file","arguments":"{}"}}]}}]}\n\n'
@@ -3139,7 +3190,7 @@ test("星驰工具流缓冲截止：缩窗与换号合计最多一次，不会�
   clearRotationState();
   const schedule = globalThis.setTimeout;
   t.mock.method(globalThis, "setTimeout", ((callback: (...args: unknown[]) => void, ms: number, ...args: unknown[]) =>
-    schedule(callback, ms === 300_000 || ms === 240_000 ? 25 : ms, ...args)) as typeof setTimeout);
+    schedule(callback, ms === TOOL_BUFFER_DEADLINE_MS || ms === TOOL_BUFFER_RETRY_DEADLINE_MS ? 25 : ms, ...args)) as typeof setTimeout);
   const model = "xingchi/gpt-6.1-sol";
   const tool = 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"discarded_call","type":"function","function":{"name":"write_file","arguments":"{}"}}]}}]}\n\n';
   const engine = await fakeEngine(() => ({
@@ -3176,7 +3227,7 @@ test("星驰工具流两个窗口都超时：把已缩窗的请求交给备用�
   clearRotationState();
   const schedule = globalThis.setTimeout;
   t.mock.method(globalThis, "setTimeout", ((callback: (...args: unknown[]) => void, ms: number, ...args: unknown[]) =>
-    schedule(callback, ms === 300_000 || ms === 240_000 ? 25 : ms, ...args)) as typeof setTimeout);
+    schedule(callback, ms === TOOL_BUFFER_DEADLINE_MS || ms === TOOL_BUFFER_RETRY_DEADLINE_MS ? 25 : ms, ...args)) as typeof setTimeout);
   const model = "xingchi/gpt-6.1-sol";
   const tool = 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"discarded_call","type":"function","function":{"name":"write_file","arguments":"{}"}}]}}]}\n\n';
   const answer = 'data: {"choices":[{"delta":{"content":"backup answer"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
@@ -3223,7 +3274,7 @@ test("星驰工具流两个窗口都超时且无备用模型：仍按原样终�
   clearRotationState();
   const schedule = globalThis.setTimeout;
   t.mock.method(globalThis, "setTimeout", ((callback: (...args: unknown[]) => void, ms: number, ...args: unknown[]) =>
-    schedule(callback, ms === 300_000 || ms === 240_000 ? 25 : ms, ...args)) as typeof setTimeout);
+    schedule(callback, ms === TOOL_BUFFER_DEADLINE_MS || ms === TOOL_BUFFER_RETRY_DEADLINE_MS ? 25 : ms, ...args)) as typeof setTimeout);
   const model = "xingchi/gpt-6.1-sol";
   const tool = 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"discarded_call","type":"function","function":{"name":"write_file","arguments":"{}"}}]}}]}\n\n';
   const engine = await fakeEngine(() => ({
@@ -3240,6 +3291,108 @@ test("星驰工具流两个窗口都超时且无备用模型：仍按原样终�
     assert.doesNotMatch(response.text, /discarded_call|\[DONE\]/);
     assert.equal(engine.payloads.length, 2, "无备用模型时不产生第三次请求");
     assert.deepEqual(calls.map((call) => call.status), [502]);
+  } finally {
+    t.mock.restoreAll();
+    await server.close();
+    await engine.close();
+    clearStreamUnstable();
+    clearRotationState();
+  }
+});
+
+test("星驰工具流缓冲时间预算：双窗总上限必须严格低于 fallback 预算，避免 tool-fallback 永不可达", () => {
+  assert.ok(
+    TOOL_BUFFER_DEADLINE_MS + TOOL_BUFFER_RETRY_DEADLINE_MS < TOOL_LIMIT_FALLBACK_BUDGET_MS,
+    `两轮工具缓冲窗合计 ${TOOL_BUFFER_DEADLINE_MS + TOOL_BUFFER_RETRY_DEADLINE_MS}ms 不得达到或超过 ${TOOL_LIMIT_FALLBACK_BUDGET_MS}ms`,
+  );
+  assert.ok(
+    TOOL_BUFFER_NO_CONTENT_DEADLINE_MS < TOOL_BUFFER_DEADLINE_MS &&
+      TOOL_BUFFER_NO_CONTENT_RETRY_DEADLINE_MS < TOOL_BUFFER_RETRY_DEADLINE_MS,
+    "零内容快败上限必须严格短于完整缓冲上限",
+  );
+});
+
+test("星驰工具流持续零内容（如上游 503 重试风暴只吐心跳）：按零内容上限快败并回退到健康备用模型", { timeout: 10_000 }, async (t) => {
+  clearTurnCapWitness();
+  clearStreamUnstable();
+  clearRotationState();
+  const seenDelays: number[] = [];
+  const schedule = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", ((callback: (...args: unknown[]) => void, ms: number, ...args: unknown[]) => {
+    seenDelays.push(ms);
+    if (ms === TOOL_BUFFER_NO_CONTENT_DEADLINE_MS || ms === TOOL_BUFFER_NO_CONTENT_RETRY_DEADLINE_MS) {
+      return schedule(callback, 20, ...args);
+    }
+    return schedule(callback, ms, ...args);
+  }) as typeof setTimeout);
+  const model = "xingchi/gpt-6.3-astra";
+  const answer = 'data: {"choices":[{"delta":{"content":"fallback ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
+  const engine = await fakeEngine((_session, _index, payload) => payload?.model === "apifuli-gpt-6.3-astra"
+    ? { status: 200, contentType: "text/event-stream", body: answer, delayMs: 5 }
+    : { status: 200, contentType: "text/event-stream", body: { __chunks: [": keepalive\n\n"], delayMs: 5, hang: true } });
+  const { service, calls } = makeService({
+    magpieBase: engine.url,
+    candidates: [{ engine: "magpie", model }],
+    route: { engine: "magpie", model, ruleId: null },
+  });
+  service.sameReleaseFallbackCandidates = async () => [
+    { engine: "magpie", model: "apifuli-gpt-6.3-astra", reason: "same-release" },
+  ];
+  const server = await hub(service);
+  try {
+    const response = await post(server.url, {
+      ...CONVERSATION, model: `magpie/${model}`, stream: true,
+      tools: [{ type: "function", function: { name: "write_file", parameters: { type: "object" } } }],
+    }, "/v1/chat/completions", { "x-session-id": "xingchi-tool-nocontent-fallback" });
+    assert.equal(response.status, 200, response.text);
+    assert.match(response.text, /fallback ok/);
+    assert.doesNotMatch(response.text, /safe buffering|upstream_stream_error/);
+    assert.equal(engine.payloads.length, 3, "首发零内容快败 + 换号零内容快败 + 同发行版备用一次");
+    assert.equal(engine.payloads.at(-1)?.model, "apifuli-gpt-6.3-astra");
+    assert.ok(seenDelays.includes(TOOL_BUFFER_NO_CONTENT_DEADLINE_MS), "首发应启用零内容快败计时器");
+    assert.ok(seenDelays.includes(TOOL_BUFFER_NO_CONTENT_RETRY_DEADLINE_MS), "重放应启用更短的零内容快败计时器");
+    assert.deepEqual(calls.map((call) => call.status), [200]);
+  } finally {
+    t.mock.restoreAll();
+    await server.close();
+    await engine.close();
+    clearStreamUnstable();
+    clearRotationState();
+  }
+});
+
+test("星驰工具流收到首个内容增量后解除零内容快败，慢生成在完整窗口内正常完成", { timeout: 10_000 }, async (t) => {
+  clearTurnCapWitness();
+  clearStreamUnstable();
+  clearRotationState();
+  const schedule = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", ((callback: (...args: unknown[]) => void, ms: number, ...args: unknown[]) => {
+    if (ms === TOOL_BUFFER_NO_CONTENT_DEADLINE_MS) return schedule(callback, 30, ...args);
+    return schedule(callback, ms, ...args);
+  }) as typeof setTimeout);
+  const model = "xingchi/gpt-6.3-astra";
+  const toolStart = 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"slow_ok","type":"function","function":{"name":"write_file","arguments":"{}"}}]}}]}\n\n';
+  const toolEnd = 'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n';
+  const engine = await fakeEngine(() => ({
+    status: 200, contentType: "text/event-stream",
+    body: { __chunks: [toolStart, toolEnd], delayMs: 80 },
+  }));
+  const { service, calls } = makeService({
+    magpieBase: engine.url,
+    candidates: [{ engine: "magpie", model }],
+    route: { engine: "magpie", model, ruleId: null },
+  });
+  const server = await hub(service);
+  try {
+    const response = await post(server.url, {
+      ...CONVERSATION, model: `magpie/${model}`, stream: true,
+      tools: [{ type: "function", function: { name: "write_file", parameters: { type: "object" } } }],
+    }, "/v1/chat/completions", { "x-session-id": "xingchi-tool-content-disarms-nocontent" });
+    assert.equal(response.status, 200, response.text);
+    assert.match(response.text, /slow_ok/);
+    assert.doesNotMatch(response.text, /safe buffering|upstream_stream_error/);
+    assert.equal(engine.payloads.length, 1, "已收到工具增量后不应误触发零内容快败");
+    assert.deepEqual(calls.map((call) => call.status), [200]);
   } finally {
     t.mock.restoreAll();
     await server.close();
@@ -3481,9 +3634,207 @@ for (const failure of ["socket", "eof", "error"] as const) {
   });
 }
 
+test("星驰 Responses 流内 api_error：HTTP 200 后的错误在安全窗口内重放", { timeout: 15_000 }, async () => {
+  clearTurnCapWitness();
+  clearStreamUnstable();
+  clearRotationState();
+  const previousFlush = process.env.PLATFORM_XINGCHI_STREAM_FLUSH_MS;
+  // Production default is 5 s so a long answer is not held until its terminal
+  // frame. This test pins a wider window to exercise the >5 s late error frame
+  // the 2026-12-15 turn hit, and restores the operator value afterwards.
+  process.env.PLATFORM_XINGCHI_STREAM_FLUSH_MS = "30000";
+  const prefix = 'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"不完整前缀"}\n\n';
+  const failure = 'event: error\ndata: {"type":"error","error":{"type":"api_error","message":"Upstream request failed"}}\n\n';
+  const PARTIAL = { __chunks: [prefix, failure], delayMs: 3_000 };
+  const FULL = 'event: response.completed\ndata: {"type":"response.completed","response":{"status":"completed","output":[{"content":[{"type":"output_text","text":"重试后的完整回答"}]}]}}\n\n';
+  const engine = await fakeEngine((sessionId) => sessionId.includes("#r")
+    ? { status: 200, body: FULL, contentType: "text/event-stream" }
+    : { status: 200, body: PARTIAL, contentType: "text/event-stream" });
+  const model = "xingchi/gpt-6.3-astra";
+  const { service } = makeService({ magpieBase: engine.url, candidates: [{ engine: "magpie", model }] });
+  const server = await hub(service);
+  const body = { model, stream: true, input: "请完整回答" };
+  const headers = { "x-session-id": "xingchi-api-error-replay" };
+  try {
+    const response = await post(server.url, body, "/v1/responses", headers);
+    assert.equal(response.status, 200, response.text);
+    assert.match(response.text, /重试后的完整回答/);
+    assert.doesNotMatch(response.text, /不完整前缀|Upstream request failed/);
+    assert.equal(engine.payloads.length, 2, "处于安全缓冲窗口内的流内 error 帧应判失败并轮换账号一次");
+    assert.match(engine.sessionIds[1] ?? "", /#r1$/);
+    for (const payload of engine.payloads) assert.deepEqual(payload, body, "恢复请求不改写会话上下文");
+  } finally {
+    if (previousFlush === undefined) delete process.env.PLATFORM_XINGCHI_STREAM_FLUSH_MS;
+    else process.env.PLATFORM_XINGCHI_STREAM_FLUSH_MS = previousFlush;
+    clearTurnCapWitness();
+    clearStreamUnstable();
+    clearRotationState();
+    await engine.close();
+    await server.close();
+  }
+});
+
+test("星驰 Responses 流中途断开：只换号原样重放，半截内容不泄漏", { timeout: 10_000 }, async () => {
+  clearTurnCapWitness();
+  clearStreamUnstable();
+  clearRotationState();
+  const PARTIAL = 'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"半截回答"}\n\nevent: error\ndata: {"type":"error","error":{"message":"Upstream response stream was interrupted"}}\n\n';
+  const FULL = 'event: response.completed\ndata: {"type":"response.completed","response":{"status":"completed","output":[{"content":[{"type":"output_text","text":"完整回答"}]}]}}\n\n';
+  const engine = await fakeEngine((sessionId) => sessionId.includes("#r")
+    ? { status: 200, body: FULL, contentType: "text/event-stream" }
+    : { status: 200, body: PARTIAL, contentType: "text/event-stream" });
+  const model = "xingchi/gpt-6.3-astra";
+  const { service } = makeService({ magpieBase: engine.url, candidates: [{ engine: "magpie", model }] });
+  const server = await hub(service);
+  const body = { model, stream: true, input: "写一段长回答" };
+  try {
+    const response = await post(server.url, body, "/v1/responses", { "x-session-id": "xingchi-long-stream-cut" });
+    assert.equal(response.status, 200, response.text);
+    assert.match(response.text, /完整回答/);
+    assert.doesNotMatch(response.text, /半截回答/);
+    assert.equal(engine.payloads.length, 2, "断流后应换号重放一次");
+    assert.match(engine.sessionIds[1] ?? "", /#r1$/);
+    for (const payload of engine.payloads) {
+      assert.deepEqual(payload, body, "重放必须保持原始请求体");
+    }
+    assert.equal(streamUnstableNow(`magpie/${model}`), true, "断流后记录不稳定窗口，供后续同模型请求缓冲");
+  } finally {
+    clearTurnCapWitness();
+    clearStreamUnstable();
+    clearRotationState();
+    await engine.close();
+    await server.close();
+  }
+});
+
+test("星驰 Responses 流中途断开后再次请求：缓冲重放，整体端到端仍完整交付", { timeout: 20_000 }, async () => {
+  clearTurnCapWitness();
+  clearStreamUnstable();
+  clearRotationState();
+  const PARTIAL = 'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"半截回答"}\n\ndata: {"type":"error","error":{"message":"Upstream response stream was interrupted"}}\n\n';
+  const FULL = 'event: response.completed\ndata: {"type":"response.completed","response":{"status":"completed","output":[{"content":[{"type":"output_text","text":"完整回答"}]}]}}\n\n';
+  const engine = await fakeEngine((_sessionId, index) => ({
+    status: 200,
+    contentType: "text/event-stream",
+    body: index === 0 ? PARTIAL : index === 3 ? { __cut: FULL } : FULL,
+  }));
+  const model = "xingchi/gpt-6.3-astra";
+  const { service, calls } = makeService({ magpieBase: engine.url, candidates: [{ engine: "magpie", model }] });
+  const server = await hub(service);
+  const body = { model, stream: true, input: "保持同样请求体" };
+  const headers = { "x-session-id": "xingchi-repeat-request" };
+  try {
+    const first = await post(server.url, body, "/v1/responses", headers);
+    assert.equal(first.status, 200, first.text);
+    assert.equal(first.text, FULL);
+    assert.equal(engine.payloads.length, 2, "首次断流应热切换同请求体一次");
+
+    const second = await post(server.url, body, "/v1/responses", headers);
+    assert.equal(second.status, 200, second.text);
+    assert.equal(second.text, FULL, "第二次请求走缓冲，断流也只在缓冲内重试");
+    for (const payload of engine.payloads) assert.deepEqual(payload, body);
+    assert.equal(engine.payloads.length, 3, "缓冲请求读满整个事件流后直接交付，不额外重放");
+    assert.deepEqual(calls.map((call) => call.status), [200, 200]);
+  } finally {
+    clearTurnCapWitness();
+    clearStreamUnstable();
+    clearRotationState();
+    await engine.close();
+    await server.close();
+  }
+});
+
+test("星驰 Responses 混合会话断流：两条并发流各自原样重放，不互相错配", { timeout: 20_000 }, async () => {
+  clearTurnCapWitness();
+  clearStreamUnstable();
+  clearRotationState();
+  const PARTIAL = 'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"半截回答"}\n\ndata: {"type":"error","error":{"message":"Upstream response stream was interrupted"}}\n\n';
+  const FULL = 'event: response.completed\ndata: {"type":"response.completed","response":{"status":"completed","output":[{"content":[{"type":"output_text","text":"完整回答"}]}]}}\n\n';
+  const engine = await fakeEngine((_sessionId, index) => ({
+    status: 200,
+    contentType: "text/event-stream",
+    body: index < 2 ? PARTIAL : FULL,
+  }));
+  const model = "xingchi/gpt-6.3-astra";
+  const { service, calls } = makeService({ magpieBase: engine.url, candidates: [{ engine: "magpie", model }] });
+  const server = await hub(service);
+  const left = { model, stream: true, input: "左边请求" };
+  const right = { model, stream: true, input: "右边请求" };
+  try {
+    const [a, b] = await Promise.all([
+      post(server.url, left, "/v1/responses", { "x-session-id": "xingchi-shared-a" }),
+      post(server.url, right, "/v1/responses", { "x-session-id": "xingchi-shared-b" }),
+    ]);
+    assert.equal(a.status, 200, a.text);
+    assert.equal(b.status, 200, b.text);
+    assert.equal(a.text, FULL);
+    assert.equal(b.text, FULL);
+    assert.equal(engine.payloads.length, 4, "两条并发流各自换号重放一次");
+    assert.equal(engine.payloads.filter((payload) => JSON.stringify(payload) === JSON.stringify(left)).length, 2);
+    assert.equal(engine.payloads.filter((payload) => JSON.stringify(payload) === JSON.stringify(right)).length, 2);
+    assert.deepEqual(calls.map((call) => call.status), [200, 200]);
+  } finally {
+    clearTurnCapWitness();
+    clearStreamUnstable();
+    clearRotationState();
+    await engine.close();
+    await server.close();
+  }
+});
+
+test("星驰普通流缓冲有上限：到点就开流，长答案不会全程空白", { timeout: 30_000 }, async () => {
+  clearTurnCapWitness();
+  clearStreamUnstable();
+  clearRotationState();
+  const previousFlush = process.env.PLATFORM_XINGCHI_STREAM_FLUSH_MS;
+  process.env.PLATFORM_XINGCHI_STREAM_FLUSH_MS = "2000";
+  // 上游 200ms 就吐字但永不结束（真实长答案的形态）。缓冲上限必须把已经到手
+  // 的字节交给客户端，而不是等一个永远不来的终帧——这正是 2026-12-14 用户反馈
+  // 「1 分钟还没出字」的根因。
+  const engine = await fakeEngine(() => ({
+    status: 200,
+    contentType: "text/event-stream",
+    body: { __chunks: ['data: {"choices":[{"delta":{"content":"开头"}}]}\n\n'], delayMs: 200, hang: true },
+  }));
+  const model = "xingchi/gpt-6.3-astra";
+  const { service } = makeService({ magpieBase: engine.url, candidates: [{ engine: "magpie", model }] });
+  const server = await hub(service);
+  const started = Date.now();
+  let firstByteMs: number | null = null;
+  let text = "";
+  try {
+    const response = await fetch(`${server.url}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: "Bearer test-token" },
+      body: JSON.stringify({ model, stream: true, messages: [{ role: "user", content: "长答案" }] }),
+    });
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+    while (firstByteMs === null) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      firstByteMs = Date.now() - started;
+      text += decoder.decode(value, { stream: true });
+    }
+    assert.equal(response.status, 200, text);
+    assert.ok(firstByteMs !== null && firstByteMs >= 1_800 && firstByteMs < 4_000,
+      `首字节 ${firstByteMs}ms：既不该早于缓冲上限，也不该一直空等终帧`);
+    assert.match(text, /开头/, "开流时必须把已缓冲的内容交付");
+    await reader.cancel().catch(() => {});
+    assert.equal(engine.payloads.length, 1, "已经外发的内容不能重放");
+  } finally {
+    if (previousFlush === undefined) delete process.env.PLATFORM_XINGCHI_STREAM_FLUSH_MS;
+    else process.env.PLATFORM_XINGCHI_STREAM_FLUSH_MS = previousFlush;
+    clearTurnCapWitness();
+    clearStreamUnstable();
+    clearRotationState();
+    await engine.close();
+    await server.close();
+  }
+});
+
 for (const fixture of [
   { endpoint: "/v1/chat/completions", prefix: 'data: {"choices":[{"delta":{"content":"kept"}}]}\n\n' },
-  { endpoint: "/v1/responses", prefix: 'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"kept","sequence_number":12}\n\n' },
   { endpoint: "/v1/messages", prefix: 'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"kept"}}\n\n' },
   { endpoint: "/v1beta/models/m1:streamGenerateContent?alt=sse", prefix: 'data: {"candidates":[{"content":{"parts":[{"text":"kept"}]}}]}\n\n' },
 ]) {

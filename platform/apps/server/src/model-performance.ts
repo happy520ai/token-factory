@@ -26,10 +26,11 @@ const TOP_MODELS = [
 /**
  * Relay/provider prefixes that wrap an upstream release id unchanged. Each one
  * is a configured relay serving the plain release names (apikey.casa,
- * codex-relay.codes, novapis.com, xingchi); a prefix that marks a modified
+ * codex-relay.codes, novapis.com, xingchi, apifuli, omniai, jarvis, openminds,
+ * xiaotu, keyruo, nuwax, runcomputer, freepi); a prefix that marks a modified
  * model (`numes-free-…-uncensored`) is deliberately absent.
  */
-const RELEASE_WRAPPERS = /^(?:sn-|catpaw-|casa-|codexrelay-|novapis-|xingchi-)/;
+const RELEASE_WRAPPERS = /^(?:sn-|catpaw-|casa-|codexrelay-|novapis-|xingchi-|apifuli-|omniai-|jarvis-|openminds-|xiaotu-|keyruo-|nuwax-|runcomputer-|freepi-)/;
 
 /**
  * Hand-confirmed same-release aliases that no prefix rule can express. Numes

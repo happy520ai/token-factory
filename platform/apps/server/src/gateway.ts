@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { authenticateGateway } from "./auth.js";
 import { catalogName, modelKey, shouldFailover, isSessionTurnLimit, isTurnLimitMessage, type EngineCandidate } from "./engine-catalog.js";
-import { canFallbackModel, canSmartRoute, type ModelFallbackCandidate } from "./model-fallback.js";
+import { canFallbackModel, canSmartRoute, parseProviderSuggestedModel, providerSuggestedFallback, type ModelFallbackCandidate } from "./model-fallback.js";
 import { estimatePromptTokens, profileSmartRouteRequest, smartRouteTier } from "./smart-route.js";
 import { isPermanentUpstreamError } from "./reliable-responses.js";
 import type { PlatformService } from "./service.js";
@@ -190,12 +190,18 @@ const SESSION_ROTATION_MAX = 3;
 /**
  * Wall-clock ceiling for retrying one client request.
  *
- * Each attempt can itself take 30–150 s on a slow upstream, so an unbounded
+ * Each attempt can itself take 30–300 s on a slow upstream, so an unbounded
  * chain turns one turn into a ten-minute wait that the client simply cancels
  * (measured 2026-11-27: two requests cancelled at exactly 600 s). Past this
  * budget the gateway stops retrying and reports the last failure.
+ *
+ * Raised 150 s → 420 s on 2026-12-22: a single queued attempt on xiaotu
+ * (100–280 s before headers/first byte) already blew the old 150 s budget, so
+ * `canRetry()` was false before same-release fallbacks could even be enqueued
+ * and slow-but-live upstreams ended as an instant 502 wall.
  */
-const RETRY_BUDGET_MS = 150_000;
+const RETRY_BUDGET_MS = 420_000;
+const XINGCHI_STREAM_RETRY_BUDGET_MS = 480_000;
 const RETRY_ATTEMPT_LIMIT = 12;
 
 export function retryBudgetExceeded(started: number, now: number = Date.now()): boolean {
@@ -625,9 +631,10 @@ const BALANCE_REFUSAL_RE = /insufficient[ _](?:account[ _])?(?:balance|credits?|
  * The prompt is larger than this model accepts. Another model with a larger
  * window can still answer, so this is not a permanent refusal of the request
  * (measured: MiniMax `prompt is too long: 100001 tokens > 100000 maximum`,
- * OpenXLab `estimated input tokens exceed the model's context limit`).
+ * OpenXLab `estimated input tokens exceed the model's context limit`,
+ * OpenAgents `Prompt exceeds max_seq`).
  */
-const CONTEXT_OVERFLOW_RE = /prompt is too long|context[ _-]?(?:length|window)[ _-]?(?:exceeded|exceeds|limit)|context_length_exceeded|maximum context length|exceeds? (?:the )?(?:model's )?(?:maximum )?context|input tokens exceed|context window exceeds|too many (?:input )?tokens|上下文(?:长度)?(?:超出|超过|过长)/i;
+const CONTEXT_OVERFLOW_RE = /prompt is too long|prompt exceeds? (?:the )?max_seq(?:_len(?:gth)?)?\b|context[ _-]?(?:length|window)[ _-]?(?:exceeded|exceeds|limit)|context_length_exceeded|maximum context length|exceeds? (?:the )?(?:model's )?(?:maximum )?context|input tokens exceed|context window exceeds|too many (?:input )?tokens|上下文(?:长度)?(?:超出|超过|过长)/i;
 /** Some pool accounts are chat-only; agent traffic (tools) needs Responses. */
 const ACCOUNT_KIND_RE = /only supports Chat Completions|requires Responses for tool calls/i;
 /** Account-scoped throttling: the same payload works on the next account. */
@@ -679,6 +686,26 @@ async function isContextOverflowRefusal(response: Response): Promise<boolean> {
     .filter((value): value is string => typeof value === "string")
     .join(" ");
   return CONTEXT_OVERFLOW_RE.test(description);
+}
+
+/** Clients need a standard code to compact; an upstream's generic 400 hides that recovery path. */
+async function normalizeContextOverflowResponse(response: Response): Promise<Response> {
+  if (!await isContextOverflowRefusal(response)) return response;
+  const { text, json } = await refusalBody(response);
+  const error = json?.error && typeof json.error === "object" ? json.error as Record<string, unknown> : json;
+  const headers = new Headers(response.headers);
+  for (const name of ["content-length", "content-encoding", "transfer-encoding"]) headers.delete(name);
+  headers.set("content-type", "application/json");
+  const detail = {
+    ...error,
+    ...(typeof error?.code === "string" && error.code !== "context_length_exceeded" && !error.provider_code
+      ? { provider_code: error.code } : {}),
+    message: typeof error?.message === "string" ? error.message : text.slice(0, 4096),
+    type: "invalid_request_error",
+    code: "context_length_exceeded",
+  };
+  await response.body?.cancel().catch(() => {});
+  return new Response(JSON.stringify({ error: detail }), { status: 400, headers });
 }
 
 /** A provider account lacks this model's entitlement, not a bad prompt or safety refusal. */
@@ -798,6 +825,15 @@ async function isModelFallbackFailure(response: Response): Promise<boolean> {
   return /model[_ -]?not[_ -]?found|unknown model|unsupported model|model[^\n]{0,80}(?:not found|unavailable)|\bknows no model\b|模型[^\n]{0,40}(?:不存在|不可用)/i.test(text);
 }
 
+/** Only a model-pause notice that names a replacement can authorize a 400 fallback. */
+async function providerSuggestedModel(response: Response, requestedModel: string): Promise<string | null> {
+  if (response.status !== 400) return null;
+  const { text, json } = await refusalBody(response);
+  const error = json?.error && typeof json.error === "object" ? json.error as Record<string, unknown> : json;
+  const message = error ? String(error.message ?? "") : text.slice(0, 4096);
+  return parseProviderSuggestedModel(message, requestedModel);
+}
+
 /**
  * Waits for a local engine to answer its health endpoint again.
  *
@@ -863,23 +899,65 @@ const STREAM_CONTENT_RE =
  */
 const STREAM_BUFFER_LIMIT_BYTES = STREAM_FRAME_LIMIT_BYTES;
 const STREAM_BUFFER_DEADLINE_MS = 300_000;
+/** A silent Apifuli Astra tool stream is handed off before the client idle timeout. */
+export const APIFULI_ASTRA_TOOL_IDLE_TIMEOUT_MS = 150_000;
+const apifuliAstraToolIdleTimeoutMs = (): number => {
+  const configured = Number(process.env.PLATFORM_APIFULI_ASTRA_TOOL_IDLE_MS);
+  return Number.isFinite(configured) && configured >= 1
+    ? Math.min(configured, APIFULI_ASTRA_TOOL_IDLE_TIMEOUT_MS)
+    : APIFULI_ASTRA_TOOL_IDLE_TIMEOUT_MS;
+};
+const APIFULI_ASTRA_TOOL_FALLBACK_BUDGET_MS = 120_000;
 /**
- * A tool stream that hit the local buffering ceiling has already spent the
- * whole first window. The replay (hard-trimmed, or on another key) gets its
- * own deadline. Measured 2026-12-06: valid 星驰 tool turns finish in 52–262 s,
- * so a 120 s replay deadline killed replays that were merely slow (row 82693:
- * 300 s + 120 s, both deadlines hit, client saw the buffering error). Half the
- * first window bounds the worst case at 540 s, under the 600 s the client
- * cancels at.
+ * Guarded 星驰 tool-stream buffering ceilings.
+ *
+ * Two windows must finish strictly below `TOOL_LIMIT_FALLBACK_BUDGET_MS` (480 s)
+ * so the fallback path remains reachable in real wall-clock time: with the old
+ * 300 s + 240 s = 540 s ceilings, a double stall always exceeded 480 s and
+ * `tool-fallback` was mathematically dead (measured 2026-12-15: 546 s and 577 s
+ * 502s with 0 fallbacks). In 2,751 live `xingchi/gpt-6.3-astra` 200s, single-
+ * attempt duration p99 = 195 s and p99.5 = 238 s, so 240 s + 180 s = 420 s keeps
+ * >99.5 % of slow-but-valid tool turns intact while leaving ~60 s of headroom
+ * below 480 s (even with engine header wait) and ~120–180 s for the fallback
+ * model before the client's 600 s timeout.
  */
-const STREAM_BUFFER_RETRY_DEADLINE_MS = 240_000;
+export const TOOL_BUFFER_DEADLINE_MS = 240_000;
+export const TOOL_BUFFER_RETRY_DEADLINE_MS = 180_000;
 /**
- * Two exhausted tool windows cost up to 540 s and the client cancels at 600 s.
- * Below this elapsed budget a stalled 星驰 tool turn is still handed to another
- * model instead of being failed; past it the extra attempt would be cancelled
- * mid-flight, so the turn keeps its terminal error.
+ * Fast-fail ceilings while a guarded tool stream has produced zero content
+ * frames (`!frames.content`, e.g. only SSE keepalive comments while Magpie
+ * grinds through 20–270 upstream 503 retries). In 2,659 live `xingchi/gpt-6.3-astra`
+ * 200s, single-attempt TTFT p99 = 93.6 s and p99.5 = 112.9 s. Once any content,
+ * reasoning, or tool-call delta arrives, this timer disarms and the full
+ * `TOOL_BUFFER_*` deadline governs completion; if the stream stays silent, both
+ * windows finish in ~210 s and hand the turn to a healthy fallback model.
  */
-const TOOL_LIMIT_FALLBACK_BUDGET_MS = 480_000;
+export const TOOL_BUFFER_NO_CONTENT_DEADLINE_MS = 120_000;
+export const TOOL_BUFFER_NO_CONTENT_RETRY_DEADLINE_MS = 90_000;
+/**
+ * 星驰's plain chat streams are only held this long. 2026-12-14: buffering every
+ * 星驰 stream until its terminal frame made an interactive turn sit at 60+ s
+ * with nothing on screen, because a long answer only lands when the whole
+ * generation ends. A short window still covers the shapes that break before any
+ * text exists (pre-content 4xx/5xx, instant drops, quick answers — what the
+ * retry loop needs to stay replay-safe); past it the bytes are handed to the
+ * client live instead of holding the conversation hostage to a safety net.
+ * Override with PLATFORM_XINGCHI_STREAM_FLUSH_MS when a slower upstream makes a
+ * wider safety window worth the extra silence.
+ */
+const XINGCHI_STREAM_FLUSH_MS = 5_000;
+/** Read per call so tests and operators can tune the window without a rebuild. */
+const xingchiStreamFlushMs = (): number => {
+  const raw = Number(process.env.PLATFORM_XINGCHI_STREAM_FLUSH_MS);
+  return Number.isFinite(raw) && raw >= 1_000 ? raw : XINGCHI_STREAM_FLUSH_MS;
+};
+/**
+ * Two exhausted tool windows cost up to 420 s (or ~210 s with zero content) and
+ * the client cancels at 600 s. Below this elapsed budget a stalled 星驰 tool turn
+ * is handed to another model instead of being failed; past it the extra attempt
+ * would be cancelled mid-flight, so the turn keeps its terminal error.
+ */
+export const TOOL_LIMIT_FALLBACK_BUDGET_MS = 480_000;
 /**
  * 星驰's ext-channel gateway replays the whole history before it answers, and
  * tool turns over a few tens of KB routinely outlast any sane wait: measured
@@ -1035,6 +1113,12 @@ class StreamFrames {
   }
 }
 
+function isDeterministicDoubaoParseFailure(candidate: EngineCandidate, message: string): boolean {
+  return candidate.engine === "agent2api" &&
+    /doubaowork/i.test(candidate.model) &&
+    /上游返回了无法解析的错误/.test(message);
+}
+
 function streamFailureResponse(message: string, error?: Record<string, unknown>): Response {
   const detail: Record<string, unknown> = {
     ...error,
@@ -1111,9 +1195,12 @@ async function collectStreamBody(
   requireComplete = false,
   onUsage?: (usage: GatewayTokenUsage) => void,
   deadlineMs: number = STREAM_BUFFER_DEADLINE_MS,
+  noContentDeadlineMs?: number,
+  idleTimeoutMs?: number,
 ): Promise<{
   ok: boolean;
   localLimit?: boolean;
+  noContent?: boolean;
   bytes?: Uint8Array;
   response?: Response;
   message?: string;
@@ -1124,7 +1211,12 @@ async function collectStreamBody(
   const chunks: Uint8Array[] = [];
   const frames = new StreamFrames(endpoint, onUsage);
   let size = 0;
-  const deadline = Date.now() + deadlineMs;
+  const now0 = Date.now();
+  const deadline = now0 + deadlineMs;
+  const idleTimeout = requireComplete && idleTimeoutMs != null && idleTimeoutMs > 0 ? idleTimeoutMs : null;
+  let idleDeadline = idleTimeout === null ? null : now0 + idleTimeout;
+  const useNoContent = requireComplete && noContentDeadlineMs != null && noContentDeadlineMs > 0 && noContentDeadlineMs < deadlineMs;
+  let noContentDeadline: number | null = useNoContent ? now0 + noContentDeadlineMs! : null;
   const cancel = (): void => { void reader.cancel().catch(() => {}); };
   signal.addEventListener("abort", cancel, { once: true });
   if (signal.aborted) cancel();
@@ -1142,30 +1234,88 @@ async function collectStreamBody(
     return { ok: false, message, error };
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => resolve(undefined), deadlineMs);
+  const timeout = new Promise<"deadline">((resolve) => {
+    timer = setTimeout(() => resolve("deadline"), deadlineMs);
     timer.unref?.();
   });
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let idleTimeoutPromise: Promise<"idle-timeout"> | undefined;
+  const armIdleTimeout = (): void => {
+    if (idleTimeout === null) return;
+    clearTimeout(idleTimer);
+    idleDeadline = Date.now() + idleTimeout;
+    idleTimeoutPromise = new Promise((resolve) => {
+      idleTimer = setTimeout(() => resolve("idle-timeout"), idleTimeout);
+      idleTimer.unref?.();
+    });
+  };
+  armIdleTimeout();
+  let noContentTimer: ReturnType<typeof setTimeout> | undefined;
+  let noContentTimeout: Promise<"no-content"> | undefined;
+  if (useNoContent) {
+    noContentTimeout = new Promise<"no-content">((resolve) => {
+      noContentTimer = setTimeout(() => resolve("no-content"), noContentDeadlineMs!);
+      noContentTimer.unref?.();
+    });
+  }
+  const disarmNoContent = (): void => {
+    if (noContentTimer !== undefined) {
+      clearTimeout(noContentTimer);
+      noContentTimer = undefined;
+    }
+    noContentTimeout = undefined;
+    noContentDeadline = null;
+  };
   try {
     for (;;) {
       // Tool protection must never silently degrade into live delivery: that
       // would expose a tool call before we know this attempt can finish.
-      if (Date.now() > deadline) {
+      const now = Date.now();
+      if (now > deadline) {
         if (requireComplete) return { ...await fail("Tool response exceeded the safe buffering deadline"), localLimit: true };
         return { ok: true, response: replayStream(response, reader, chunks) };
       }
+      if (noContentDeadline !== null && !frames.content && !frames.terminal && now > noContentDeadline) {
+        return {
+          ...await fail("Tool response produced no content before the safe buffering deadline"),
+          localLimit: true,
+          noContent: true,
+        };
+      }
+      if (idleDeadline !== null && now > idleDeadline) {
+        return { ...await fail("Upstream SSE stream idle timeout"), localLimit: true };
+      }
       const pending = reader.read();
-      const result = await Promise.race([pending, timeout]);
-      if (!result) {
-        if (requireComplete) return { ...await fail("Tool response exceeded the safe buffering deadline"), localLimit: true };
+      const racers: Array<Promise<ReadableStreamReadResult<Uint8Array> | "deadline" | "no-content" | "idle-timeout">> = [pending, timeout];
+      if (noContentTimeout && !frames.content && !frames.terminal) racers.push(noContentTimeout);
+      if (idleTimeoutPromise) racers.push(idleTimeoutPromise);
+      const result = await Promise.race(racers);
+      if (result === "idle-timeout") {
+        return { ...await fail("Upstream SSE stream idle timeout"), localLimit: true };
+      }
+      if (result === "deadline" || result === "no-content") {
+        const noContent = result === "no-content";
+        if (requireComplete) {
+          return {
+            ...await fail(
+              noContent
+                ? "Tool response produced no content before the safe buffering deadline"
+                : "Tool response exceeded the safe buffering deadline",
+            ),
+            localLimit: true,
+            noContent,
+          };
+        }
         return { ok: true, response: replayStream(response, reader, chunks, pending) };
       }
       const { done, value } = result;
       if (done) break;
       if (!value) continue;
+      armIdleTimeout();
       chunks.push(value);
       size += value.byteLength;
       frames.push(value);
+      if (frames.content || frames.terminal) disarmNoContent();
       if (frames.error) return await fail(frames.error.message.slice(0, 400), frames.error.error);
       if (size > STREAM_BUFFER_LIMIT_BYTES) {
         if (requireComplete) return { ...await fail("Tool response exceeded the safe buffering size limit"), localLimit: true };
@@ -1183,6 +1333,8 @@ async function collectStreamBody(
     return { ok: false, message: (error as Error).message.slice(0, 200) || "upstream stream aborted" };
   } finally {
     clearTimeout(timer);
+    clearTimeout(noContentTimer);
+    clearTimeout(idleTimer);
     signal.removeEventListener("abort", cancel);
   }
   frames.finish();
@@ -1506,6 +1658,10 @@ async function forwardGatewayRequest(
     ? JSON.stringify([principal.id, modelKey(requestedModel), sessionKey])
     : null;
   const accountPublication = resolveAccountModel(service.store, requestedModel);
+  const doubaoPublishedRoute = endpoint === "/v1/chat/completions" &&
+    accountPublication?.engine === "agent2api" &&
+    accountPublication.provider.split(",").some((provider) => provider.trim().toLowerCase() === "doubaowork");
+  const doubaoDeepseekFlashAlias = "pool/doubaowork-person-deepseek-v4-1-flash-261017";
   let explicit = accountPublication
     ? {
         engine: accountPublication.engine,
@@ -1633,7 +1789,8 @@ async function forwardGatewayRequest(
   let allowModelFallback = modelFallbackEligible && explicit.ruleId == null;
   const fallbackPromptTokens = smartProfile?.promptTokens ?? estimatePromptTokens(requestedBody);
   // The existing account/engine chain stays first. Alternative models are loaded lazily.
-  const retryDeadline = started + RETRY_BUDGET_MS;
+  let retryDeadline = started + RETRY_BUDGET_MS;
+  let budgetExtended = false;
   let dispatches = 0;
   const disconnected = new AbortController();
   reply.raw.once("close", () => disconnected.abort());
@@ -1641,8 +1798,14 @@ async function forwardGatewayRequest(
   const fallbackReasons = new Map<EngineCandidate, ModelFallbackCandidate["reason"]>();
   let fallbackLoaded = false;
   let sameReleaseLoaded = false;
+  let providerPauseObserved = false;
+  let providerModelSwitch: { original: EngineCandidate; suggestedModel: string } | null = null;
   /** Two tool windows stalled 星驰; one bounded attempt on another home is still owed. */
   let toolLimitFallback = false;
+  let apifuliAstraFallbackPending = false;
+  let apifuliAstraFallbackUsed = false;
+  let apifuliAstraFallbackLoaded = false;
+  let apifuliAstraFallbackFailed = false;
   let fallbackSafe = false;
   let lastFailure: { response: Response; candidate: EngineCandidate; body: Buffer } | null = null;
   let fallbackUsed: ModelFallbackCandidate | null = null;
@@ -1716,7 +1879,8 @@ async function forwardGatewayRequest(
     if (candidateIndex >= ordered.length) {
       // A committed stream is still safe here: in buffered mode the client has
       // only seen keepalive comments, and the failed attempt was discarded.
-      if (!allowModelFallback || !fallbackSafe || !(canRetry() || toolLimitFallback)) break;
+      if (apifuliAstraFallbackFailed || !allowModelFallback || !fallbackSafe || !(canRetry() || toolLimitFallback || (apifuliAstraFallbackPending && !apifuliAstraFallbackLoaded))) break;
+      if (apifuliAstraFallbackPending) apifuliAstraFallbackLoaded = true;
       const enqueue = (alternatives: ModelFallbackCandidate[]): void => {
         for (const alternative of alternatives) {
           if (ordered.some((entry) => entry.engine === alternative.engine && entry.model === alternative.model)) continue;
@@ -1724,10 +1888,25 @@ async function forwardGatewayRequest(
           if (cap && body.length > cap.limit) continue;
           fallbackReasons.set(alternative, alternative.reason);
           ordered.push(alternative);
+          if (apifuliAstraFallbackPending) break;
         }
       };
+      // An upstream-provided pause replacement is more specific than generic
+      // model suggestions. It must be present on the same engine/provider.
+      if (providerModelSwitch) {
+        try {
+          const candidate = await service.providerSuggestedModelFallback?.(
+            providerModelSwitch.original,
+            providerModelSwitch.suggestedModel,
+          );
+          if (candidate) enqueue([candidate]);
+        } catch (error) {
+          service.logger.warn("gateway", `provider-model-fallback ${requestedModel}: candidate lookup failed (${(error as Error).message.slice(0, 160)})`);
+        }
+        providerModelSwitch = null;
+      }
       // Stage 1: the release the client asked for, on another relay/engine.
-      if (!sameReleaseLoaded) {
+      if (candidateIndex >= ordered.length && !providerPauseObserved && !sameReleaseLoaded) {
         sameReleaseLoaded = true;
         try {
           const original = ordered[0] ?? { engine: explicit.engine, model: explicit.model };
@@ -1739,8 +1918,13 @@ async function forwardGatewayRequest(
           service.logger.warn("gateway", `same-release ${requestedModel}: candidate lookup failed (${(error as Error).message.slice(0, 160)})`);
         }
       }
+      // A named pause replacement is the only permitted target for this failure;
+      // do not then fall through to an unrelated generic model.
+      if (providerPauseObserved) {
+        if (candidateIndex >= ordered.length) break;
+      }
       // Stage 2: only once that release is unavailable everywhere, another model.
-      if (candidateIndex >= ordered.length && !fallbackLoaded) {
+      if (candidateIndex >= ordered.length && !providerPauseObserved && !fallbackLoaded) {
         fallbackLoaded = true;
         try {
           const sourceModel = smartRoute ? selectedModel : explicit.ruleId == null ? requestedModel : explicit.model;
@@ -1760,10 +1944,15 @@ async function forwardGatewayRequest(
     candidateUsage = usageByTarget.get(`${candidate.engine}/${candidate.model}`) ?? null;
     if (candidateUsage) activity.usage(candidateUsage);
     const fallbackReason = fallbackReasons.get(candidate);
-    // The tool-ceiling fallback buys exactly one candidate past the retry
-    // budget, never a pool walk.
+    // A stream-idle recovery gets exactly one alternative under its own short budget.
+    const apifuliAstraFallbackAttempt = fallbackReason != null && apifuliAstraFallbackPending && !apifuliAstraFallbackUsed;
     const toolLimitAttempt = fallbackReason != null && toolLimitFallback;
-    if (candidateIndex > 0 && !canRetry() && !toolLimitAttempt) break;
+    if (candidateIndex > 0 && !canRetry() && !toolLimitAttempt && !apifuliAstraFallbackAttempt) break;
+    if (apifuliAstraFallbackAttempt) {
+      apifuliAstraFallbackUsed = true;
+      apifuliAstraFallbackPending = false;
+      retryDeadline = Date.now() + APIFULI_ASTRA_TOOL_FALLBACK_BUDGET_MS;
+    }
     if (fallbackReason) {
       if (!fallbackSafe) break;
       toolLimitFallback = false;
@@ -1801,10 +1990,19 @@ async function forwardGatewayRequest(
     let candidateParsed: Record<string, unknown> | null = requestedBody
       ? { ...requestedBody, model: candidate.model }
       : null;
+    if (
+      candidateParsed &&
+      requestedModel === doubaoDeepseekFlashAlias &&
+      candidateParsed.reasoning_effort == null
+    ) {
+      candidateParsed.reasoning_effort = "low";
+    }
     let candidateBody = candidateParsed ? Buffer.from(JSON.stringify(candidateParsed)) : body;
     let trimmedOnce = false;
     /** A buffered stream broke mid-answer; nothing reached the client yet. */
     let interruptedStream = false;
+    /** Doubao's provider returned a deterministic parse-error frame. */
+    let deterministicDoubaoParseFailure = false;
     /** The engine's own stream timeout (~3 min) killed a long generation. */
     let timedOut = false;
     /** That timeout already got its one much-smaller replay. */
@@ -1816,7 +2014,7 @@ async function forwardGatewayRequest(
     /** A loop-detected refusal already got its one hard replay, never a pool walk. */
     let loopTrimmed = false;
     /** Let one bounded attempt run even though the wall-clock retry budget is spent. */
-    let forceRetry = toolLimitAttempt;
+    let forceRetry = toolLimitAttempt || apifuliAstraFallbackAttempt;
 
     const base =
       candidate.engine === "magpie"
@@ -1827,7 +2025,18 @@ async function forwardGatewayRequest(
     // A turn cap belongs to the account, not to the model: the same payload on
     // the next account of the same engine works. So each candidate gets a few
     // extra attempts on other accounts before the engine is given up on.
+    // 星驰 的 ext-channel 会在下游流进行到一半时主动断开 TCP/SSE（近一日网关日志里
+    // 多次出现 "Upstream response stream interrupted" / "Upstream request failed"，
+    // 且发生在 HTTP 200 之后）。HTTP 200 + 中途断掉意味着请求本身已被执行，因此只做
+    // 原请求体 + 下一把 key 的重放，绝不改写会话。所有星驰流式请求都缓冲到完整终止帧
+    // 才对客户端输出，否则断流后内容已泄漏给客户端、无法安全重放，正是本次问题的根源。
     const rotationKey = sessionKey ? `${sessionKey}|${candidate.engine}|${candidate.model}` : null;
+    const xingchiStreamHome = candidate.engine === "magpie" && candidate.model.startsWith("xingchi/") &&
+      candidateParsed?.stream === true;
+    if (xingchiStreamHome) {
+      retryDeadline = started + XINGCHI_STREAM_RETRY_BUDGET_MS;
+      budgetExtended = true;
+    }
     let rotationsLeft = SESSION_ROTATION_MAX;
     let accepted: Response | null = null;
 
@@ -2044,7 +2253,11 @@ async function forwardGatewayRequest(
       const guardedTools = candidate.engine === "magpie" && candidate.model.startsWith("xingchi/") &&
         canFallbackModel(endpoint, candidateParsed) &&
         Array.isArray(candidateParsed?.tools) && candidateParsed.tools.length > 0;
-      const bufferedHome = guardedTools || (!fallbackReason && streamUnstableNow(capKey));
+      const apifuliAstraToolStream = candidate.engine === "agent2api" &&
+        (modelKey(candidate.model) === modelKey("apifuli-gpt-6.3-astra") || apifuliAstraFallbackAttempt) &&
+        candidateParsed?.stream === true && canFallbackModel(endpoint, candidateParsed) &&
+        Array.isArray(candidateParsed.tools) && candidateParsed.tools.length > 0;
+      const bufferedHome = xingchiStreamHome || guardedTools || apifuliAstraToolStream || apifuliAstraFallbackAttempt || (!fallbackReason && streamUnstableNow(capKey));
       if (response.ok && candidateStreams && response.headers.get("content-type")?.includes("text/event-stream") && bufferedHome) {
         // Commit the client stream once, then keep it alive with SSE comments
         // while the answer is buffered. That is what makes a two-minute failure
@@ -2077,10 +2290,28 @@ async function forwardGatewayRequest(
           response,
           endpoint,
           disconnected.signal,
-          guardedTools,
+          guardedTools || apifuliAstraToolStream,
           recordUsage,
-          localLimitRetried || localLimitRotated ? STREAM_BUFFER_RETRY_DEADLINE_MS : STREAM_BUFFER_DEADLINE_MS,
+          // Tool turns must stay fully buffered (a half-emitted tool call cannot
+          // be replayed); a plain 星驰 chat stream only waits XINGCHI_STREAM_FLUSH_MS.
+          guardedTools
+            ? localLimitRetried || localLimitRotated
+              ? TOOL_BUFFER_RETRY_DEADLINE_MS
+              : TOOL_BUFFER_DEADLINE_MS
+            : xingchiStreamHome
+              ? xingchiStreamFlushMs()
+              : localLimitRetried || localLimitRotated
+                ? TOOL_BUFFER_RETRY_DEADLINE_MS
+                : STREAM_BUFFER_DEADLINE_MS,
+          guardedTools
+            ? localLimitRetried || localLimitRotated
+              ? TOOL_BUFFER_RETRY_DEADLINE_MS
+              : TOOL_BUFFER_NO_CONTENT_DEADLINE_MS
+            : undefined,
+          apifuliAstraToolStream ? apifuliAstraToolIdleTimeoutMs() : undefined,
         );
+
+
         if (finishDisconnected()) {
           await collected.response?.body?.cancel().catch(() => {});
           return;
@@ -2088,13 +2319,38 @@ async function forwardGatewayRequest(
         if (collected.localLimit) {
           // The tool buffer ceiling was reached before a complete tool turn.
           // Nothing reached the client, so one more attempt is still safe:
-          // 300 s at 星驰 usually means the replayed history is too large, not
-          // that the key is bad. Measured 2026-12-06: turns sent at ≤48 KB
-          // finish in 52–79 s while a 48–96 KB body hung past 300 s twice (rows
-          // 82685, 82693), and some keys hang a channel for the whole window
-          // while another answers the same body in a minute. So: shrink first,
-          // rotate a key if there is nothing left to shrink, and never both.
-          const smaller = candidateParsed && !localLimitRetried && !localLimitRotated
+          // shrink first, rotate a key if there is nothing left to shrink, and
+          // never both. Both windows finish under TOOL_LIMIT_FALLBACK_BUDGET_MS
+          // so a persistent stall or upstream 503 retry storm still moves to a
+          // healthy fallback model instead of dying at ~540–580 s.
+          const reasonTag = collected.noContent ? " (0 content)" : "";
+          const toolCeiling = streamFailureResponse(collected.message ?? "Safe tool buffering limit exceeded");
+          if (apifuliAstraToolStream) {
+            if (apifuliAstraFallbackAttempt) {
+              apifuliAstraFallbackFailed = true;
+              fallbackSafe = false;
+              accepted = toolCeiling;
+              service.logger.warn(
+                "gateway",
+                `apifuli-tool-fallback ${requestedModel || "(none)"}: ${candidate.engine}/${candidate.model} also went idle; stopping after the single bounded fallback`,
+              );
+            } else if (modelFallbackEligible && !fallbackReason && !disconnected.signal.aborted &&
+              Date.now() - started < TOOL_LIMIT_FALLBACK_BUDGET_MS) {
+              apifuliAstraFallbackPending = true;
+              fallbackSafe = true;
+              lastFailure = { response: toolCeiling, candidate, body: candidateBody };
+              attempts.push(`${candidate.engine}/${candidate.model}: Apifuli Astra tool SSE idle timeout; trying a healthy alternative`);
+              service.logger.warn(
+                "gateway",
+                `apifuli-tool-fallback ${requestedModel || "(none)"}: ${candidate.engine}/${candidate.model} SSE idle timeout after ${Math.round((Date.now() - started) / 1000)}s; handing the unchanged request to one evidence-backed alternative`,
+              );
+            } else {
+              accepted = toolCeiling;
+            }
+            await response.body?.cancel().catch(() => {});
+            break;
+          }
+          const smaller = !apifuliAstraToolStream && candidateParsed && !localLimitRetried && !localLimitRotated
             ? trimSessionBody(candidateParsed, HARD_TRIM_TURNS, HARD_TRIM_ASSISTANTS, HARD_TRIM_BYTES)
             : null;
           if (smaller) {
@@ -2104,23 +2360,23 @@ async function forwardGatewayRequest(
             hardTrimmed = true;
             forceRetry = true;
             if (rotationKey) bumpRotation(rotationKey);
-            attempts.push(`${candidate.engine}/${candidate.model}: local tool buffer limit — replaying ${HARD_TRIM_TURNS} anchors / ${HARD_TRIM_BYTES} bytes`);
+            attempts.push(`${candidate.engine}/${candidate.model}: local tool buffer limit${reasonTag} — replaying ${HARD_TRIM_TURNS} anchors / ${HARD_TRIM_BYTES} bytes`);
             service.logger.warn(
               "gateway",
-              `tool-limit ${requestedModel || "(none)"}: ${candidate.engine}/${candidate.model} hit the local tool buffer, replaying ${HARD_TRIM_TURNS} anchors / ${HARD_TRIM_BYTES} bytes with a ${STREAM_BUFFER_RETRY_DEADLINE_MS / 1000}s deadline`,
+              `tool-limit ${requestedModel || "(none)"}: ${candidate.engine}/${candidate.model} hit the local tool buffer${reasonTag}, replaying ${HARD_TRIM_TURNS} anchors / ${HARD_TRIM_BYTES} bytes with a ${TOOL_BUFFER_RETRY_DEADLINE_MS / 1000}s deadline (${TOOL_BUFFER_NO_CONTENT_RETRY_DEADLINE_MS / 1000}s no-content)`,
             );
             await response.body?.cancel().catch(() => {});
             continue;
           }
-          if (!localLimitRetried && !localLimitRotated && rotationKey && rotationsLeft > 0) {
+          if (!apifuliAstraToolStream && !localLimitRetried && !localLimitRotated && rotationKey && rotationsLeft > 0) {
             localLimitRotated = true;
             rotationsLeft -= 1;
             forceRetry = true;
             bumpRotation(rotationKey);
-            attempts.push(`${candidate.engine}/${candidate.model}: local tool buffer limit with no trim left — next account on ${suffix}`);
+            attempts.push(`${candidate.engine}/${candidate.model}: local tool buffer limit${reasonTag} with no trim left — next account on ${suffix}`);
             service.logger.warn(
               "gateway",
-              `tool-rotate ${requestedModel || "(none)"}: ${candidate.engine}/${candidate.model} buffered a whole window with ${candidateBody.byteLength} bytes that cannot shrink further, retrying on the next account (#r${suffix + 1}) with a ${STREAM_BUFFER_RETRY_DEADLINE_MS / 1000}s deadline`,
+              `tool-rotate ${requestedModel || "(none)"}: ${candidate.engine}/${candidate.model} buffered a whole window${reasonTag} with ${candidateBody.byteLength} bytes that cannot shrink further, retrying on the next account (#r${suffix + 1}) with a ${TOOL_BUFFER_RETRY_DEADLINE_MS / 1000}s deadline (${TOOL_BUFFER_NO_CONTENT_RETRY_DEADLINE_MS / 1000}s no-content)`,
             );
             await response.body?.cancel().catch(() => {});
             continue;
@@ -2132,7 +2388,6 @@ async function forwardGatewayRequest(
           // replays across one session, every turn dying on this ceiling).
           // Hand it to the fallback chain while the client has time left;
           // otherwise keep the terminal error instead of a doomed attempt.
-          const toolCeiling = streamFailureResponse(collected.message ?? "Safe tool buffering limit exceeded");
           if (modelFallbackEligible && !fallbackReason && !disconnected.signal.aborted &&
             Date.now() - started < TOOL_LIMIT_FALLBACK_BUDGET_MS) {
             toolLimitFallback = true;
@@ -2149,7 +2404,14 @@ async function forwardGatewayRequest(
           }
           break;
         }
-        if (!collected.ok) interruptedStream = true;
+        if (!collected.ok) {
+          interruptedStream = true;
+          deterministicDoubaoParseFailure = isDeterministicDoubaoParseFailure(candidate, collected.message ?? "");
+          // A failed streaming attempt is followed by a stream-level retry whose
+          // wait restarts the deadline. Extending a separate wall-clock cap per
+          // failure would make a long turn unbounded, so keep one budget moved
+          // once per request (below), not once per attempt.
+        }
         if (collected.ok) {
           if (collected.response) {
             accepted = collected.response;
@@ -2199,14 +2461,21 @@ async function forwardGatewayRequest(
       ) {
         // Only a witnessed cap justifies the long no-content deadline. Merely
         // enabling model fallback must not turn a slow first token into failure.
-        const capObserved = turnCapWitnessed(`${candidate.engine}/${candidate.model}`) || trimmedOnce;
-        const deadline = capObserved && candidateBody.length > STREAM_HEAD_LONG_BYTES ? STREAM_HEAD_LONG_DEADLINE_MS : STREAM_HEAD_DEADLINE_MS;
-        const head = await inspectStreamHead(response, endpoint, deadline);
-        if (finishDisconnected()) {
-          await head.response.body?.cancel().catch(() => {});
-          return;
-        }
-        if (head.error) {
+        if (doubaoPublishedRoute) {
+          // Doubao's provider has already validated upstream SSE headers and
+          // sent StreamHead. This pinned route cannot fail over, so waiting for
+          // content here only hides the response headers without enabling retry.
+          // Pass the stream through immediately; stream frames still validate
+          // and audit errors as the body is consumed.
+        } else {
+          const capObserved = turnCapWitnessed(`${candidate.engine}/${candidate.model}`) || trimmedOnce;
+          const deadline = capObserved && candidateBody.length > STREAM_HEAD_LONG_BYTES ? STREAM_HEAD_LONG_DEADLINE_MS : STREAM_HEAD_DEADLINE_MS;
+          const head = await inspectStreamHead(response, endpoint, deadline);
+          if (finishDisconnected()) {
+            await head.response.body?.cancel().catch(() => {});
+            return;
+          }
+          if (head.error) {
           sessionLimited = isTurnLimitMessage(head.error);
           balanceLimited = BALANCE_REFUSAL_RE.test(head.error);
           // 「Upstream rate limit exceeded, please retry later」 is account-scoped
@@ -2214,6 +2483,7 @@ async function forwardGatewayRequest(
           // same payload (observed 2026-11-26 12:26, at 100 % of the weekly window).
           rateLimited = RATE_LIMIT_RE.test(head.error);
           loopDetected = LOOP_DETECTED_RE.test(head.error);
+          deterministicDoubaoParseFailure = isDeterministicDoubaoParseFailure(candidate, head.error);
           // Account refusals do not prove a broken stream. Buffering their next
           // attempt would commit headers before model fallback can run.
           if (!balanceLimited && !rateLimited) markStreamUnstable(`${candidate.engine}/${candidate.model}`);
@@ -2222,8 +2492,9 @@ async function forwardGatewayRequest(
             `stream-refusal ${candidate.engine}/${candidate.model}: ${head.error.slice(0, 180)}`,
           );
           response = streamFailureResponse(head.error, head.upstreamError);
-        } else {
-          response = head.response;
+          } else {
+            response = head.response;
+          }
         }
       }
       // 星驰's ext-channel answers `request_loop_detected` when the same request
@@ -2264,8 +2535,16 @@ async function forwardGatewayRequest(
         if (modelEntitlementDenied && affinityKey) forgetSessionTarget(service, affinityKey, true);
         // Too large for this model, not a bad request: a larger window serves it.
         contextOverflow = await isContextOverflowRefusal(response);
+        // Only an explicit pause notice with a named replacement can make a
+        // model-shaped 400 safe to replay; ordinary request/policy errors stay terminal.
+        const suggestedModel = await providerSuggestedModel(response, candidate.model);
+        if (suggestedModel && modelFallbackEligible) {
+          providerPauseObserved = true;
+          providerModelSwitch = { original: candidate, suggestedModel };
+          allowModelFallback = true;
+        }
         // Payload/policy refusals remain terminal even when they mention queues.
-        if (!sessionLimited && !balanceLimited && !rateLimited && !authenticationFailed && !modelEntitlementDenied && !contextOverflow && await isPermanentUpstreamFailure(response)) {
+        if (!suggestedModel && !sessionLimited && !balanceLimited && !rateLimited && !authenticationFailed && !modelEntitlementDenied && !contextOverflow && await isPermanentUpstreamFailure(response)) {
           fallbackSafe = false;
           accepted = response;
           break;
@@ -2390,8 +2669,19 @@ async function forwardGatewayRequest(
       // "Generation did not complete: the upstream response was interrupted"
       // class, which used to fall straight through to the client (measured
       // 2026-11-27 17:20, 51 s into a long answer).
+      //
+      // 星驰 can fail its first stream on a slow account and succeed on the
+      // next key; the first failure usually happens after the ordinary 150 s
+      // budget was spent. The whole turn gets one fixed 480 s ceiling instead —
+      // an earlier version extended `retryDeadline = now + 480 s` on every
+      // failure, so stacked retries could keep a dead turn alive indefinitely.
+      if (xingchiStreamHome && !budgetExtended) {
+        budgetExtended = true;
+        retryDeadline = started + XINGCHI_STREAM_RETRY_BUDGET_MS;
+      }
       if (
         interruptedStream &&
+        !deterministicDoubaoParseFailure &&
         !sessionLimited &&
         !balanceLimited &&
         !rateLimited &&
@@ -2414,8 +2704,8 @@ async function forwardGatewayRequest(
       // A service error or origin timeout is not evidence of a context limit.
       // Preserve the payload when cascading; only explicit turn-cap refusals
       // above may authorize a shorter history.
-      fallbackSafe = authenticationFailed || modelEntitlementDenied || upstreamQueued || sessionLimited || balanceLimited || rateLimited || contextOverflow || await isModelFallbackFailure(response);
-      if ((cascading || allowModelFallback) && (shouldFailover(response.status) || authenticationFailed || modelEntitlementDenied || upstreamQueued || sessionLimited || balanceLimited || rateLimited || contextOverflow)) {
+      fallbackSafe = deterministicDoubaoParseFailure || providerModelSwitch !== null || authenticationFailed || modelEntitlementDenied || upstreamQueued || sessionLimited || balanceLimited || rateLimited || contextOverflow || await isModelFallbackFailure(response);
+      if ((cascading || allowModelFallback) && (shouldFailover(response.status) || providerModelSwitch !== null || authenticationFailed || modelEntitlementDenied || upstreamQueued || sessionLimited || balanceLimited || rateLimited || contextOverflow)) {
         const remaining = ordered.length - candidateIndex - 1;
         attempts.push(
           `${candidate.engine}/${candidate.model}: HTTP ${response.status}${upstreamQueued ? " (upstream model queued)" : sessionLimited ? " (session turn cap)" : balanceLimited ? " (out of balance)" : contextOverflow ? " (prompt exceeds context)" : ""}`,
@@ -2463,6 +2753,7 @@ async function forwardGatewayRequest(
   } else if (lastFailure) {
     await lastFailure.response.body?.cancel().catch(() => {});
   }
+  if (upstream && upstream.status >= 400) upstream = await normalizeContextOverflowResponse(upstream);
 
   // Body capture is opt-in and bounded. It records prompts/responses verbatim,
   // so it stays off unless an admin explicitly enables it in Settings.
