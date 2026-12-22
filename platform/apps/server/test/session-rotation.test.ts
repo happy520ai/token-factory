@@ -152,10 +152,10 @@ test("不同键互不干扰", () => {
   }
 });
 
-test("retryBudgetExceeded: 超过 150 秒才判超预算", () => {
+test("retryBudgetExceeded: 超过 420 秒才判超预算", () => {
   assert.equal(retryBudgetExceeded(NOW, NOW), false);
-  assert.equal(retryBudgetExceeded(NOW, NOW + 150_000), false);
-  assert.equal(retryBudgetExceeded(NOW, NOW + 150_001), true);
+  assert.equal(retryBudgetExceeded(NOW, NOW + 420_000), false);
+  assert.equal(retryBudgetExceeded(NOW, NOW + 420_001), true);
 });
 
 test("retryBudgetExceeded: 时钟回拨不误判超预算", () => {

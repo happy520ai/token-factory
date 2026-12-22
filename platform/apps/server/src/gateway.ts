@@ -2305,7 +2305,7 @@ async function forwardGatewayRequest(
                 : STREAM_BUFFER_DEADLINE_MS,
           guardedTools
             ? localLimitRetried || localLimitRotated
-              ? TOOL_BUFFER_RETRY_DEADLINE_MS
+              ? TOOL_BUFFER_NO_CONTENT_RETRY_DEADLINE_MS
               : TOOL_BUFFER_NO_CONTENT_DEADLINE_MS
             : undefined,
           apifuliAstraToolStream ? apifuliAstraToolIdleTimeoutMs() : undefined,

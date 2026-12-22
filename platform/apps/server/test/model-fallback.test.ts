@@ -5,11 +5,20 @@ import {
   MODEL_FALLBACK_LIMIT,
   canFallbackModel,
   canSmartRoute,
+  providerSuggestedFallback,
   selectModelFallbacks,
   type ModelFallbackCandidate,
 } from "../src/model-fallback.js";
 import type { RecommendedModel, RecommendationsSnapshot } from "../src/recommendations.js";
 import type { RoutingObservation } from "../src/routing-observations.js";
+import {
+  SMART_ROUTE_ALIASES,
+  SMART_ROUTE_REWARD_WEIGHTS,
+  profileSmartRouteRequest,
+  selectSmartRouteCandidates,
+  smartRouteRewardScore,
+  smartRouteTier,
+} from "../src/smart-route.js";
 
 const NOW = 1_800_000_000_000;
 const DAY = 24 * 60 * 60 * 1000;
@@ -81,6 +90,59 @@ const functionTool = {
     parameters: { type: "object", properties: { q: { type: "string" } }, required: ["q"] },
   },
 };
+
+test("smart-route：只暴露单一入口并按请求信号动态选档", () => {
+  assert.deepEqual(Object.keys(SMART_ROUTE_ALIASES), ["smart-route"]);
+  assert.equal(smartRouteTier("smart-route"), "auto");
+  for (const retired of ["smart-route-fast", "smart-route-strong", "smart-route-auto"]) {
+    assert.equal(smartRouteTier(retired), null, retired);
+  }
+  assert.equal(profileSmartRouteRequest("auto", chatBody()).tier, "fast");
+  assert.equal(profileSmartRouteRequest("auto", chatBody({ tools: [functionTool, functionTool, functionTool] })).tier, "strong");
+});
+
+test("smart-route：奖励权重有界，急速优先实测吞吐且可被回捞惩罚拉低", () => {
+  assert.equal(
+    SMART_ROUTE_REWARD_WEIGHTS.fast.speed + SMART_ROUTE_REWARD_WEIGHTS.fast.capability +
+      SMART_ROUTE_REWARD_WEIGHTS.reliability + SMART_ROUTE_REWARD_WEIGHTS.context +
+      SMART_ROUTE_REWARD_WEIGHTS.cache + SMART_ROUTE_REWARD_WEIGHTS.balance +
+      SMART_ROUTE_REWARD_WEIGHTS.success,
+    100,
+  );
+  const base = { speed: 0.5, capability: 0.5, reliability: 0.8, context: 1, cache: 0.5, balance: 0.5, success: 1 };
+  assert.ok(smartRouteRewardScore("fast", { ...base, speed: 1, recoveryPenalty: 0 }) >
+    smartRouteRewardScore("fast", { ...base, speed: 0, recoveryPenalty: 0 }));
+  assert.ok(smartRouteRewardScore("fast", { ...base, recoveryPenalty: 0 }) >
+    smartRouteRewardScore("fast", { ...base, recoveryPenalty: 1 }));
+});
+
+test("smart-route：动态吞吐与公平奖励改写同档候选顺序", () => {
+  const fast = cand("agent2api", "gpt-6.2-sol");
+  const slower = cand("agent2api", "gpt-6.1-terra");
+  const body = chatBody();
+  const initial = selectSmartRouteCandidates({
+    endpoint: "/v1/chat/completions", body, catalog: [slower, fast], recentSuccesses: [fast, slower],
+    observations: [observation(fast.model, 120), observation(slower.model, 15)], tier: "fast", now: NOW,
+  });
+  assert.deepEqual(initial, [fast, slower]);
+
+  const fairness = selectSmartRouteCandidates({
+    endpoint: "/v1/chat/completions", body, catalog: [fast, slower], recentSuccesses: [fast, slower],
+    lastRoutedAt: new Map([
+      [JSON.stringify([fast.engine, fast.model]), NOW - 60 * 60 * 1000],
+      [JSON.stringify([slower.engine, slower.model]), NOW - 2 * DAY],
+    ]),
+    tier: "fast", now: NOW,
+  });
+  assert.deepEqual(fairness, [slower, fast]);
+
+  const reclaim = selectSmartRouteCandidates({
+    endpoint: "/v1/chat/completions", body, catalog: [fast, slower], recentSuccesses: [fast, slower],
+    recoveryPenalty: (candidate) => candidate.model === fast.model ? 1 : 0,
+    tier: "fast", now: NOW,
+  });
+  assert.deepEqual(reclaim, [slower, fast]);
+});
 
 // ---------------------------------------------------------------------------
 // canFallbackModel
@@ -615,6 +677,49 @@ test("selectSameReleaseFallbacks：同一发行版的其他中转，需近期成
   })), ["agent2api/codexrelay-gpt-6.2-astra:same-release", "magpie/apikeyfun/gpt-6.2-astra:same-release"]);
   // Non-portable requests (stateful Responses) do not switch relays either.
   assert.deepEqual(selectSameReleaseFallbacks({ ...base, endpoint: "/v1/responses", body: { input: "hi", previous_response_id: "r1" } }), []);
+});
+
+test("providerSuggestedFallback：仅接受同引擎、同服务商的建议目标", () => {
+  const original = cand("agent2api", "apifuli-gpt-6.3-astra");
+  const target = cand("agent2api", "apifuli-gpt-6-astra");
+  const catalog = [original, target, cand("agent2api", "openminds-gpt-6-astra"), cand("magpie", "apifuli/gpt-6-astra")];
+  assert.deepEqual(providerSuggestedFallback(original, "gpt-6-astra", catalog), {
+    ...target, reason: "provider-suggested",
+  });
+  assert.equal(providerSuggestedFallback(original, "gpt-6-astra", catalog, (candidate) => candidate.model === target.model), null);
+  assert.equal(providerSuggestedFallback(original, "gpt-6-astra", [original, catalog[2]!]), null);
+});
+
+test("selectSameReleaseFallbacks：xingchi/gpt-6.3-astra 可匹配 apifuli/omniai/jarvis 同发行版中转", async () => {
+  const { selectSameReleaseFallbacks } = await import("../src/model-fallback.js");
+  const original = cand("magpie", "xingchi/gpt-6.3-astra");
+  const catalog = [
+    original,
+    cand("agent2api", "apifuli-gpt-6.3-astra"),
+    cand("agent2api", "omniai-gpt-6.3-astra"),
+    cand("agent2api", "jarvis-gpt-6.3-astra"),
+    cand("agent2api", "apifuli-gpt-6.2-sol"),
+  ];
+  const recentSuccesses = [
+    cand("agent2api", "apifuli-gpt-6.3-astra"),
+    cand("agent2api", "omniai-gpt-6.3-astra"),
+    cand("agent2api", "jarvis-gpt-6.3-astra"),
+    cand("agent2api", "apifuli-gpt-6.2-sol"),
+  ];
+  assert.deepEqual(
+    labels(selectSameReleaseFallbacks({
+      original,
+      endpoint: "/v1/chat/completions",
+      body: chatBody({ tools: [functionTool] }),
+      catalog,
+      recentSuccesses,
+    })),
+    [
+      "agent2api/apifuli-gpt-6.3-astra:same-release",
+      "agent2api/omniai-gpt-6.3-astra:same-release",
+      "agent2api/jarvis-gpt-6.3-astra:same-release",
+    ],
+  );
 });
 
 test("selectSameReleaseFallbacks：Numes 免费档 kimi 与 kimi-k3.1-pro 算同一发行版", async () => {
