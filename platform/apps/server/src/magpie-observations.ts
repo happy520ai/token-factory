@@ -15,13 +15,13 @@
  * - only rows inside `[now - windowMs, now]`; future timestamps are dropped;
  * - success = HTTP 200..399; error = HTTP >= 400, except 499 (client cancel),
  *   which is neither;
- * - speed = Σout × 1000 ÷ Σ(ms − ttft_ms) over successes with out > 0 and
- *   ms > ttft_ms > 0;
+ * - speed = Σout × 1000 ÷ Σ(ms − ttft_ms) over successes with out >= 64 tokens and
+ *   ms > ttft_ms > 0; shorter completions remain usable for reliability and TTFT.
  * - the file is append-only and large (~28 MB), so only its tail is read.
  */
 
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
-import { LONG_PROMPT_TOKENS, type RoutingObservation, type RoutingObservationsSnapshot } from "./routing-observations.js";
+import { LONG_PROMPT_TOKENS, MIN_SPEED_COMPLETION_TOKENS, type RoutingObservation, type RoutingObservationsSnapshot } from "./routing-observations.js";
 
 /** Accounts are not exposed per line in a stable way; one bucket per model. */
 export const MAGPIE_OBSERVATION_ACCOUNT = "magpie";
@@ -108,7 +108,7 @@ export function readMagpieObservations(usagePath: string, windowMs: number, now 
       group.firstSum += ttft;
       group.firstCount += 1;
     }
-    if (ttft !== null && ttft > 0 && ms !== null && ms > ttft && out !== null && out > 0) {
+    if (ttft !== null && ttft > 0 && ms !== null && ms > ttft && out !== null && out >= MIN_SPEED_COMPLETION_TOKENS) {
       group.speedSamples += 1;
       group.tokens += out;
       group.generatedMs += ms - ttft;

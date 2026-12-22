@@ -15,7 +15,7 @@
  *   · status 0 / cancelled / 未知且无 error 既不算成功也不算错误，只计入请求数，
  *     且不更新 lastUsedAt（避免新产生的未知行把旧的成功统计「保鲜」）；
  *   · 速度 = Σcompletion_tokens × 1000 ÷ Σ(duration_ms - first_response_ms)，
- *     只统计成功且 duration_ms > first_response_ms > 0、completion_tokens > 0 的样本；
+ *     只统计成功、duration_ms > first_response_ms > 0、completion_tokens >= 64 的样本；
  *   · 缺少旧 schema 的速度/错误列时，已知的成功/错误照常统计，速度与均值保持
  *     null（「缺测」不等于 0）。
  * - 聚合键：account_id 原样（精确匹配），model 去除首尾空白后转小写。
@@ -64,6 +64,8 @@ export interface RoutingObservation {
  * 不能当作「不缓存」的证据。
  */
 export const LONG_PROMPT_TOKENS = 4096;
+/** Tiny completions distort TPS; keep them for reliability/TTFT but not speed. */
+export const MIN_SPEED_COMPLETION_TOKENS = 64;
 
 /** 读取结果；available=false 时 rows 为空、note 给出可读原因。 */
 export interface RoutingObservationsSnapshot {
@@ -353,7 +355,7 @@ export function readRoutingObservations(
         durationMs !== null &&
         durationMs > firstResponseMs &&
         completionTokens !== null &&
-        completionTokens > 0
+        completionTokens >= MIN_SPEED_COMPLETION_TOKENS
       ) {
         acc.speedSamples += 1;
         acc.generatedTokens += completionTokens;

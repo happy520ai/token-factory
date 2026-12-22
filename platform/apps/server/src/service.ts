@@ -14,7 +14,9 @@ import { readRoutingObservations, type RoutingObservationsSnapshot } from "./rou
 import { readMagpieObservations } from "./magpie-observations.js";
 import { pruneSessionPins } from "./gateway.js";
 import { MODEL_FALLBACK_WINDOW_MS, SAME_RELEASE_EVIDENCE_MS, selectModelFallbacks, selectSameReleaseFallbacks, type ModelFallbackCandidate, type SmartRouteTier } from "./model-fallback.js";
-import { SMART_ROUTE_ALIASES, SMART_ROUTE_COVERAGE_INTERVAL_MS, SMART_ROUTE_RELIABILITY, selectSmartRouteCandidates } from "./smart-route.js";
+import { SMART_ROUTE_ALIASES, SMART_ROUTE_RELIABILITY, selectSmartRouteCandidates } from "./smart-route.js";
+import { EngineRecoveryTracker } from "./gateway-recovery.js";
+import { gatewayEngineLoad } from "./gateway-load.js";
 import { modelReleaseKey } from "./model-performance.js";
 import { RecommendationEngine, type RecommendationOptions } from "./recommendations.js";
 import { MeshEngine } from "./mesh.js";
@@ -81,6 +83,14 @@ export interface ModelUsageSnapshot {
   notes: string[];
 }
 
+interface RecentModelOutcomeSnapshot {
+  recentSuccesses: EngineCandidate[];
+  lastRoutedAt: ReadonlyMap<string, number>;
+  isUnreliable: (candidate: EngineCandidate) => boolean;
+  reliability: (candidate: EngineCandidate) => number;
+  provenPromptTokens: (candidate: EngineCandidate) => number | null;
+}
+
 export class PlatformService {
   readonly store: Store;
   readonly logger: Logger;
@@ -125,6 +135,8 @@ export class PlatformService {
   /** Share passive model speeds across recommendation and failure bursts. */
   private modelSpeedCache: { at: number; windowMs: number; snapshot: RoutingObservationsSnapshot } | null = null;
   private magpieSpeedCache: { at: number; snapshot: RoutingObservationsSnapshot } | null = null;
+  /** Reuse the SQLite outcome snapshot briefly so request-time scoring stays cheap. */
+  private modelOutcomeCache: { at: number; windowMs: number; snapshot: RecentModelOutcomeSnapshot } | null = null;
   /** Requests that had to be retried on the other engine. */
   private failovers = 0;
   /**
@@ -157,16 +169,30 @@ export class PlatformService {
    * skipped for a while, so a side with no balance or a dead login stops
    * eating half the attempts instead of being retried on every request.
    */
-  private enginePenalty = new Map<string, number>();
-  private static readonly ENGINE_PENALTY_MS = 60_000;
+  private readonly engineRecovery = new EngineRecoveryTracker();
 
   noteEngineFailure(key: string, engine: EngineId): void {
-    this.enginePenalty.set(`${key}|${engine}`, Date.now() + PlatformService.ENGINE_PENALTY_MS);
-    if (this.enginePenalty.size > 2048) this.enginePenalty.clear();
+    this.engineRecovery.noteFailure(key, engine);
   }
 
   enginePenalized(key: string, engine: EngineId): boolean {
-    return (this.enginePenalty.get(`${key}|${engine}`) ?? 0) > Date.now();
+    return this.engineRecovery.penalized(key, engine);
+  }
+
+  engineRecoveryPenalty(key: string, engine: EngineId): number {
+    return this.engineRecovery.penalty(key, engine);
+  }
+
+  beginEngineRecoveryProbe(key: string, engine: EngineId): boolean {
+    return this.engineRecovery.beginProbe(key, engine);
+  }
+
+  releaseEngineRecoveryProbe(key: string, engine: EngineId): void {
+    this.engineRecovery.releaseProbe(key, engine);
+  }
+
+  noteEngineSuccess(key: string, engine: EngineId): void {
+    this.engineRecovery.noteSuccess(key, engine);
   }
 
   private constructor(
@@ -675,12 +701,10 @@ export class PlatformService {
    * pair answered with 2xx; failed rows carry no usage, so it measures what
    * fits, never what failed.
    */
-  private recentModelOutcomes(now: number, windowMs = MODEL_FALLBACK_WINDOW_MS): {
-    recentSuccesses: EngineCandidate[];
-    lastRoutedAt: ReadonlyMap<string, number>;
-    isUnreliable: (candidate: EngineCandidate) => boolean;
-    provenPromptTokens: (candidate: EngineCandidate) => number | null;
-  } {
+  private recentModelOutcomes(now: number, windowMs = MODEL_FALLBACK_WINDOW_MS): RecentModelOutcomeSnapshot {
+    const boundedWindowMs = Math.max(1, windowMs);
+    const cached = this.modelOutcomeCache;
+    if (cached && cached.windowMs === boundedWindowMs && now >= cached.at && now - cached.at < 1_000) return cached.snapshot;
     const rows = this.store.db.prepare(
       "SELECT engine, model, " +
       "SUM(CASE WHEN status >= 200 AND status < 300 THEN 1 ELSE 0 END) AS ok, " +
@@ -689,18 +713,17 @@ export class PlatformService {
       "MAX(CASE WHEN status >= 200 AND status < 300 AND (input_tokens IS NOT NULL OR cache_read_tokens IS NOT NULL) " +
       "THEN COALESCE(input_tokens, 0) + COALESCE(cache_read_tokens, 0) END) AS max_prompt " +
       "FROM gateway_requests WHERE ts >= ? AND ts <= ? AND model <> '' GROUP BY engine, model",
-    ).all(now - windowMs, now) as unknown as Array<{
+    ).all(now - boundedWindowMs, now) as unknown as Array<{
       engine: EngineId; model: string; ok: number; failed: number; last_ok: number | null; max_prompt: number | null;
     }>;
     const recentSuccesses = rows
       .filter((row) => row.ok > 0 && row.last_ok !== null)
       .sort((left, right) => right.last_ok! - left.last_ok!)
-      .slice(0, 100)
       .map(({ engine, model }) => ({ engine, model }));
     const routedRows = this.store.db.prepare(
       "SELECT engine, model, MAX(ts) AS last_routed_at " +
-      "FROM gateway_requests WHERE ts <= ? AND model <> '' GROUP BY engine, model HAVING MAX(ts) <= ?",
-    ).all(now, now - SMART_ROUTE_COVERAGE_INTERVAL_MS) as unknown as Array<{ engine: EngineId; model: string; last_routed_at: number }>;
+      "FROM gateway_requests WHERE ts <= ? AND model <> '' GROUP BY engine, model",
+    ).all(now) as unknown as Array<{ engine: EngineId; model: string; last_routed_at: number }>;
     const lastRoutedAt = new Map(routedRows.map((row) => [
       JSON.stringify([row.engine, row.model]), row.last_routed_at,
     ]));
@@ -708,15 +731,22 @@ export class PlatformService {
       .filter((row) => row.ok + row.failed >= SMART_ROUTE_RELIABILITY.minSamples &&
         row.ok / (row.ok + row.failed) < SMART_ROUTE_RELIABILITY.minSuccessRate)
       .map((row) => JSON.stringify([row.engine, row.model])));
+    const reliability = new Map(rows.map((row) => [
+      JSON.stringify([row.engine, row.model]),
+      (row.ok + 4) / (row.ok + row.failed + 5),
+    ]));
     const proven = new Map(rows
       .filter((row) => row.max_prompt !== null && row.max_prompt > 0)
       .map((row) => [JSON.stringify([row.engine, row.model]), row.max_prompt!]));
-    return {
+    const snapshot: RecentModelOutcomeSnapshot = {
       recentSuccesses,
       lastRoutedAt,
       isUnreliable: (candidate) => unreliable.has(JSON.stringify([candidate.engine, candidate.model])),
+      reliability: (candidate) => reliability.get(JSON.stringify([candidate.engine, candidate.model])) ?? 0.8,
       provenPromptTokens: (candidate) => proven.get(JSON.stringify([candidate.engine, candidate.model])) ?? null,
     };
+    this.modelOutcomeCache = { at: now, windowMs: boundedWindowMs, snapshot };
+    return snapshot;
   }
 
   private isPenalizedCandidate(candidate: EngineCandidate): boolean {
@@ -738,7 +768,7 @@ export class PlatformService {
   ): Promise<EngineCandidate[]> {
     const now = Date.now();
     const outcomes = this.recentModelOutcomes(now);
-    const [preferred] = selectSmartRouteCandidates({
+    const ranked = selectSmartRouteCandidates({
       endpoint,
       body,
       catalog: await this.catalogPairs(),
@@ -748,6 +778,11 @@ export class PlatformService {
       observations: this.modelSpeedObservations(now).rows,
       magpieObservations: this.magpieSpeedObservations(now).rows,
       isPenalized: (candidate) => this.isPenalizedCandidate(candidate),
+      activeLoad: (candidate) => gatewayEngineLoad(this, candidate.engine),
+      recoveryPenalty: (candidate) => this.engineRecoveryPenalty(
+        modelKey(catalogName(candidate.engine, candidate.model)), candidate.engine,
+      ),
+      reliability: outcomes.reliability,
       isUnreliable: outcomes.isUnreliable,
       isContextCapped: options.isContextCapped,
       promptTokens: options.promptTokens,
@@ -756,12 +791,21 @@ export class PlatformService {
       tier: options.tier,
       now,
     });
+    const preferred = ranked[0];
     if (!preferred) return [];
+    const peerOrder = new Map(ranked.map((candidate, index) => [
+      JSON.stringify([candidate.engine, candidate.model]), index,
+    ]));
     const peers = await this.engineCandidates(catalogName(preferred.engine, preferred.model));
-    return [preferred, ...peers.filter((candidate) =>
+    const sameRelease = peers.filter((candidate) =>
       (candidate.engine !== preferred.engine || candidate.model !== preferred.model) &&
       !this.isPenalizedCandidate(candidate),
-    )];
+    );
+    sameRelease.sort((left, right) =>
+      (peerOrder.get(JSON.stringify([left.engine, left.model])) ?? Number.MAX_SAFE_INTEGER) -
+      (peerOrder.get(JSON.stringify([right.engine, right.model])) ?? Number.MAX_SAFE_INTEGER),
+    );
+    return [preferred, ...sameRelease];
   }
 
   /**
@@ -984,9 +1028,9 @@ export class PlatformService {
       // cannot guarantee across candidates. Listing is not a health probe.
       ...(managedOnly
         ? []
-        : Object.entries(SMART_ROUTE_ALIASES).map(([id, tier]) => ({
+        : Object.keys(SMART_ROUTE_ALIASES).map((id) => ({
             id,
-            name: `Smart Route (${tier})`,
+            name: "Smart Route",
             ownedBy: "coding-hub",
             kind: "chat",
             inputModalities: ["text"],

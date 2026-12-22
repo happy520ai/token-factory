@@ -55,22 +55,23 @@ export function beginGatewayLoad(owner: object, response: ResponseEvents): Gatew
   };
 }
 
-/** Rotate ties as before; only promote a less busy eligible engine. */
+/** Rotate ties; prefer the least loaded eligible engine, including recovery debt. */
 export function balanceGatewayCandidates(
   owner: object,
   candidates: EngineCandidate[],
   slot: number,
   loadAware: boolean,
+  recoveryPenalty?: (candidate: EngineCandidate) => number,
 ): EngineCandidate[] {
   if (candidates.length === 0) return [];
   const start = slot % candidates.length;
   const ordered = [...candidates.slice(start), ...candidates.slice(0, start)];
   if (!loadAware) return ordered;
+  const score = (candidate: EngineCandidate): number =>
+    gatewayEngineLoad(owner, candidate.engine) + Math.max(0, Math.min(1, recoveryPenalty?.(candidate) ?? 0));
   let preferred = 0;
   for (let index = 1; index < ordered.length; index++) {
-    if (gatewayEngineLoad(owner, ordered[index]!.engine) < gatewayEngineLoad(owner, ordered[preferred]!.engine)) {
-      preferred = index;
-    }
+    if (score(ordered[index]!) < score(ordered[preferred]!)) preferred = index;
   }
   if (preferred === 0) return ordered;
   return [ordered[preferred]!, ...ordered.filter((_, index) => index !== preferred)];

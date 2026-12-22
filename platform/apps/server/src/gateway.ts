@@ -1495,8 +1495,8 @@ async function forwardGatewayRequest(
   if (smartRoute && !canSmartRoute(endpoint, requestedBody)) {
     return gatewayError(reply, 400, `${requestedModel} only supports stateless text chat/Responses/Messages requests with client-side function tools; specify a model for this request`, "unsupported_smart_route");
   }
-  // One profile per request: `smart-route-auto` derives its tier here; every
-  // alias uses the prompt-size estimate to prefer pairs proven at that size.
+  // The single `smart-route` entry derives its tier here; request-size fit is
+  // also supplied to the cached dynamic reward scorer below.
   const smartProfile = smartAlias ? profileSmartRouteRequest(smartAlias, requestedBody) : null;
   const smartTier = smartProfile?.tier ?? null;
   // Keep both the engine and its account stable across turns. Responses clients
@@ -1518,7 +1518,7 @@ async function forwardGatewayRequest(
     accountPublication?.scope === "model" && engineModel === accountPublication.alias
       ? accountPublication.model
       : engineModel;
-  // Only the built-in smart-route aliases choose a release before dispatch.
+  // Only the single built-in smart-route entry chooses a release before dispatch.
   // Other configured rules and explicit engine prefixes retain their authority.
   const bareName = Boolean(requestedModel) && !requestedModel.includes("/");
   // A conversation keeps the model smart-route chose for it while that model
@@ -1540,7 +1540,7 @@ async function forwardGatewayRequest(
     if (!selected) return gatewayError(reply, 503, `No evidence-backed compatible model is currently available for ${requestedModel}`, "smart_route_unavailable");
     explicit = { ...selected, ruleId: null };
     const kept = smartPin && smartPin.engine === selected.engine && smartPin.model === selected.model;
-    service.logger.info("gateway", `smart-route: selected ${selected.engine}/${selected.model} (${smartTier}${smartAlias === "auto" ? `/${smartProfile!.reason}` : ""}, prompt~${smartProfile!.promptTokens}${kept ? ", session pin" : smartPin ? `, re-ranked from ${smartPin.engine}/${smartPin.model}` : ""})`);
+    service.logger.info("gateway", `smart-route: selected ${selected.engine}/${selected.model} (${smartProfile!.tier}/${smartProfile!.reason}, prompt~${smartProfile!.promptTokens}${kept ? ", session pin" : smartPin ? `, re-ranked from ${smartPin.engine}/${smartPin.model}` : ""})`);
     // Reserve in memory before awaiting the engine so concurrent turns agree;
     // persist only after a successful response below. A terminal refusal must
     // never turn an unverified model choice into a durable session pin.
@@ -1573,9 +1573,17 @@ async function forwardGatewayRequest(
     const pinned = pool.find((candidate) => candidate.engine === preferred);
     if (pinned) {
       candidates = [pinned, ...pool.filter((candidate) => candidate !== pinned), ...rest];
-    } else if (service.cascadeMode === "balance") {
+    } else if (smartRoute || service.cascadeMode === "balance") {
       const start = service.nextCascadeSlot(key) % pool.length;
-      const balanced = balanceGatewayCandidates(service, pool, start, !preferred && process.env.GATEWAY_LOAD_AWARE !== "0");
+      const balanced = balanceGatewayCandidates(
+        service,
+        pool,
+        start,
+        smartRoute || (!preferred && process.env.GATEWAY_LOAD_AWARE !== "0"),
+        (candidate) => service.engineRecoveryPenalty?.(
+          modelKey(catalogName(candidate.engine, candidate.model)), candidate.engine,
+        ) ?? 0,
+      );
       candidates = [...balanced, ...rest];
     } else {
       candidates = [...pool, ...rest];
@@ -1681,8 +1689,15 @@ async function forwardGatewayRequest(
     }
   };
   let activeTarget: EngineCandidate = { engine: explicit.engine, model: explicit.model };
+  const recoveryProbes: Array<{ key: string; engine: EngineCandidate["engine"] }> = [];
+  const releaseRecoveryProbes = (): void => {
+    for (const probe of recoveryProbes.splice(0)) {
+      service.releaseEngineRecoveryProbe?.(probe.key, probe.engine);
+    }
+  };
   const finishDisconnected = (): boolean => {
     if (!disconnected.signal.aborted && !reply.raw.destroyed) return false;
+    releaseRecoveryProbes();
     clearInterval(streamHeartbeat);
     streamHeartbeat = undefined;
     service.store.recordGatewayRequest({
@@ -1774,6 +1789,14 @@ async function forwardGatewayRequest(
       continue;
     }
 
+    const recoveryKey = modelKey(catalogName(candidate.engine, candidate.model));
+    if ((service.engineRecoveryPenalty?.(recoveryKey, candidate.engine) ?? 0) > 0) {
+      if (!service.beginEngineRecoveryProbe?.(recoveryKey, candidate.engine)) {
+        attempts.push(`${candidate.engine}/${candidate.model}: recovery probe already active`);
+        continue;
+      }
+      recoveryProbes.push({ key: recoveryKey, engine: candidate.engine });
+    }
     loadLease.update(candidate.engine);
     let candidateParsed: Record<string, unknown> | null = requestedBody
       ? { ...requestedBody, model: candidate.model }
@@ -2139,6 +2162,8 @@ async function forwardGatewayRequest(
             if (collected.bytes && collected.bytes.byteLength > 0) reply.raw.write(collected.bytes);
             reply.raw.end();
           }
+          service.noteEngineSuccess?.(modelKey(catalogName(candidate.engine, candidate.model)), candidate.engine);
+          releaseRecoveryProbes();
           service.store.recordGatewayRequest({
             ts: started,
             tokenId: principal.id,
@@ -2464,6 +2489,7 @@ async function forwardGatewayRequest(
       );
       reply.raw.end();
     }
+    releaseRecoveryProbes();
     service.store.recordGatewayRequest({
       ts: started,
       tokenId: principal.id,
@@ -2477,6 +2503,7 @@ async function forwardGatewayRequest(
   }
 
   if (!resolved || !upstream) {
+    releaseRecoveryProbes();
     const detail = attempts.length ? ` · ${attempts.join("; ")}` : "";
     service.store.recordGatewayRequest({
       ts: started,
@@ -2578,6 +2605,10 @@ async function forwardGatewayRequest(
   const recordOnce = (status: number): void => {
     if (recorded) return;
     recorded = true;
+    if (status >= 200 && status < 300) {
+      service.noteEngineSuccess?.(modelKey(catalogName(finalTarget.engine, finalTarget.model)), finalTarget.engine);
+    }
+    releaseRecoveryProbes();
     const measuredUsage = usageByTarget.get(`${finalTarget.engine}/${finalTarget.model}`) ?? null;
     service.store.recordGatewayRequest({
       ts: started,

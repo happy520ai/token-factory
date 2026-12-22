@@ -1,18 +1,15 @@
 import { modelKey, type EngineCandidate } from "./engine-catalog.js";
 import { canSmartRoute, isTextModel, type SmartRouteTier } from "./model-fallback.js";
-import { compareModelSpeed, contextUnproven, modelCapabilityRank, modelReleaseKey, observedModelSpeed, observedPromptCache } from "./model-performance.js";
+import { compareModelSpeed, contextUnproven, MODEL_CAPABILITY_LIMIT, modelCapabilityRank, modelReleaseKey, observedModelSpeed, observedPromptCache } from "./model-performance.js";
 import type { RecommendationsSnapshot } from "./recommendations.js";
 import type { RoutingObservation } from "./routing-observations.js";
 
-/** `auto` picks `fast` or `strong` per request from the request itself. */
+/** `smart-route` chooses its internal fast/strong tier from each request. */
 export type SmartRouteAlias = SmartRouteTier | "auto";
 
-/** Client-facing aliases. `smart-route` keeps its original speed-first meaning. */
+/** Only one client-facing name; internal tiers are selected from request signals. */
 export const SMART_ROUTE_ALIASES: Readonly<Record<string, SmartRouteAlias>> = {
-  "smart-route": "fast",
-  "smart-route-fast": "fast",
-  "smart-route-strong": "strong",
-  "smart-route-auto": "auto",
+  "smart-route": "auto",
 };
 
 /**
@@ -28,7 +25,7 @@ export function smartRouteTier(model: string): SmartRouteAlias | null {
 }
 
 /**
- * Thresholds for `smart-route-auto`. Most of the gain from routing comes from
+ * Thresholds for the single `smart-route` entry. Most of the gain from routing comes from
  * the kind of task, so the profile reads what the protocol already states
  * (effort hints, thinking, tool turns, prompt size) instead of guessing
  * difficulty from the wording.
@@ -46,7 +43,7 @@ export type SmartRouteReason =
 
 export interface SmartRouteProfile {
   tier: SmartRouteTier;
-  /** The first request signal that decided the tier (`alias` for fixed aliases). */
+  /** The first request signal that decided the tier (`alias` for fixed tiers). */
   reason: SmartRouteReason;
   /** UTF-8 bytes / 4 of the prompt parts; a cheap estimate, not a tokenizer count. */
   promptTokens: number;
@@ -98,8 +95,7 @@ function hasToolHistory(body: Record<string, unknown>): boolean {
 }
 
 /**
- * Decide the tier for one request. Fixed aliases keep their tier; `auto`
- * takes the first matching signal, explicit client hints first:
+ * Decide the tier for the single `smart-route` name from request signals:
  * low effort → fast; high effort or extended thinking → strong; tool turns
  * in the history or a multi-tool harness → strong; a long prompt → strong;
  * anything else is a simple request → fast.
@@ -122,25 +118,68 @@ export function profileSmartRouteRequest(alias: SmartRouteAlias, body: Record<st
 
 /**
  * Initial selection only: no inference probes, guessed prices, or fixed model target.
- *
- * Ordering, first key wins:
- * 1. fresh, available expiring-credit models;
- * 2. models not routed within three days (stale or never routed);
- * 3. the model this conversation already used (`pinned`), while it is still
- *    eligible — an agent loop must not change model between turns: the cache
- *    prefix, tool-call habits and any signed thinking all belong to it;
- * 4. pairs whose recent final outcomes fall below the success floor go last;
- * 5. pairs known to cut long histories (turn caps) go last;
- * 6. for prompts of at least `CONTEXT_FIT_MIN_TOKENS`, pairs with no recorded
- *    success at this size go last;
- * 7. pairs measured not to reuse a prompt cache on long prompts go last — an
- *    agent loop resends its whole growing history every turn;
- * 8. the tier: `fast` = speed → capability, `strong` = capability → speed.
- * Speed and cache evidence never cross engines: Agent2API rows only describe
- * Agent2API pairs, Magpie rows only Magpie pairs.
- * Demotion never removes a candidate: a weak pair still beats a 503. Expiring
- * models still must pass the hard capability, evidence, and circuit-breaker gates.
+ * Expiring credits, three-day coverage, session continuity and health/context
+ * safeguards remain ordered gates. Within each gate, the weighted reward score
+ * balances fresh performance evidence, capability, cache, fairness and recovery.
+ * Speed and cache evidence never cross engines.
  */
+export interface SmartRouteRewardSignals {
+  speed: number;
+  capability: number;
+  reliability: number;
+  context: number;
+  cache: number;
+  balance: number;
+  success: number;
+  recoveryPenalty: number;
+}
+
+/** Positive rewards sum to 100 score points; recovery is a separate bounded penalty. */
+export const SMART_ROUTE_REWARD_WEIGHTS = {
+  fast: { speed: 35, capability: 15 },
+  strong: { speed: 15, capability: 35 },
+  reliability: 10,
+  context: 10,
+  cache: 5,
+  balance: 15,
+  success: 10,
+  recoveryPenalty: 10,
+} as const;
+
+function unitScore(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0.5;
+}
+
+/** A cheap weighted score; all evidence is precomputed/cached before selection. */
+export function smartRouteRewardScore(tier: SmartRouteTier, signals: SmartRouteRewardSignals): number {
+  const weights = SMART_ROUTE_REWARD_WEIGHTS;
+  const tierWeights = weights[tier];
+  return Math.round((
+    unitScore(signals.speed) * tierWeights.speed +
+    unitScore(signals.capability) * tierWeights.capability +
+    unitScore(signals.reliability) * weights.reliability +
+    unitScore(signals.context) * weights.context +
+    unitScore(signals.cache) * weights.cache +
+    unitScore(signals.balance) * weights.balance +
+    unitScore(signals.success) * weights.success -
+    unitScore(signals.recoveryPenalty) * weights.recoveryPenalty
+  ) * 100) / 100;
+}
+
+function dynamicPercentile(value: number | null, values: readonly (number | null)[], higherIsBetter: boolean): number {
+  if (value === null || !Number.isFinite(value)) return 0.5;
+  const known = values.filter((entry): entry is number => entry !== null && Number.isFinite(entry));
+  if (known.length <= 1) return known.length ? 0.75 : 0.5;
+  const better = known.filter((entry) => higherIsBetter ? entry < value : entry > value).length;
+  const equal = known.filter((entry) => entry === value).length;
+  return (better + Math.max(0, equal - 1) / 2) / (known.length - 1);
+}
+
+function daysIdleScore(lastRoutedAt: number | undefined, now: number): number {
+  if (lastRoutedAt === undefined || !Number.isFinite(lastRoutedAt) || lastRoutedAt <= 0) return 1;
+  return Math.max(0, Math.min(1, (now - lastRoutedAt) / SMART_ROUTE_COVERAGE_INTERVAL_MS));
+}
+
 export function selectSmartRouteCandidates(input: {
   endpoint: string;
   body: Record<string, unknown> | null;
@@ -153,6 +192,12 @@ export function selectSmartRouteCandidates(input: {
   /** Passive Magpie rows keyed by the Magpie model id (`xingchi/gpt-6.1-sol`). */
   magpieObservations?: readonly RoutingObservation[];
   isPenalized?: (candidate: EngineCandidate) => boolean;
+  /** Soft score penalty while a previously penalized pair is being reclaimed. */
+  recoveryPenalty?: (candidate: EngineCandidate) => number;
+  /** Current in-flight request count for the candidate's engine. */
+  activeLoad?: (candidate: EngineCandidate) => number;
+  /** Smoothed recent success share, 0..1; unknown candidates default to neutral. */
+  reliability?: (candidate: EngineCandidate) => number;
   isUnreliable?: (candidate: EngineCandidate) => boolean;
   isContextCapped?: (candidate: EngineCandidate) => boolean;
   /** Estimated size of this request's prompt, see `estimatePromptTokens`. */
@@ -186,42 +231,73 @@ export function selectSmartRouteCandidates(input: {
       : candidate.engine === pinned.engine && candidate.model === pinned.model ? 0
         : modelKey(modelReleaseKey(candidate.model)) === pinnedRelease ? 1 : 2;
   const seen = new Set<string>();
-  return input.catalog.flatMap((candidate) => {
+  const eligible = input.catalog.flatMap((candidate) => {
     const identity = JSON.stringify([candidate.engine, candidate.model]);
     const rank = modelCapabilityRank(candidate.model);
     if (seen.has(identity) || rank === null || !isTextModel(candidate, tools) || input.isPenalized?.(candidate)) return [];
     seen.add(identity);
     const recommended = candidate.engine === "agent2api" && available.has(modelKey(candidate.model));
-    const stale = input.lastRoutedAt !== undefined &&
-      input.lastRoutedAt.has(identity) &&
-      now - input.lastRoutedAt.get(identity)! >= SMART_ROUTE_COVERAGE_INTERVAL_MS;
-    if (!recommended && !successes.has(identity) && !stale) return [];
+    const lastRoutedAt = input.lastRoutedAt?.get(identity);
+    const stale = lastRoutedAt !== undefined && now - lastRoutedAt >= SMART_ROUTE_COVERAGE_INTERVAL_MS;
+    const recoveryPenalty = input.recoveryPenalty?.(candidate) ?? 0;
+    if (!recommended && !successes.has(identity) && !stale && recoveryPenalty <= 0) return [];
     const rows = candidate.engine === "agent2api" ? input.observations : input.magpieObservations;
+    const cache = observedPromptCache(candidate.model, rows, now);
     return [{
+      identity,
       candidate,
       rank,
       continuity: continuity(candidate),
       unreliable: Number(input.isUnreliable?.(candidate) ?? false),
       capped: Number(input.isContextCapped?.(candidate) ?? false),
       unfit: contextUnproven(candidate, input.promptTokens, input.provenPromptTokens),
-      uncached: Number(observedPromptCache(candidate.model, rows, now) === false),
+      uncached: Number(cache === false),
+      cache,
       expiring: candidate.engine === "agent2api" && expiring.has(modelKey(candidate.model)),
       stale,
-      lastRoutedAt: input.lastRoutedAt?.get(identity) ?? 0,
+      lastRoutedAt: lastRoutedAt ?? 0,
+      balance: daysIdleScore(lastRoutedAt, now),
+      activeLoad: input.activeLoad?.(candidate) ?? null,
+      success: successes.has(identity),
+      recoveryPenalty,
       speed: observedModelSpeed(candidate.model, rows, now),
     }];
-  }).sort((left, right) =>
+  });
+  const throughput = eligible.map((entry) => entry.speed.tokensPerSecond);
+  const firstResponse = eligible.map((entry) => entry.speed.avgFirstResponseMs);
+  const activeLoads = eligible.map((entry) => entry.activeLoad);
+  const scored = eligible.map((entry) => {
+    const speedSignals = [
+      entry.speed.tokensPerSecond === null ? null : dynamicPercentile(entry.speed.tokensPerSecond, throughput, true),
+      entry.speed.avgFirstResponseMs === null ? null : dynamicPercentile(entry.speed.avgFirstResponseMs, firstResponse, false),
+    ].filter((value): value is number => value !== null);
+    const speed = speedSignals.length ? speedSignals.reduce((sum, value) => sum + value, 0) / speedSignals.length : 0.5;
+    const capability = 1 - (entry.rank - 1) / Math.max(1, MODEL_CAPABILITY_LIMIT - 1);
+    const activeLoadScore = entry.activeLoad === null ? 0.5 : dynamicPercentile(entry.activeLoad, activeLoads, false);
+    const score = smartRouteRewardScore(input.tier ?? "fast", {
+      speed,
+      capability,
+      reliability: unitScore(input.reliability?.(entry.candidate) ?? (entry.unreliable ? 0 : 0.8)),
+      context: Number(!entry.capped && !entry.unfit),
+      cache: entry.cache === null ? 0.5 : Number(entry.cache),
+      balance: (entry.balance + activeLoadScore) / 2,
+      success: Number(entry.success),
+      recoveryPenalty: entry.recoveryPenalty,
+    });
+    return { ...entry, score };
+  });
+  return scored.sort((left, right) =>
     Number(right.expiring) - Number(left.expiring) ||
     Number(right.stale) - Number(left.stale) ||
-    (left.stale && right.stale ? right.lastRoutedAt - left.lastRoutedAt : 0) ||
+    (left.stale && right.stale ? left.lastRoutedAt - right.lastRoutedAt : 0) ||
     left.continuity - right.continuity ||
     left.unreliable - right.unreliable ||
     left.capped - right.capped ||
     left.unfit - right.unfit ||
     left.uncached - right.uncached ||
+    right.score - left.score ||
     (input.tier === "strong"
       ? left.rank - right.rank || compareModelSpeed(left.speed, right.speed)
-      : compareModelSpeed(left.speed, right.speed) || left.rank - right.rank) ||
-    Number(right.expiring) - Number(left.expiring),
+      : compareModelSpeed(left.speed, right.speed) || left.rank - right.rank),
   ).map(({ candidate }) => candidate);
 }
