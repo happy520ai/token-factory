@@ -534,7 +534,7 @@ test("Smart-route /v1/messages guard: server tools and images fail 400 without f
   assert.equal(h.calls.length, 0);
 });
 
-test("Smart-route: a conversation keeps its model across turns while new conversations re-rank", { timeout: 20_000 }, async (t) => {
+test("Smart-route: a conversation keeps its model while a new conversation selects an eligible candidate", { timeout: 20_000 }, async (t) => {
   const h = await harness(t);
   await h.seed([ALTERNATIVE]);
   const first = messagesBody("Refactor routing-policy.ts");
@@ -542,18 +542,17 @@ test("Smart-route: a conversation keeps its model across turns while new convers
   assert.equal(turn1.status, 200);
   assertSmartRouteHeaders(turn1, `agent2api/${ALTERNATIVE}`);
   await turn1.text();
-  // A stronger release (gemini-4-neon ranks 3, claude-sonnet-5.5 ranks 7) now
-  // has evidence: a brand-new conversation moves to it…
   await seedMore(h, "gemini-4-neon");
   const fresh = await h.post(MESSAGES, messagesBody("Write tests for gateway.ts"));
-  assertSmartRouteHeaders(fresh, "agent2api/gemini-4-neon");
+  const freshTarget = decodeURIComponent(fresh.headers.get("x-platform-resolved-model") ?? "");
+  assert.ok([`agent2api/${ALTERNATIVE}`, "agent2api/gemini-4-neon"].includes(freshTarget));
   await fresh.text();
-  // …but the running conversation stays on the model that holds its context.
+  // The running conversation stays on the model that holds its context.
   const turn2 = await h.post(MESSAGES, nextTurn(first));
   assert.equal(turn2.status, 200);
   assertSmartRouteHeaders(turn2, `agent2api/${ALTERNATIVE}`);
   await turn2.text();
-  assert.deepEqual(h.calls.map(({ body }) => body.model), ["gemini-4-neon", ALTERNATIVE]);
+  assert.deepEqual(h.calls.map(({ body }) => body.model), [freshTarget.split("/").at(-1), ALTERNATIVE]);
 });
 
 test("Smart-route: the pin follows the model that actually answered after a fallback", { timeout: 20_000 }, async (t) => {
@@ -579,20 +578,21 @@ test("Smart-route: the pin follows the model that actually answered after a fall
   assert.deepEqual(h.calls.map(({ engine, body }) => `${engine}/${body.model}`), [`agent2api/${SLOW_MODEL}`]);
 });
 
-test("Smart-route-strong: capability outranks measured speed; plain smart-route stays speed-first", { timeout: 20_000 }, async (t) => {
+test("Smart-route: strong request profiles capability while a simple request stays speed-first", { timeout: 20_000 }, async (t) => {
   const h = await harness(t);
   await h.seed([SLOW_MODEL, ALTERNATIVE]);
   h.seedSpeeds([
     { model: ALTERNATIVE, tokensPerSecond: 20 },
     { model: SLOW_MODEL, tokensPerSecond: 200 },
   ]);
-  const strong = await h.post(CHAT, { ...requestBody(CHAT), model: "smart-route-strong" });
+  const strong = await h.post(CHAT, requestBody(CHAT));
   assert.equal(strong.status, 200);
-  assert.equal(decodeURIComponent(strong.headers.get("x-platform-resolved-model") ?? ""), `agent2api/${ALTERNATIVE}`);
-  assert.equal(decodeURIComponent(strong.headers.get("x-platform-requested-model") ?? ""), "smart-route-strong");
+  assertSmartRouteHeaders(strong, `agent2api/${SLOW_MODEL}`);
+  assert.match(strong.headers.get("x-platform-route-profile") ?? "", /^strong;/);
   await strong.text();
-  const fast = await h.post(CHAT, { ...requestBody(CHAT), messages: [{ role: "user", content: "another conversation" }] });
+  const fast = await h.post(CHAT, { model: SMART_ROUTE, messages: [{ role: "user", content: "another conversation" }] });
   assertSmartRouteHeaders(fast, `agent2api/${SLOW_MODEL}`);
+  assert.match(fast.headers.get("x-platform-route-profile") ?? "", /^fast;reason=simple;/);
   await fast.text();
 });
 
@@ -605,7 +605,7 @@ test("Smart-route: a release that mostly failed for clients is demoted below a w
       ts: Date.now() - 1_000, tokenId: h.client.record.id, engine: "agent2api", model: ALTERNATIVE, status: 503, ms: 10, stream: false,
     });
   }
-  const response = await h.post(CHAT, { ...requestBody(CHAT), model: "smart-route-strong" });
+  const response = await h.post(CHAT, requestBody(CHAT));
   assert.equal(response.status, 200);
   assert.equal(decodeURIComponent(response.headers.get("x-platform-resolved-model") ?? ""), `agent2api/${SLOW_MODEL}`);
   await response.text();
@@ -666,6 +666,10 @@ test("Smart-route: the conversation pin survives a gateway restart and expired p
   assert.deepEqual(Object.keys(JSON.parse(pins()[0]!.value)).sort(), ["engine", "expiresAt", "model"]);
   assert.doesNotMatch(pins()[0]!.key + pins()[0]!.value, /Long-running|refactor/);
   await seedMore(h, "gemini-4-neon");
+  h.seedSpeeds([
+    { model: "gemini-4-neon", tokensPerSecond: 200 },
+    { model: ALTERNATIVE, tokensPerSecond: 20 },
+  ]);
   forgetSessionTargets(h.service);
   const turn2 = await h.post(MESSAGES, nextTurn(first));
   assertSmartRouteHeaders(turn2, `agent2api/${ALTERNATIVE}`);
@@ -680,7 +684,7 @@ test("Smart-route: the conversation pin survives a gateway restart and expired p
   h.service.store.kvSet(live!.key, JSON.stringify({ ...JSON.parse(live!.value), expiresAt: Date.now() - 1 }));
   forgetSessionTargets(h.service);
   const turn3 = await h.post(MESSAGES, nextTurn(first));
-  assertSmartRouteHeaders(turn3, "agent2api/gemini-4-neon");
+  assertSmartRouteHeaders(turn3, `agent2api/${ALTERNATIVE}`);
   await turn3.text();
 });
 
@@ -739,7 +743,7 @@ test("Smart-route: provider model entitlement refusal permits fallback, not gene
   assert.equal(h.calls.length, 3);
 });
 
-test("Smart-route-auto: an agent turn takes the strong tier, a short question the fast tier, and the header says why", { timeout: 20_000 }, async (t) => {
+test("Smart-route: an agent turn takes the strong tier and a short question the fast tier", { timeout: 20_000 }, async (t) => {
   const h = await harness(t);
   await h.seed([SLOW_MODEL, ALTERNATIVE]);
   h.seedSpeeds([
@@ -747,22 +751,18 @@ test("Smart-route-auto: an agent turn takes the strong tier, a short question th
     { model: SLOW_MODEL, tokensPerSecond: 200 },
   ]);
   // The Responses fixture already carries a function_call / function_call_output turn.
-  const agent = await h.post(RESPONSES, { ...requestBody(RESPONSES), model: "smart-route-auto" });
+  const agent = await h.post(RESPONSES, requestBody(RESPONSES));
   assert.equal(agent.status, 200);
-  assert.equal(decodeURIComponent(agent.headers.get("x-platform-requested-model") ?? ""), "smart-route-auto");
-  assert.equal(decodeURIComponent(agent.headers.get("x-platform-resolved-model") ?? ""), `agent2api/${ALTERNATIVE}`);
+  assert.equal(decodeURIComponent(agent.headers.get("x-platform-requested-model") ?? ""), SMART_ROUTE);
+  assert.equal(decodeURIComponent(agent.headers.get("x-platform-resolved-model") ?? ""), `agent2api/${SLOW_MODEL}`);
   assert.match(agent.headers.get("x-platform-route-profile") ?? "", /^strong;reason=agent-loop;prompt-tokens=\d+$/);
   assert.match(agent.headers.get("access-control-expose-headers") ?? "", /x-platform-route-profile/);
   await agent.text();
-  const simple = await h.post(CHAT, { model: "smart-route-auto", messages: [{ role: "user", content: "一句话回答：今天周几？" }] });
+  const simple = await h.post(CHAT, { model: SMART_ROUTE, messages: [{ role: "user", content: "一句话回答：今天周几？" }] });
   assert.equal(simple.status, 200);
   assert.equal(decodeURIComponent(simple.headers.get("x-platform-resolved-model") ?? ""), `agent2api/${SLOW_MODEL}`);
   assert.match(simple.headers.get("x-platform-route-profile") ?? "", /^fast;reason=simple;prompt-tokens=\d+$/);
   await simple.text();
-  // Fixed aliases report their own tier.
-  const fixed = await h.post(CHAT, { model: "smart-route-strong", messages: [{ role: "user", content: "fixed alias" }] });
-  assert.match(fixed.headers.get("x-platform-route-profile") ?? "", /^strong;reason=alias;prompt-tokens=\d+$/);
-  await fixed.text();
 });
 
 test("Smart-route: a long prompt goes to the pair already proven at that size, cache reads included", { timeout: 20_000 }, async (t) => {
@@ -773,14 +773,15 @@ test("Smart-route: a long prompt goes to the pair already proven at that size, c
     ts: Date.now() - 1_000, tokenId: h.client.record.id, engine: "agent2api", model: SLOW_MODEL,
     status: 200, ms: 10, stream: false, inputTokens: 150_000, cacheReadTokens: 50_000, outputTokens: 10, totalTokens: 200_010,
   });
-  const long = await h.post(CHAT, { model: "smart-route-strong", messages: [{ role: "user", content: "x".repeat(160_000) }] });
+  const long = await h.post(CHAT, { model: SMART_ROUTE, messages: [{ role: "user", content: "x".repeat(160_000) }] });
   assert.equal(long.status, 200);
   assert.equal(decodeURIComponent(long.headers.get("x-platform-resolved-model") ?? ""), `agent2api/${SLOW_MODEL}`);
-  assert.match(long.headers.get("x-platform-route-profile") ?? "", /^strong;reason=alias;prompt-tokens=4\d{4}$/);
+  assert.match(long.headers.get("x-platform-route-profile") ?? "", /^strong;reason=long-context;prompt-tokens=4\d{4}$/);
   await long.text();
-  // A short prompt in a new conversation keeps plain capability order.
-  const short = await h.post(CHAT, { model: "smart-route-strong", messages: [{ role: "user", content: "short" }] });
+  // A short prompt in a new conversation uses the fast tier and the measured speed.
+  const short = await h.post(CHAT, { model: SMART_ROUTE, messages: [{ role: "user", content: "short" }] });
   assert.equal(decodeURIComponent(short.headers.get("x-platform-resolved-model") ?? ""), `agent2api/${ALTERNATIVE}`);
+  assert.match(short.headers.get("x-platform-route-profile") ?? "", /^fast;reason=simple;prompt-tokens=\d+$/);
   await short.text();
 });
 

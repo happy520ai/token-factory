@@ -17,7 +17,7 @@ const MODEL = "claude-sonnet-5.5";
 const BETTER_MODEL = "gemini-4-neon";
 const CHAT = "/v1/chat/completions";
 const MESSAGES = "/v1/messages";
-const alias = "smart-route-strong";
+const alias = "smart-route";
 const bundled = process.argv[1]?.endsWith(".cjs") ?? false;
 const workerPath = bundled
   ? join(dirname(process.argv[1]!), "fixtures", "smart-route-process-worker.cjs")
@@ -184,8 +184,9 @@ test("internal process E2E: parallel long-boilerplate sessions are distinct; cou
   const models = await h.get(worker, "/v1/models");
   assert.equal(models.status, 200);
   const modelIds = (await models.json() as { data: Array<{ id: string }> }).data.map(model => model.id);
-  assert.ok(modelIds.includes("smart-route-auto"));
-  assert.ok(modelIds.includes("smart-route-strong"));
+  assert.ok(modelIds.includes("smart-route"));
+  assert.ok(!modelIds.includes("smart-route-auto"));
+  assert.ok(!modelIds.includes("smart-route-strong"));
   const unauthorized = await h.get(worker, "/v1/models", "invalid-token");
   assert.equal(unauthorized.status, 401);
   await h.seed(worker, MODEL);
