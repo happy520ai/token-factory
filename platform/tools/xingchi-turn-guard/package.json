@@ -1,0 +1,69 @@
+{
+  "name": "xingchi-turn-guard",
+  "version": "1.2.0",
+  "description": "Magpie gateway middleware with per-provider history compaction by turn count or estimated token usage.",
+  "type": "module",
+  "files": [
+    "turn-guard.middleware.js",
+    "page/index.html",
+    "page/style.css",
+    "page/app.js",
+    "page/icon.svg",
+    "ctl.sh",
+    "manual.html",
+    "LICENSE",
+    "README.md"
+  ],
+  "keywords": [
+    "magpie",
+    "magpie-middleware",
+    "codex",
+    "xingchi",
+    "compaction",
+    "handoff",
+    "turn-limit"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/q80480305/xingchi-turn-guard.git"
+  },
+  "homepage": "https://github.com/q80480305/xingchi-turn-guard#readme",
+  "magpie": {
+    "middleware": "./turn-guard.middleware.js",
+    "icon": "page/icon.svg",
+    "page": {
+      "title": "Turn Guard",
+      "titles": {
+        "zh": "百轮守护",
+        "zh-TW": "百輪守護"
+      },
+      "file": "page/index.html",
+      "icon": "page/icon.svg"
+    },
+    "permissions": [
+      "providers:list"
+    ],
+    "options": {
+      "enabled": true,
+      "turnGuardEnabled": true,
+      "openMindsEnabled": true,
+      "mode": "checkpoint",
+      "maxTurns": 85,
+      "keepRecentTurns": 30,
+      "handoffKeepTurns": 12,
+      "openMindsTokenBudget": 260000,
+      "openMindsFoldStep": 50000,
+      "tokenProviders": ["openminds"],
+      "providers": [
+        "xingchiapi"
+      ],
+      "hostPatterns": [
+        "xingchiapi.com"
+      ],
+      "rotateCacheKey": true,
+      "maxDigestChars": 18000,
+      "logCompactions": true
+    }
+  }
+}
