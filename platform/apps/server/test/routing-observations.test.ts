@@ -110,7 +110,20 @@ test("readRoutingObservations: 401/402/403 记为凭据错误，429/502/503 记�
     const observation = readRoutingObservations(dbPath, DAY, NOW).rows[0];
     assert.equal(observation?.credentialErrors, 2);
     assert.equal(observation?.capacityErrors, 2);
+    assert.equal(observation?.availabilityErrors, 4);
     assert.equal(observation?.errors, 4);
+  });
+});
+
+test("readRoutingObservations: availability failures exclude client-shaped errors and cancellations", () => {
+  const path = makeDb([
+    row({ status: 400 }), row({ status: 413 }), row({ status: 499 }),
+    row({ status: 404 }), row({ status: 408 }), row({ status: 500 }), row({ status: 504 }),
+  ]);
+  withDb(path, (dbPath) => {
+    const observation = readRoutingObservations(dbPath, DAY, NOW).rows[0];
+    assert.equal(observation?.errors, 7);
+    assert.equal(observation?.availabilityErrors, 4);
   });
 });
 

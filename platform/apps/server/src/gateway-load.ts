@@ -7,34 +7,62 @@ interface ResponseEvents {
 }
 
 export interface GatewayLoadLease {
-  update(engine: EngineId | null): void;
+  /** Register the current upstream engine and, when supplied, exact model. */
+  update(engine: EngineId | null, model?: string): void;
   release(): void;
 }
 
-const loadsByOwner = new WeakMap<object, Map<EngineId, number>>();
+interface LoadState {
+  engines: Map<EngineId, number>;
+  candidates: Map<string, number>;
+}
 
-/** Exact counters, independent of the bounded workboard and free of request data. */
+const loadsByOwner = new WeakMap<object, LoadState>();
+
+/** Exact engine counters, independent of the bounded workboard and free of request data. */
 export function gatewayEngineLoad(owner: object, engine: EngineId): number {
-  return loadsByOwner.get(owner)?.get(engine) ?? 0;
+  return loadsByOwner.get(owner)?.engines.get(engine) ?? 0;
+}
+
+/** Exact engine/model counters used by smart-route scoring. */
+export function gatewayCandidateLoad(owner: object, candidate: EngineCandidate): number {
+  return loadsByOwner.get(owner)?.candidates.get(candidateKey(candidate)) ?? 0;
+}
+
+function candidateKey(candidate: EngineCandidate): string {
+  return `${candidate.engine}/${candidate.model}`;
 }
 
 export function beginGatewayLoad(owner: object, response: ResponseEvents): GatewayLoadLease {
   let active: EngineId | null = null;
+  let activeModel: string | null = null;
   let released = false;
-  const update = (engine: EngineId | null): void => {
-    if (released || active === engine) return;
-    let loads = loadsByOwner.get(owner);
-    if (!loads) {
-      loads = new Map();
-      loadsByOwner.set(owner, loads);
+  const update = (engine: EngineId | null, model?: string): void => {
+    const normalizedModel = model?.trim() || null;
+    if (released || (active === engine && activeModel === normalizedModel)) return;
+    let state = loadsByOwner.get(owner);
+    if (!state) {
+      state = { engines: new Map(), candidates: new Map() };
+      loadsByOwner.set(owner, state);
     }
     if (active) {
-      const remaining = (loads.get(active) ?? 1) - 1;
-      if (remaining > 0) loads.set(active, remaining);
-      else loads.delete(active);
+      const remaining = (state.engines.get(active) ?? 1) - 1;
+      if (remaining > 0) state.engines.set(active, remaining);
+      else state.engines.delete(active);
+    }
+    if (active && activeModel) {
+      const key = `${active}/${activeModel}`;
+      const remaining = (state.candidates.get(key) ?? 1) - 1;
+      if (remaining > 0) state.candidates.set(key, remaining);
+      else state.candidates.delete(key);
     }
     active = engine;
-    if (engine) loads.set(engine, (loads.get(engine) ?? 0) + 1);
+    activeModel = engine ? normalizedModel : null;
+    if (engine) state.engines.set(engine, (state.engines.get(engine) ?? 0) + 1);
+    if (engine && activeModel) {
+      const key = `${engine}/${activeModel}`;
+      state.candidates.set(key, (state.candidates.get(key) ?? 0) + 1);
+    }
   };
   const release = (): void => {
     if (released) return;
@@ -47,9 +75,9 @@ export function beginGatewayLoad(owner: object, response: ResponseEvents): Gatew
   response.once("close", release);
   if (response.destroyed) release();
   return {
-    update(engine) {
+    update(engine, model) {
       if (response.destroyed) release();
-      else update(engine);
+      else update(engine, model);
     },
     release,
   };

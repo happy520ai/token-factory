@@ -40,6 +40,8 @@ export interface RoutingObservation {
   credentialErrors: number;
   /** 429/502/503 的错误请求数。 */
   capacityErrors: number;
+  /** Route-level failures (credential/model/timeout/rate/5xx); client-shaped 4xx are excluded. */
+  availabilityErrors?: number;
   /** 有效首响应样本数（成功且首响应时间有效，不依赖 token 读数）。 */
   firstResponseSamples: number;
   /** 有效速度样本数（成功且时长、token 均有效）。 */
@@ -91,6 +93,7 @@ const OPTIONAL_COLUMNS = [
 
 const CREDENTIAL_STATUSES = new Set([401, 402, 403]);
 const CAPACITY_STATUSES = new Set([429, 502, 503]);
+const AVAILABILITY_STATUSES = new Set([401, 402, 403, 404, 408, 429]);
 
 /** 诊断信息最大长度，避免把底层长报文原样抛给调用方。 */
 const NOTE_MAX_LENGTH = 240;
@@ -131,6 +134,7 @@ interface Accumulator {
   errors: number;
   credentialErrors: number;
   capacityErrors: number;
+  availabilityErrors: number;
   speedSamples: number;
   firstResponseSum: number;
   firstResponseCount: number;
@@ -150,6 +154,7 @@ function newAccumulator(accountId: string, model: string): Accumulator {
     errors: 0,
     credentialErrors: 0,
     capacityErrors: 0,
+    availabilityErrors: 0,
     speedSamples: 0,
     firstResponseSum: 0,
     firstResponseCount: 0,
@@ -170,6 +175,7 @@ function toObservation(acc: Accumulator): RoutingObservation {
     errors: acc.errors,
     credentialErrors: acc.credentialErrors,
     capacityErrors: acc.capacityErrors,
+    availabilityErrors: acc.availabilityErrors,
     firstResponseSamples: acc.firstResponseCount,
     speedSamples: acc.speedSamples,
     avgFirstResponseMs:
@@ -319,6 +325,9 @@ export function readRoutingObservations(
       if (success) acc.successes += 1;
       if (error) {
         acc.errors += 1;
+        if (statusCode !== null && (statusCode >= 500 || AVAILABILITY_STATUSES.has(statusCode))) {
+          acc.availabilityErrors += 1;
+        }
         if (statusCode !== null && CREDENTIAL_STATUSES.has(statusCode)) {
           acc.credentialErrors += 1;
         }

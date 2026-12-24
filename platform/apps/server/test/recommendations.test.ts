@@ -86,6 +86,7 @@ test("buildAccountFacts: 累加有余额的积分包并取最早到期", () => {
     [
       {
         id: "a1",
+        at: NOW,
         usage: {
           credits: [
             { remain: 10, expireAt: NOW + 2 * DAY },
@@ -94,7 +95,7 @@ test("buildAccountFacts: 累加有余额的积分包并取最早到期", () => {
           ],
         },
       },
-      { id: "a2", usage: { available: 7 } },
+      { id: "a2", at: NOW, usage: { available: 7 } },
     ],
     NOW,
   );
@@ -104,6 +105,25 @@ test("buildAccountFacts: 累加有余额的积分包并取最早到期", () => {
   assert.equal(a1?.soonestExpiry, NOW + 2 * DAY);
   assert.equal(a2?.remaining, 7);
   assert.equal(a2?.soonestExpiry, null);
+});
+
+test("buildAccountFacts: stale, future and failed quota snapshots never grant expiry priority", () => {
+  const facts = buildAccountFacts(
+    ["stale", "future", "failed", "fresh"].map((id) => ({ id, provider: "p", enabled: true })),
+    [
+      { id: "stale", at: NOW - DAY - 1, usage: { credits: [{ remain: 50, expireAt: NOW + 1 }] } },
+      { id: "future", at: NOW + 1, usage: { credits: [{ remain: 50, expireAt: NOW + 1 }] } },
+      { id: "failed", at: NOW, error: "snapshot unavailable", usage: { credits: [{ remain: 50, expireAt: NOW + 1 }] } },
+      { id: "fresh", at: NOW, usage: { credits: [{ remain: 50, expireAt: NOW + 1 }] } },
+    ],
+    NOW,
+  );
+  for (const id of ["stale", "future", "failed"]) {
+    assert.equal(facts.find((item) => item.id === id)?.remaining, null, id);
+    assert.equal(facts.find((item) => item.id === id)?.soonestExpiry, null, id);
+  }
+  assert.equal(facts.find((item) => item.id === "fresh")?.remaining, 50);
+  assert.equal(facts.find((item) => item.id === "fresh")?.soonestExpiry, NOW + 1);
 });
 
 test("rankModels: 临期模式只推荐有临期账号的模型，越临期越靠前", () => {
@@ -472,6 +492,79 @@ test("RecommendationEngine: tracked 命中排前但不饿死其余入榜模型",
   assert.ok(calls.queues.includes(MID));
 });
 
+test("RecommendationEngine: targeted passive eligibility refresh is bounded, fresh, and independent of the UI snapshot", async (t) => {
+  let now = NOW;
+  t.mock.method(Date, "now", () => now);
+  const calls = { accounts: 0, queues: [] as string[] };
+  const adapter = {
+    async accountRecords() {
+      calls.accounts += 1;
+      return [{ id: "a1", enabled: true }, { id: "a2", enabled: false }];
+    },
+    async usageResults() { throw new Error("targeted refresh must not read quota usage"); },
+    async models() { throw new Error("targeted refresh must not fetch the full catalog"); },
+    async routingQueue(model: string) {
+      calls.queues.push(model);
+      if (model === MID) throw new Error("queue unavailable");
+      return {
+        ordered: [
+          { id: "a1", provider: "p", state: "ok" },
+          { id: "a2", provider: "p", state: "ok" },
+          { id: "a3", provider: "p", state: "concurrency" },
+        ],
+        blocked: [{ id: "a4", provider: "p", state: "limiter" }],
+      };
+    },
+  };
+  const engine = new RecommendationEngine(adapter as unknown as Agent2ApiAdapter, () => {}, {});
+  await engine.refreshEligibility([FAST, MID, SLOW, FAST, "zz-unranked"]);
+  assert.deepEqual(calls.queues, [FAST, MID, SLOW]);
+  assert.equal(calls.accounts, 1);
+  assert.equal(engine.cachedSnapshot(), null, "eligibility refresh does not depend on a recommendations page snapshot");
+  assert.deepEqual([...engine.eligibleAccountIds(FAST)!], ["a1"]);
+  assert.equal(engine.eligibleAccountIds(MID), undefined, "failed queue scans stay unknown");
+  assert.deepEqual([...engine.eligibleAccountIds(SLOW)!], ["a1"]);
+  assert.equal(engine.eligibleAccountIds("zz-unranked"), undefined, "unranked models are never scanned");
+  now += 59_999;
+  assert.deepEqual([...engine.eligibleAccountIds(FAST)!], ["a1"]);
+  now += 1;
+  assert.equal(engine.eligibleAccountIds(FAST), undefined, "expired queue sidecars are unknown");
+  await engine.refreshEligibility([FAST]);
+  assert.equal(calls.accounts, 2, "expired scopes can be refreshed");
+  assert.equal(calls.queues.filter((model) => model === FAST).length, 2);
+});
+
+test("RecommendationEngine: only a fresh complete queue publishes eligible account IDs", async (t) => {
+  t.mock.method(Date, "now", () => NOW);
+  const adapter = {
+    async accountRecords() { return [
+      { id: "a1", enabled: true },
+      { id: "a2", enabled: false },
+      { id: "a3", enabled: true },
+    ]; },
+    async usageResults() { return []; },
+    async models() { return [{ id: FAST }, { id: MID }]; },
+    async routingQueue(model: string) {
+      if (model === MID) throw new Error("queue unavailable");
+      return {
+        ordered: [
+          { id: "a1", provider: "p", state: "ok" },
+          { id: "a2", provider: "p", state: "ok" },
+          { id: "a3", provider: "p", state: "concurrency" },
+        ],
+        blocked: [{ id: "a4", provider: "p", state: "limiter" }],
+      };
+    },
+  };
+  const engine = new RecommendationEngine(adapter as unknown as Agent2ApiAdapter, () => {}, {});
+  await engine.snapshot(true);
+  assert.deepEqual([...engine.eligibleAccountIds(FAST)!], ["a1"]);
+  assert.equal(engine.eligibleAccountIds(MID), undefined, "failed queue scans cannot claim complete scope");
+  assert.equal(engine.eligibleAccountIds(SLOW), undefined, "unscanned models are unknown");
+  assert.equal(engine.eligibleAccountIds(FAST, NOW + 60_000), undefined, "expired queue sidecars are unknown");
+});
+
+
 test("RecommendationEngine: 接入观测窗口且全程不发起任何模型探测", async (t) => {
   // 引擎用真实 Date.now() 计算窗口；这里对齐到 NOW，使观测行的 lastUsedAt 落在 24h 内。
   t.mock.method(Date, "now", () => NOW);
@@ -538,7 +631,7 @@ test("RecommendationEngine: 慢扫描完成后临期快照仍可回退，缓存�
   t.mock.method(Date, "now", () => now);
   const adapter = {
     async accountRecords() { return [{ id: "a1", provider: "p", enabled: true }]; },
-    async usageResults() { return [{ id: "a1", usage: { credits: [{ remain: 10, expireAt: NOW + DAY }] } }]; },
+    async usageResults() { return [{ id: "a1", at: NOW, usage: { credits: [{ remain: 10, expireAt: NOW + DAY }] } }]; },
     async models() { return [{ id: FAST }]; },
     async routingQueue() {
       now = NOW + 90_000;
@@ -610,7 +703,7 @@ test("RecommendationEngine: 扫描期间到期的积分不再作为临期证据�
   t.mock.method(Date, "now", () => now);
   const adapter = {
     async accountRecords() { return [{ id: "a1", provider: "p", enabled: true }]; },
-    async usageResults() { return [{ id: "a1", usage: { credits: [{ remain: 10, expireAt: NOW + 30_000 }] } }]; },
+    async usageResults() { return [{ id: "a1", at: NOW, usage: { credits: [{ remain: 10, expireAt: NOW + 30_000 }] } }]; },
     async models() { return [{ id: FAST }]; },
     async routingQueue() {
       now = NOW + 90_000;

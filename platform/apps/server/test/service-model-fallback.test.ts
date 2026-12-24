@@ -130,6 +130,47 @@ test("engineCandidates：中转前缀不同但同一发行版仍进入跨引擎�
   ]);
 });
 
+test("engineCatalog: an older in-flight read cannot republish after refresh", async () => {
+  const deferred = <T,>() => {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((done) => { resolve = done; });
+    return { promise, resolve };
+  };
+  type Model = { id: string };
+  const oldMagpie = deferred<Model[]>();
+  const oldAgent = deferred<Model[]>();
+  const freshMagpie = deferred<Model[]>();
+  const freshAgent = deferred<Model[]>();
+  const calls = { magpie: 0, agent: 0 };
+  const service = {
+    catalogCache: null,
+    catalogLoad: null,
+    catalogGeneration: 0,
+    adapters: {
+      magpie: { models: () => (++calls.magpie === 1 ? oldMagpie.promise : freshMagpie.promise) },
+      agent2api: { models: () => (++calls.agent === 1 ? oldAgent.promise : freshAgent.promise) },
+    },
+    routingPolicy: { invalidate() {} },
+  } as unknown as PlatformService;
+  const engineCatalog = PlatformService.prototype.engineCatalog as unknown as
+    (this: PlatformService) => Promise<{ entries: Map<string, Array<{ engine: string; model: string }>> }>;
+  const oldRead = engineCatalog.call(service);
+  assert.deepEqual(calls, { magpie: 1, agent: 1 });
+  PlatformService.prototype.refreshEngineCatalog.call(service);
+  const freshRead = engineCatalog.call(service);
+  assert.deepEqual(calls, { magpie: 2, agent: 2 });
+  freshMagpie.resolve([{ id: "fresh-magpie-model" }]);
+  freshAgent.resolve([{ id: "fresh-agent-model" }]);
+  const fresh = await freshRead;
+  assert.ok([...fresh.entries.values()].flat().some((candidate) => candidate.model === "fresh-magpie-model"));
+  oldMagpie.resolve([{ id: "old-magpie-model" }]);
+  oldAgent.resolve([{ id: "old-agent-model" }]);
+  assert.strictEqual(await oldRead, fresh, "waiters from an invalidated generation retry onto the newest snapshot");
+  assert.strictEqual(await engineCatalog.call(service), fresh, "a late stale completion cannot replace the fresh cache");
+  assert.equal(calls.magpie, 2);
+  assert.equal(calls.agent, 2);
+});
+
 test("engineCandidates：精确名优先，裸 casa- 名不会被同发行版的其他中转顶替", async () => {
   const service = {
     catalogCache: null,

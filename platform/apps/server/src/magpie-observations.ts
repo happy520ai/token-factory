@@ -27,6 +27,7 @@ import { LONG_PROMPT_TOKENS, MIN_SPEED_COMPLETION_TOKENS, type RoutingObservatio
 export const MAGPIE_OBSERVATION_ACCOUNT = "magpie";
 /** Upper bound on bytes read from the end of `usage.jsonl`. */
 const TAIL_BYTES = 16 * 1024 * 1024;
+const AVAILABILITY_STATUSES = new Set([401, 402, 403, 404, 408, 429]);
 
 function unavailable(note: string): RoutingObservationsSnapshot {
   return { available: false, rows: [], note: note.slice(0, 240) };
@@ -67,7 +68,7 @@ export function readMagpieObservations(usagePath: string, windowMs: number, now 
   }
   const since = now - windowMs;
   const groups = new Map<string, {
-    requests: number; successes: number; errors: number; credentialErrors: number; capacityErrors: number;
+    requests: number; successes: number; errors: number; credentialErrors: number; capacityErrors: number; availabilityErrors: number;
     firstSum: number; firstCount: number; speedSamples: number; tokens: number; generatedMs: number;
     longPrompt: number; cachedPrompt: number; lastUsedAt: number | null;
   }>();
@@ -84,7 +85,7 @@ export function readMagpieObservations(usagePath: string, windowMs: number, now 
     const model = typeof row.req === "string" ? row.req.trim().toLowerCase() : "";
     if (!model) continue;
     const group = groups.get(model) ?? {
-      requests: 0, successes: 0, errors: 0, credentialErrors: 0, capacityErrors: 0,
+      requests: 0, successes: 0, errors: 0, credentialErrors: 0, capacityErrors: 0, availabilityErrors: 0,
       firstSum: 0, firstCount: 0, speedSamples: 0, tokens: 0, generatedMs: 0,
       longPrompt: 0, cachedPrompt: 0, lastUsedAt: null,
     };
@@ -95,6 +96,9 @@ export function readMagpieObservations(usagePath: string, windowMs: number, now 
     const error = status !== null && status >= 400 && status !== 499;
     if (error) {
       group.errors += 1;
+      if (status !== null && (status >= 500 || AVAILABILITY_STATUSES.has(status))) {
+        group.availabilityErrors += 1;
+      }
       if (status === 401 || status === 402 || status === 403) group.credentialErrors += 1;
       if (status === 429 || status === 502 || status === 503) group.capacityErrors += 1;
     }
@@ -129,6 +133,7 @@ export function readMagpieObservations(usagePath: string, windowMs: number, now 
     errors: group.errors,
     credentialErrors: group.credentialErrors,
     capacityErrors: group.capacityErrors,
+    availabilityErrors: group.availabilityErrors,
     firstResponseSamples: group.firstCount,
     speedSamples: group.speedSamples,
     avgFirstResponseMs: group.firstCount > 0 ? group.firstSum / group.firstCount : null,

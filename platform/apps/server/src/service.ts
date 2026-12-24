@@ -16,9 +16,9 @@ import { pruneSessionPins } from "./gateway.js";
 import { PHANTHY_GATEWAY_MODELS } from "./phanthy-models.js";
 import { MODEL_FALLBACK_WINDOW_MS, SAME_RELEASE_EVIDENCE_MS, providerSuggestedFallback, selectModelFallbacks, selectSameReleaseFallbacks, type ModelFallbackCandidate, type SmartRouteTier } from "./model-fallback.js";
 import { SMART_ROUTE_ALIASES, SMART_ROUTE_RELIABILITY, selectSmartRouteCandidates } from "./smart-route.js";
-import { modelReleaseKey } from "./model-performance.js";
+import { MODEL_CAPABILITY_LIMIT, modelCapabilityRank, modelReleaseKey } from "./model-performance.js";
 import { EngineRecoveryTracker } from "./gateway-recovery.js";
-import { gatewayEngineLoad } from "./gateway-load.js";
+import { gatewayCandidateLoad } from "./gateway-load.js";
 import { RecommendationEngine, type RecommendationOptions } from "./recommendations.js";
 import { MeshEngine } from "./mesh.js";
 import { VOICE_PROTOCOLS, VoicePool } from "./voice.js";
@@ -95,6 +95,20 @@ interface RecentModelOutcomeSnapshot {
   provenPromptTokens: (candidate: EngineCandidate) => number | null;
 }
 
+interface EngineCatalogSnapshot {
+  at: number;
+  entries: Map<string, EngineCandidate[]>;
+  releases: Map<string, EngineCandidate[]>;
+}
+
+interface EngineCatalogLoad {
+  generation: number;
+  promise: Promise<EngineCatalogSnapshot>;
+}
+
+const SMART_ROUTE_ELIGIBILITY_INITIAL_DELAY_MS = 30_000;
+const SMART_ROUTE_ELIGIBILITY_REFRESH_INTERVAL_MS = 30_000;
+
 export class PlatformService {
   readonly store: Store;
   readonly logger: Logger;
@@ -131,12 +145,18 @@ export class PlatformService {
   private started = false;
   private debugPruneTimer: NodeJS.Timeout | null = null;
   private benefitsTimer: NodeJS.Timeout | null = null;
+  private smartRouteEligibilityTimer: NodeJS.Timeout | null = null;
+  private smartRouteEligibilityBootTimer: NodeJS.Timeout | null = null;
   /** Daily catalog sync round: interval timer plus the one-shot boot check. */
   private catalogSyncTimer: NodeJS.Timeout | null = null;
   private catalogSyncBootTimer: NodeJS.Timeout | null = null;
   private catalogSyncRunning = false;
   /** Normalised model catalog across both engines, refreshed lazily. */
-  private catalogCache: { at: number; entries: Map<string, EngineCandidate[]>; releases: Map<string, EngineCandidate[]> } | null = null;
+  private catalogCache: EngineCatalogSnapshot | null = null;
+  /** In-flight catalog read tied to the generation that requested it. */
+  private catalogLoad: EngineCatalogLoad | null = null;
+  /** Manual/daily refreshes fence off older catalog reads before they can publish. */
+  private catalogGeneration = 0;
   /** Per-model usage board; see `modelUsage`. */
   private usageCache: { days: number; at: number; snapshot: ModelUsageSnapshot } | null = null;
   /** Share passive model speeds across recommendation and failure bursts. */
@@ -506,7 +526,8 @@ export class PlatformService {
           minTokensPerSecond: Number(env.PLATFORM_ROUTING_MIN_TOKENS_PER_SECOND ?? DEFAULT_ROUTING_PERFORMANCE.minTokensPerSecond),
         },
       },
-      { expiryDays: recommendWindowDays, limit: recommendLimit, maxModels: recommendMaxModels },
+      { expiryDays: recommendWindowDays, limit: recommendLimit, maxModels: recommendMaxModels,
+        creditMaxAgeMs: Number(env.PLATFORM_ROUTING_CREDIT_MAX_AGE_HOURS ?? 24) * 60 * 60 * 1000 },
     );
   }
 
@@ -598,6 +619,7 @@ export class PlatformService {
     this.aggregator.start();
     this.quworkManaged.start();
     this.routingPolicy.start();
+    this.scheduleSmartRouteEligibilityRefresh();
     this.startCatalogSyncLoop();
     this.supervisor.onState((state) => {
       // This listener runs inside the supervisor's health interval. Persisting
@@ -638,6 +660,10 @@ export class PlatformService {
     this.debugPruneTimer = null;
     if (this.benefitsTimer) clearInterval(this.benefitsTimer);
     this.benefitsTimer = null;
+    if (this.smartRouteEligibilityTimer) clearInterval(this.smartRouteEligibilityTimer);
+    this.smartRouteEligibilityTimer = null;
+    if (this.smartRouteEligibilityBootTimer) clearTimeout(this.smartRouteEligibilityBootTimer);
+    this.smartRouteEligibilityBootTimer = null;
     if (this.catalogSyncTimer) clearInterval(this.catalogSyncTimer);
     this.catalogSyncTimer = null;
     if (this.catalogSyncBootTimer) clearTimeout(this.catalogSyncBootTimer);
@@ -668,8 +694,7 @@ export class PlatformService {
       if (!publication.enabled) return [];
       return [{ engine: publication.engine, model: publication.engine === "agent2api" ? publication.alias : publication.model }];
     }
-    await this.engineCatalog();
-    const catalog = this.catalogCache!;
+    const catalog = await this.engineCatalog();
     // The exact name wins on each engine: a client asking for
     // `casa-gpt-6.2-sol` must reach that relay, not another relay of the same
     // release. Only an engine without an exact entry falls back to the first
@@ -684,6 +709,55 @@ export class PlatformService {
       if (account.enabled) counts[account.engine] += 1;
     }
     return orderCandidates(exact, counts, this.store.defaultEngine());
+  }
+
+  private scheduleSmartRouteEligibilityRefresh(): void {
+    if (this.smartRouteEligibilityBootTimer || this.smartRouteEligibilityTimer) return;
+    this.smartRouteEligibilityBootTimer = setTimeout(() => {
+      this.smartRouteEligibilityBootTimer = null;
+      this.refreshSmartRouteEligibility();
+      this.smartRouteEligibilityTimer = setInterval(
+        () => this.refreshSmartRouteEligibility(),
+        SMART_ROUTE_ELIGIBILITY_REFRESH_INTERVAL_MS,
+      );
+      this.smartRouteEligibilityTimer.unref();
+    }, SMART_ROUTE_ELIGIBILITY_INITIAL_DELAY_MS);
+    this.smartRouteEligibilityBootTimer.unref();
+  }
+
+  /**
+   * Keep Agent2API telemetry scoped to fresh, currently usable accounts without
+   * coupling gateway-only deployments to the recommendations page. This is a
+   * passive, bounded background queue sweep; request-time ranking never waits.
+   */
+  private refreshSmartRouteEligibility(): void {
+    const observations = this.modelSpeedObservations(Date.now());
+    if (!observations.available) return;
+    const byModel = new Map<string, { model: string; rank: number; lastUsedAt: number; samples: number }>();
+    for (const row of observations.rows) {
+      const model = row.model.trim();
+      const rank = modelCapabilityRank(model);
+      if (!model || rank === null || row.lastUsedAt === null) continue;
+      const key = model.toLowerCase();
+      const current = byModel.get(key);
+      const samples = row.speedSamples + row.firstResponseSamples +
+        (row.longPromptSamples ?? 0) + (row.cachedPromptSamples ?? 0);
+      if (current) {
+        current.lastUsedAt = Math.max(current.lastUsedAt, row.lastUsedAt);
+        current.samples += samples;
+      } else {
+        byModel.set(key, { model, rank, lastUsedAt: row.lastUsedAt, samples });
+      }
+    }
+    const models = [...byModel.values()]
+      .sort((left, right) => right.lastUsedAt - left.lastUsedAt || right.samples - left.samples ||
+        left.rank - right.rank || left.model.localeCompare(right.model))
+      .slice(0, MODEL_CAPABILITY_LIMIT)
+      .map(({ model }) => model);
+    if (!models.length) return;
+    void this.recommendationEngine.refreshEligibility(models).catch((error: unknown) => {
+      this.logger.warn("recommendations", `smart-route eligibility refresh failed: ${error instanceof Error ? error.message : String(error)}`);
+    });
   }
 
   private modelSpeedObservations(now = Date.now(), windowMs = MODEL_FALLBACK_WINDOW_MS): RoutingObservationsSnapshot {
@@ -789,6 +863,8 @@ export class PlatformService {
       isContextCapped?: (candidate: EngineCandidate) => boolean;
       /** Estimated prompt size of this request; see `estimatePromptTokens`. */
       promptTokens?: number;
+      /** Reserve the selected exact pair before yielding to same-release lookup. */
+      reservePreferred?: (candidate: EngineCandidate) => void;
     } = {},
   ): Promise<EngineCandidate[]> {
     const now = Date.now();
@@ -803,10 +879,10 @@ export class PlatformService {
       observations: this.modelSpeedObservations(now).rows,
       magpieObservations: this.magpieSpeedObservations(now).rows,
       isPenalized: (candidate) => this.isPenalizedCandidate(candidate),
-      activeLoad: (candidate) => gatewayEngineLoad(
-        this,
-        candidate.engine,
-      ),
+      observationAccountIds: (candidate) => candidate.engine === "agent2api"
+        ? this.recommendationEngine.eligibleAccountIds(candidate.model, now)
+        : undefined,
+      activeLoad: (candidate) => gatewayCandidateLoad(this, candidate),
       recoveryPenalty: (candidate) => this.engineRecoveryPenalty(
         modelKey(catalogName(candidate.engine, candidate.model)), candidate.engine,
       ),
@@ -821,6 +897,10 @@ export class PlatformService {
     });
     const preferred = ranked[0];
     if (!preferred) return [];
+    // This callback is deliberately before the next await. Node's request
+    // handlers run synchronously until yielding, so the next independent
+    // conversation sees this exact model reservation in its score.
+    options.reservePreferred?.(preferred);
     const peerOrder = new Map(ranked.map((candidate, index) => [
       JSON.stringify([candidate.engine, candidate.model]), index,
     ]));
@@ -909,43 +989,63 @@ export class PlatformService {
   }
 
   /** Normalised cross-engine catalog; cached briefly because engines change slowly. */
-  private async engineCatalog(ttlMs = 60_000): Promise<Map<string, EngineCandidate[]>> {
-    if (this.catalogCache && Date.now() - this.catalogCache.at < ttlMs) return this.catalogCache.entries;
-    const [magpieModels, poolModels] = await Promise.all([
-      this.adapters.magpie.models().catch(() => []),
-      this.adapters.agent2api.models().catch(() => []),
-    ]);
-    const entries = new Map<string, EngineCandidate[]>();
-    // Every relay of one release, all of them: `casa-gpt-6.2-astra`,
-    // `gpt-6.2-astra` and `codexrelay-gpt-6.2-astra` are separate providers on
-    // one engine, so the engine cannot fail over between them by itself.
-    const releases = new Map<string, EngineCandidate[]>();
-    const add = (engine: EngineId, id: string): void => {
-      const key = modelKey(catalogName(engine, id));
-      const list = entries.get(key) ?? [];
-      // A provider namespace can repeat a model name (e.g. two zcode entries);
-      // one candidate per engine is enough, the engine picks the account.
-      if (!list.some((candidate) => candidate.engine === engine)) list.push({ engine, model: id });
-      entries.set(key, list);
-      const release = modelKey(modelReleaseKey(catalogName(engine, id)));
-      const relays = releases.get(release) ?? [];
-      if (!relays.some((candidate) => candidate.engine === engine && candidate.model === id)) relays.push({ engine, model: id });
-      releases.set(release, relays);
-    };
-    for (const model of magpieModels) add("magpie", model.id);
-    for (const model of poolModels) add("agent2api", model.id);
-    this.catalogCache = { at: Date.now(), entries, releases };
-    return entries;
+  private async engineCatalog(ttlMs = 60_000): Promise<EngineCatalogSnapshot> {
+    for (;;) {
+      const now = Date.now();
+      const cached = this.catalogCache;
+      const age = cached ? now - cached.at : Infinity;
+      if (cached && age >= 0 && age < ttlMs) return cached;
+
+      const generation = this.catalogGeneration ?? 0;
+      let load = this.catalogLoad;
+      if (!load || load.generation !== generation) {
+        let promise!: Promise<EngineCatalogSnapshot>;
+        promise = Promise.all([
+          this.adapters.magpie.models().catch(() => []),
+          this.adapters.agent2api.models().catch(() => []),
+        ]).then(([magpieModels, poolModels]) => {
+          const entries = new Map<string, EngineCandidate[]>();
+          const releases = new Map<string, EngineCandidate[]>();
+          const add = (engine: EngineId, id: string): void => {
+            const key = modelKey(catalogName(engine, id));
+            const list = entries.get(key) ?? [];
+            // A provider namespace can repeat a model name (e.g. two zcode entries);
+            // one candidate per engine is enough, the engine picks the account.
+            if (!list.some((candidate) => candidate.engine === engine)) list.push({ engine, model: id });
+            entries.set(key, list);
+            const release = modelKey(modelReleaseKey(catalogName(engine, id)));
+            const relays = releases.get(release) ?? [];
+            if (!relays.some((candidate) => candidate.engine === engine && candidate.model === id)) relays.push({ engine, model: id });
+            releases.set(release, relays);
+          };
+          for (const model of magpieModels) add("magpie", model.id);
+          for (const model of poolModels) add("agent2api", model.id);
+          const snapshot = { at: Date.now(), entries, releases };
+          if ((this.catalogGeneration ?? 0) === generation) this.catalogCache = snapshot;
+          return snapshot;
+        }).finally(() => {
+          if (this.catalogLoad?.promise === promise) this.catalogLoad = null;
+        });
+        load = { generation, promise };
+        this.catalogLoad = load;
+      }
+
+      const snapshot = await load.promise;
+      // A refresh can invalidate this read while the engines are in flight.
+      // Never return or cache an older generation after that boundary.
+      if ((this.catalogGeneration ?? 0) === generation) return snapshot;
+    }
   }
 
   /** Every engine/model pair in both catalogs, each relay listed once. */
   private async catalogPairs(): Promise<EngineCandidate[]> {
-    await this.engineCatalog();
-    return [...this.catalogCache!.releases.values()].flat();
+    const catalog = await this.engineCatalog();
+    return [...catalog.releases.values()].flat();
   }
 
   /** Drop the catalog cache so the next lookup sees freshly synced engines. */
   refreshEngineCatalog(): void {
+    this.catalogGeneration = (this.catalogGeneration ?? 0) + 1;
     this.catalogCache = null;
     this.routingPolicy.invalidate();
   }
@@ -1013,14 +1113,14 @@ export class PlatformService {
 
   /** Distinct models known across both engines (console health readout). */
   async catalogSize(): Promise<number> {
-    return (await this.engineCatalog()).size;
+    return (await this.engineCatalog()).entries.size;
   }
 
   /** How many of those models exist on BOTH engines — the cascade-able ones. */
   async sharedModelCount(): Promise<number> {
     let shared = 0;
-    await this.engineCatalog();
-    for (const candidates of this.catalogCache!.releases.values()) {
+    const catalog = await this.engineCatalog();
+    for (const candidates of catalog.releases.values()) {
       if (new Set(candidates.map((candidate) => candidate.engine)).size > 1) shared += 1;
     }
     return shared;

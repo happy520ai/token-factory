@@ -5,7 +5,7 @@ import type { RecommendedModel, RecommendationsSnapshot } from "../src/recommend
 import type { RoutingObservation } from "../src/routing-observations.js";
 import { CONTEXT_FIT_MIN_TOKENS } from "../src/model-performance.js";
 import {
-  SMART_ROUTE_ALIASES, SMART_ROUTE_PROFILE, estimatePromptTokens, profileSmartRouteRequest,
+  SMART_ROUTE_ALIASES, SMART_ROUTE_PROFILE, SMART_ROUTE_RELIABILITY, estimatePromptTokens, profileSmartRouteRequest,
   selectSmartRouteCandidates, smartRouteTier,
 } from "../src/smart-route.js";
 
@@ -21,6 +21,13 @@ function chatBody(extra: Record<string, unknown> = {}): Record<string, unknown> 
 }
 
 function select(overrides: Partial<Parameters<typeof selectSmartRouteCandidates>[0]> = {}): EngineCandidate[] {
+  const observations = overrides.observations ?? [];
+  const observationAccountIds = overrides.observationAccountIds ?? ((candidate: EngineCandidate) =>
+    candidate.engine === "agent2api"
+      ? new Set(observations
+          .filter((row) => row.model.trim().toLowerCase() === candidate.model.trim().toLowerCase())
+          .map((row) => row.accountId))
+      : undefined);
   return selectSmartRouteCandidates({
     endpoint: "/v1/chat/completions",
     body: chatBody(),
@@ -28,6 +35,7 @@ function select(overrides: Partial<Parameters<typeof selectSmartRouteCandidates>
     recentSuccesses: [],
     now: NOW,
     ...overrides,
+    observationAccountIds,
   });
 }
 
@@ -63,6 +71,33 @@ const functionTool = {
   type: "function",
   function: { name: "lookup", parameters: { type: "object", properties: {} } },
 };
+
+test("smart-route: unscoped Agent2API metrics stay unknown; fresh eligibility scopes speed evidence", () => {
+  const fastByRank = cand("agent2api", "gpt-6.2-sol");
+  const fasterFromIneligible = observation(fastByRank.model, 500, { accountId: "disabled-account" });
+  const slowerFromEligible = observation(fastByRank.model, 10, { accountId: "eligible-account" });
+  const provenFaster = cand("agent2api", "gpt-6.1-terra");
+  const observations = [
+    fasterFromIneligible,
+    slowerFromEligible,
+    observation(provenFaster.model, 80, { accountId: "eligible-account" }),
+  ];
+  const catalog = [fastByRank, provenFaster];
+  const common = { catalog, recentSuccesses: catalog, observations, tier: "fast" as const };
+
+  const unscoped = selectSmartRouteCandidates({
+    endpoint: "/v1/chat/completions", body: chatBody(), catalog, recentSuccesses: catalog,
+    observations, tier: "fast", now: NOW,
+  });
+  assert.deepEqual(unscoped, [fastByRank, provenFaster], "without a fresh eligibility sidecar, all Agent2API speeds are unknown");
+  assert.deepEqual(select({
+    ...common,
+    observationAccountIds: (candidate) => new Set(candidate.model === fastByRank.model
+      ? ["eligible-account"]
+      : ["eligible-account"]),
+  }), [provenFaster, fastByRank], "fast history from a disabled account cannot influence the chosen pair");
+});
+
 
 test("smart-route：目录或测速本身不证明可用，目录外的成功也不入选", () => {
   const candidate = cand("agent2api", "glm-5.3");
@@ -404,4 +439,60 @@ test("smart-route：长提示优先已在同等长度成功过的候选，短提
   assert.deepEqual(select({ ...base, promptTokens: 100_000, pinned: catalog[1] })[0], catalog[1]);
   // Unreliable pairs stay behind even when proven.
   assert.deepEqual(select({ ...base, promptTokens: 100_000, isUnreliable: (candidate) => candidate.model === "glm-5.3" })[0], catalog[0]);
+});
+
+test("smart-route：per-account observations 学习可靠性并将低成功率高能力候选降到后面", () => {
+  const highCapability = cand("agent2api", "gemini-4-neon");
+  const healthy = cand("agent2api", "glm-5.3");
+  const sampleCount = SMART_ROUTE_RELIABILITY.minSamples;
+  const lowSuccess = 1;
+  const observations = [
+    observation(highCapability.model, 100, {
+      accountId: "eligible-account",
+      requests: sampleCount,
+      successes: lowSuccess,
+      errors: 9,
+      availabilityErrors: 9,
+    }),
+    observation(healthy.model, 100, {
+      accountId: "eligible-account",
+      requests: sampleCount,
+      successes: sampleCount,
+      errors: 0,
+      availabilityErrors: 0,
+    }),
+  ];
+
+  assert.deepEqual(select({
+    catalog: [highCapability, healthy],
+    recentSuccesses: [highCapability, healthy],
+    observations,
+    tier: "strong",
+    observationAccountIds: () => new Set(["eligible-account"]),
+    isUnreliable: () => false,
+    reliability: () => 0.8,
+  }), [healthy, highCapability]);
+});
+
+test("smart-route：未在 fresh eligibility sidecar 中的低成功率账号不参与可靠性排序", () => {
+  const highCapability = cand("agent2api", "gemini-4-neon");
+  const healthy = cand("agent2api", "glm-5.3");
+  const sampleCount = SMART_ROUTE_RELIABILITY.minSamples;
+  const lowSuccess = 1;
+  const observations = [observation(highCapability.model, 100, {
+    accountId: "ineligible-account",
+    requests: sampleCount,
+    successes: lowSuccess,
+    errors: sampleCount - lowSuccess,
+  })];
+
+  assert.deepEqual(select({
+    catalog: [highCapability, healthy],
+    recentSuccesses: [highCapability, healthy],
+    observations,
+    tier: "strong",
+    observationAccountIds: () => new Set(["eligible-account"]),
+    isUnreliable: () => false,
+    reliability: () => 0.8,
+  }), [highCapability, healthy]);
 });

@@ -1,5 +1,5 @@
 import { modelKey, type EngineCandidate } from "./engine-catalog.js";
-import { canSmartRoute, isTextModel, type SmartRouteTier } from "./model-fallback.js";
+import { MODEL_FALLBACK_WINDOW_MS, canSmartRoute, isTextModel, type SmartRouteTier } from "./model-fallback.js";
 import { compareModelSpeed, contextUnproven, MODEL_CAPABILITY_LIMIT, modelCapabilityRank, modelReleaseKey, observedModelSpeed, observedPromptCache } from "./model-performance.js";
 import type { RecommendationsSnapshot } from "./recommendations.js";
 import type { RoutingObservation } from "./routing-observations.js";
@@ -180,6 +180,43 @@ function daysIdleScore(lastRoutedAt: number | undefined, now: number): number {
   return Math.max(0, Math.min(1, (now - lastRoutedAt) / SMART_ROUTE_COVERAGE_INTERVAL_MS));
 }
 
+interface ObservedModelReliability {
+  /** Bayesian-smoothed success share; null until the same minimum sample floor as gateway outcomes. */
+  reliability: number | null;
+  unreliable: boolean;
+}
+
+/**
+ * Learn availability from passive engine attempts, not only the gateway's final
+ * response. A failed model attempt followed by a successful fallback otherwise
+ * disappears from `gateway_requests`. Callers must pass the account-scoped rows
+ * so disabled/ineligible accounts cannot demote a healthy model.
+ */
+function observedModelReliability(
+  model: string,
+  rows: readonly RoutingObservation[] | undefined,
+  now: number,
+): ObservedModelReliability {
+  let successes = 0;
+  let availabilityErrors = 0;
+  for (const row of rows ?? []) {
+    if (row.model.trim().toLowerCase() !== model.trim().toLowerCase() ||
+        row.lastUsedAt === null || !Number.isFinite(row.lastUsedAt) ||
+        row.lastUsedAt > now || now - row.lastUsedAt > MODEL_FALLBACK_WINDOW_MS) continue;
+    const rowAvailabilityErrors = row.availabilityErrors ?? row.credentialErrors + row.capacityErrors;
+    if (!Number.isSafeInteger(row.successes) || row.successes < 0 ||
+        !Number.isSafeInteger(rowAvailabilityErrors) || rowAvailabilityErrors < 0) continue;
+    successes += row.successes;
+    availabilityErrors += rowAvailabilityErrors;
+  }
+  const samples = successes + availabilityErrors;
+  if (samples < SMART_ROUTE_RELIABILITY.minSamples) return { reliability: null, unreliable: false };
+  return {
+    reliability: (successes + 4) / (samples + 5),
+    unreliable: successes / samples < SMART_ROUTE_RELIABILITY.minSuccessRate,
+  };
+}
+
 export function selectSmartRouteCandidates(input: {
   endpoint: string;
   body: Record<string, unknown> | null;
@@ -194,10 +231,13 @@ export function selectSmartRouteCandidates(input: {
   isPenalized?: (candidate: EngineCandidate) => boolean;
   /** Soft score penalty while a previously penalized pair is being reclaimed. */
   recoveryPenalty?: (candidate: EngineCandidate) => number;
-  /** Current in-flight request count for the candidate's engine. */
+  /** Exact eligible Agent2API account IDs from a fresh routing-queue sweep. */
+  observationAccountIds?: (candidate: EngineCandidate) => ReadonlySet<string> | undefined;
+  /** Current in-flight request count for the candidate's engine/model. */
   activeLoad?: (candidate: EngineCandidate) => number;
-  /** Smoothed recent success share, 0..1; unknown candidates default to neutral. */
+  /** Smoothed gateway-ledger success share, used when passive engine outcomes are insufficient. */
   reliability?: (candidate: EngineCandidate) => number;
+  /** Gateway-ledger failures exceeded its minimum sample and success-rate floor. */
   isUnreliable?: (candidate: EngineCandidate) => boolean;
   isContextCapped?: (candidate: EngineCandidate) => boolean;
   /** Estimated size of this request's prompt, see `estimatePromptTokens`. */
@@ -241,14 +281,27 @@ export function selectSmartRouteCandidates(input: {
     const stale = lastRoutedAt !== undefined && now - lastRoutedAt >= SMART_ROUTE_COVERAGE_INTERVAL_MS;
     const recoveryPenalty = input.recoveryPenalty?.(candidate) ?? 0;
     if (!recommended && !successes.has(identity) && !stale && recoveryPenalty <= 0) return [];
-    const rows = candidate.engine === "agent2api" ? input.observations : input.magpieObservations;
+    const sourceRows = candidate.engine === "agent2api" ? input.observations : input.magpieObservations;
+    // Agent2API speed/cache metrics are trusted only when a fresh queue sweep
+    // proves which accounts are currently eligible for this exact model.
+    // Missing scope is unknown evidence, not permission to aggregate all accounts.
+    const accountIds = candidate.engine === "agent2api" ? input.observationAccountIds?.(candidate) : undefined;
+    const rows = candidate.engine === "agent2api"
+      ? accountIds ? sourceRows?.filter((row) => accountIds.has(row.accountId)) : []
+      : sourceRows;
     const cache = observedPromptCache(candidate.model, rows, now);
+    const observedOutcome = observedModelReliability(candidate.model, rows, now);
+    const gatewayUnreliable = Boolean(input.isUnreliable?.(candidate));
+    const gatewayReliability = input.reliability?.(candidate) ?? (gatewayUnreliable ? 0 : 0.8);
     return [{
       identity,
       candidate,
       rank,
       continuity: continuity(candidate),
-      unreliable: Number(input.isUnreliable?.(candidate) ?? false),
+      unreliable: Number(gatewayUnreliable || observedOutcome.unreliable),
+      reliability: observedOutcome.reliability === null
+        ? gatewayReliability
+        : Math.min(gatewayReliability, observedOutcome.reliability),
       capped: Number(input.isContextCapped?.(candidate) ?? false),
       unfit: contextUnproven(candidate, input.promptTokens, input.provenPromptTokens),
       uncached: Number(cache === false),
@@ -277,7 +330,7 @@ export function selectSmartRouteCandidates(input: {
     const score = smartRouteRewardScore(input.tier ?? "fast", {
       speed,
       capability,
-      reliability: unitScore(input.reliability?.(entry.candidate) ?? (entry.unreliable ? 0 : 0.8)),
+      reliability: unitScore(entry.reliability),
       context: Number(!entry.capped && !entry.unfit),
       cache: entry.cache === null ? 0.5 : Number(entry.cache),
       balance: (entry.balance + activeLoadScore) / 2,

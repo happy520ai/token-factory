@@ -178,6 +178,48 @@ function forgetSessionTarget(service: PlatformService, key: string, removePersis
   }
 }
 
+interface SmartRouteSelection {
+  pinned: EngineCandidate | null;
+  candidates: EngineCandidate[];
+}
+
+const smartRouteSelectionFlights = new WeakMap<PlatformService, Map<string, Promise<SmartRouteSelection>>>();
+
+/** Build a single-flight key without changing the durable session-affinity key. */
+function smartRouteFlightKey(
+  affinityKey: string | null,
+  endpoint: string,
+  profile: { tier: string; reason: string; promptTokens: number } | null,
+  body: Record<string, unknown> | null,
+): string | null {
+  if (!affinityKey) return null;
+  // A single affinity may have concurrent fast/strong turns. They share the
+  // durable session pin, but must not share the first request's ranking input.
+  const hasTools = Array.isArray(body?.tools) && body.tools.length > 0;
+  return `${affinityKey}\u0000${endpoint}\u0000${profile?.tier ?? "unknown"}\u0000${profile?.reason ?? "unknown"}\u0000${profile?.promptTokens ?? 0}\u0000${Number(hasTools)}`;
+}
+
+function selectSmartRouteSingleFlight(
+  service: PlatformService,
+  affinityKey: string | null,
+  select: () => Promise<SmartRouteSelection>,
+): Promise<SmartRouteSelection> {
+  if (!affinityKey) return select();
+  let flights = smartRouteSelectionFlights.get(service);
+  if (!flights) {
+    flights = new Map();
+    smartRouteSelectionFlights.set(service, flights);
+  }
+  const existing = flights.get(affinityKey);
+  if (existing) return existing;
+  let flight!: Promise<SmartRouteSelection>;
+  flight = Promise.resolve().then(select).finally(() => {
+    if (flights?.get(affinityKey) === flight) flights.delete(affinityKey);
+  });
+  flights.set(affinityKey, flight);
+  return flight;
+}
+
 /**
  * How many extra accounts one conversation may be moved across before the
  * gateway gives up and lets the refusal through. Each rotation costs a rebuilt
@@ -1677,35 +1719,45 @@ async function forwardGatewayRequest(
   // Only the single built-in smart-route entry chooses a release before dispatch.
   // Other configured rules and explicit engine prefixes retain their authority.
   const bareName = Boolean(requestedModel) && !requestedModel.includes("/");
-  // A conversation keeps the model smart-route chose for it while that model
-  // stays eligible; only a new conversation (or an expired pin) is re-ranked.
-  const smartPin = smartRoute && affinityKey ? sessionTarget(service, affinityKey, true) : null;
-  const federated = smartRoute
-    ? await service.smartRouteCandidates(endpoint, requestedBody, {
-        tier: smartProfile!.tier,
-        promptTokens: smartProfile!.promptTokens,
-        pinned: smartPin,
-        isContextCapped: (candidate) => {
-          const key = `${candidate.engine}/${candidate.model}`;
-          return turnCapWitnessed(key) || turnCapEverSeen(key);
-        },
+  const smartSelection = smartRoute
+    ? await selectSmartRouteSingleFlight(service, smartRouteFlightKey(affinityKey, endpoint, smartProfile, requestedBody), async () => {
+        // Re-read after entering the single-flight: another concurrent first
+        // request may have installed the conversation's initial reservation.
+        const pinned = affinityKey ? sessionTarget(service, affinityKey, true) : null;
+        const candidates = await service.smartRouteCandidates(endpoint, requestedBody, {
+          tier: smartProfile!.tier,
+          promptTokens: smartProfile!.promptTokens,
+          reservePreferred: (candidate) => loadLease.update(candidate.engine, candidate.model),
+          pinned,
+          isContextCapped: (candidate) => {
+            const key = `${candidate.engine}/${candidate.model}`;
+            return turnCapWitnessed(key) || turnCapEverSeen(key);
+          },
+        });
+        // Publish the first reservation before releasing the flight. It remains
+        // memory-only until the chosen model returns a successful response.
+        if (affinityKey && candidates[0]) rememberSessionTarget(service, affinityKey, candidates[0], false);
+        return { pinned, candidates };
       })
-    : bareName && explicit.ruleId == null ? await service.engineCandidates(requestedModel) : [];
+    : null;
+  const smartPin = smartSelection?.pinned ?? null;
+  const federated = smartSelection?.candidates ?? (bareName && explicit.ruleId == null
+    ? await service.engineCandidates(requestedModel)
+    : []);
   if (smartRoute) {
     const selected = federated[0];
     if (!selected) return gatewayError(reply, 503, `No evidence-backed compatible model is currently available for ${requestedModel}`, "smart_route_unavailable");
     explicit = { ...selected, ruleId: null };
     const kept = smartPin && smartPin.engine === selected.engine && smartPin.model === selected.model;
     service.logger.info("gateway", `smart-route: selected ${selected.engine}/${selected.model} (${smartProfile!.tier}/${smartProfile!.reason}, prompt~${smartProfile!.promptTokens}${kept ? ", session pin" : smartPin ? `, re-ranked from ${smartPin.engine}/${smartPin.model}` : ""})`);
-    // Reserve in memory before awaiting the engine so concurrent turns agree;
-    // persist only after a successful response below. A terminal refusal must
-    // never turn an unverified model choice into a durable session pin.
-    if (affinityKey) rememberSessionTarget(service, affinityKey, selected, false);
   }
   const selectedModel = smartRoute ? catalogName(explicit.engine, explicit.model) : requestedModel;
   let candidates: EngineCandidate[] = federated.length
     ? federated
     : [{ engine: explicit.engine, model: explicit.model }];
+  // Reserve the first resolved target before any slow account preparation so a
+  // concurrent request can see this in-flight model during its next ranking.
+  if (candidates[0]) loadLease.update(candidates[0].engine, candidates[0].model);
   // Prepare the actual engine model (including slash-bearing ids) before its
   // first request enters the traffic-based sweep. Manual account preference
   // and expiring credits precede cross-engine rotation and normal session pins.
@@ -1986,7 +2038,7 @@ async function forwardGatewayRequest(
       }
       recoveryProbes.push({ key: recoveryKey, engine: candidate.engine });
     }
-    loadLease.update(candidate.engine);
+    loadLease.update(candidate.engine, candidate.model);
     let candidateParsed: Record<string, unknown> | null = requestedBody
       ? { ...requestedBody, model: candidate.model }
       : null;
@@ -2747,7 +2799,7 @@ async function forwardGatewayRequest(
   }
   if (!upstream && lastFailure) {
     resolved = lastFailure.candidate;
-    loadLease.update(resolved.engine);
+    loadLease.update(resolved.engine, resolved.model);
     upstream = lastFailure.response;
     upstreamBody = lastFailure.body;
   } else if (lastFailure) {

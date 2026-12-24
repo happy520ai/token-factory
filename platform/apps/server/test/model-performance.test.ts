@@ -16,7 +16,7 @@ const DAY = 24 * 60 * 60 * 1000;
 function observation(overrides: Partial<RoutingObservation> = {}): RoutingObservation {
   return {
     accountId: "a1", model: "glm-5.3", requests: 5, successes: 5, errors: 0,
-    credentialErrors: 0, capacityErrors: 0, firstResponseSamples: 5, speedSamples: 5,
+    credentialErrors: 0, capacityErrors: 0, availabilityErrors: 0, firstResponseSamples: 5, speedSamples: 5,
     avgFirstResponseMs: 100, tokensPerSecond: 20, lastUsedAt: NOW - 1000,
     ...overrides,
   };
@@ -92,13 +92,22 @@ test("invalid, insufficient, stale, future and unreliable samples stay unknown",
     { tokensPerSecond: null }, { tokensPerSecond: 0 }, { tokensPerSecond: -1 },
     { tokensPerSecond: Number.NaN }, { tokensPerSecond: Number.POSITIVE_INFINITY },
     { lastUsedAt: NOW - DAY - 1 }, { lastUsedAt: NOW + 1 }, { lastUsedAt: null },
-    { lastUsedAt: Number.NaN }, { requests: 10, successes: 5, errors: 5 },
+    { lastUsedAt: Number.NaN }, { requests: 10, successes: 5, errors: 5, availabilityErrors: 5 },
   ];
   for (const overrides of invalid) {
     assert.equal(observedModelSpeed("glm-5.3", [observation(overrides)], NOW).tokensPerSecond, null, JSON.stringify(overrides));
   }
   assert.equal(observedModelSpeed("glm-5.3", [observation({ lastUsedAt: NOW - DAY })], NOW).tokensPerSecond, 20);
   assert.equal(observedModelSpeed("glm-5.3", [observation({ requests: 10, successes: 8, errors: 2 })], NOW).tokensPerSecond, 20);
+});
+
+test("client-shaped errors do not poison speed evidence, while availability errors still do", () => {
+  assert.equal(observedModelSpeed("glm-5.3", [observation({
+    requests: 25, successes: 10, errors: 15, availabilityErrors: 0,
+  })], NOW).tokensPerSecond, 20);
+  assert.equal(observedModelSpeed("glm-5.3", [observation({
+    requests: 13, successes: 10, errors: 3, availabilityErrors: 3,
+  })], NOW).tokensPerSecond, null);
 });
 
 test("insufficient first response data does not discard a valid generation speed", () => {
@@ -119,7 +128,7 @@ test("first-response evidence still requires fresh, reliable and sufficient samp
   for (const invalid of [
     { firstResponseSamples: 4 }, { firstResponseSamples: 5.5 },
     { avgFirstResponseMs: null }, { avgFirstResponseMs: 0 }, { avgFirstResponseMs: Number.NaN },
-    { lastUsedAt: NOW - DAY - 1 }, { lastUsedAt: NOW + 1 }, { successes: 5, errors: 5 },
+    { lastUsedAt: NOW - DAY - 1 }, { lastUsedAt: NOW + 1 }, { successes: 5, errors: 5, availabilityErrors: 5 },
   ]) {
     const rows = [observation({ speedSamples: 0, tokensPerSecond: null, ...invalid })];
     assert.equal(observedModelSpeed("glm-5.3", rows, NOW).avgFirstResponseMs, null);
@@ -195,5 +204,11 @@ test("prompt cache: measured hit rate decides, summed across accounts of the sam
   // Stale or future rows are not evidence; another model's rows never count.
   assert.equal(observedPromptCache("glm-5.3", [observation({ longPromptSamples: 50, lastUsedAt: NOW - DAY - 1 })], NOW), null);
   assert.equal(observedPromptCache("glm-5.3", [observation({ longPromptSamples: 50, lastUsedAt: NOW + 1 })], NOW), null);
+  assert.equal(observedPromptCache("glm-5.3", [observation({ longPromptSamples: 50, cachedPromptSamples: 0 })], NOW), false);
+  assert.equal(observedPromptCache("glm-5.3", [
+    observation({ accountId: "live", longPromptSamples: 10, cachedPromptSamples: 0 }),
+    observation({ accountId: "disabled", longPromptSamples: 100, cachedPromptSamples: 100 }),
+  ], NOW, new Set(["live"])), false, "ineligible account cache hits must not leak into the score");
+  assert.equal(observedPromptCache("glm-5.3", [observation({ longPromptSamples: 50, cachedPromptSamples: 50 })], NOW, new Set()), null);
   assert.equal(observedPromptCache("kimi-k3.1-pro", [observation({ longPromptSamples: 50, cachedPromptSamples: 0 })], NOW), null);
 });

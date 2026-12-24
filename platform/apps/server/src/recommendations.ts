@@ -25,7 +25,15 @@ import type { RoutingObservation, RoutingObservationsSnapshot } from "./routing-
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** 这些状态下账号不可能成为推荐头部（与路由策略的判定保持一致）。 */
-const HARD_BLOCKED = new Set(["limiter", "cooldown", "disabled", "no-credentials"]);
+const HARD_BLOCKED = new Set(["limiter", "cooldown", "disabled", "concurrency", "no-credentials"]);
+
+function availableQueueEntries(queue: QueueFacts, enabledAccountIds: ReadonlySet<string>): QueueEntryFacts[] {
+  return queue.ordered.filter((entry) => enabledAccountIds.has(entry.id) && !HARD_BLOCKED.has(entry.state));
+}
+
+function observationModelKey(model: string): string {
+  return model.trim().toLowerCase();
+}
 
 /** 分摊能力在此饱和：可用账号再多也不再加分。 */
 const SPREAD_FULL_ACCOUNTS = 5;
@@ -75,6 +83,8 @@ export interface RecommendationOptions {
    * 绝不因为这里没接上而去主动打模型探测。
    */
   observations?: (windowMs: number) => RoutingObservationsSnapshot;
+  /** Credit usage timestamps older than this are unknown, never expiry evidence. */
+  creditMaxAgeMs?: number;
 }
 
 export interface AccountFacts {
@@ -154,6 +164,9 @@ interface RawAccount {
 interface RawUsageRow {
   id?: unknown;
   usage?: unknown;
+  at?: unknown;
+  lastSuccessAt?: unknown;
+  error?: unknown;
 }
 
 function str(value: unknown): string {
@@ -195,13 +208,18 @@ export function buildAccountFacts(
   accounts: RawAccount[],
   usage: RawUsageRow[],
   now: number,
+  creditMaxAgeMs = DAY_MS,
 ): AccountFacts[] {
+  const maxAgeMs = Number.isFinite(creditMaxAgeMs) && creditMaxAgeMs > 0 ? creditMaxAgeMs : DAY_MS;
   const credits = new Map<string, { soonestExpiry: number | null; remaining: number | null }>();
   for (const row of usage) {
     const id = str(row.id);
     if (!id) continue;
     const usageRecord = record(row.usage);
-    if (!usageRecord) {
+    const at = num(row.lastSuccessAt ?? row.at);
+    const staleOrFailed = Boolean(row.error || usageRecord?.error) || usageRecord === null ||
+      at === null || at <= 0 || at > now || now - at > maxAgeMs;
+    if (staleOrFailed || !usageRecord) {
       credits.set(id, { soonestExpiry: null, remaining: null });
       continue;
     }
@@ -263,7 +281,7 @@ export function rankModels(input: {
 }): RecommendedModel[] {
   const windowMs = Math.max(1, input.expiryDays) * DAY_MS;
   const windowEnd = input.now + windowMs;
-  const enabled = new Map(input.accounts.filter((account) => account.enabled).map((account) => [account.id, account]));
+  const enabled = new Set(input.accounts.filter((account) => account.enabled).map((account) => account.id));
   const expiring = new Map<string, AccountFacts>();
   for (const account of input.accounts) {
     if (!account.enabled) continue;
@@ -282,9 +300,7 @@ export function rankModels(input: {
 
     const entries = [...queue.ordered, ...queue.blocked];
     const providers = [...new Set(entries.map((entry) => entry.provider).filter(Boolean))];
-    const available = queue.ordered.filter(
-      (entry) => enabled.has(entry.id) && !HARD_BLOCKED.has(entry.state),
-    );
+    const available = availableQueueEntries(queue, enabled);
     const heads = available.filter((entry) => expiring.has(entry.id));
     // 一个可用账号都没有的模型放进推荐只会误导（引擎侧已被限流/禁用）。
     if (available.length === 0) continue;
@@ -420,9 +436,22 @@ async function mapLimit<T, R>(
  *
  * 结果缓存 `CACHE_TTL_MS`，页面轮询不会反复打引擎；「立即刷新」传 force。
  */
+interface RecommendationComputeResult {
+  data: RecommendationsSnapshot;
+  /** Private sidecar from the same completed queue sweep; never exposed in API snapshots. */
+  availableAccountIdsByModel: ReadonlyMap<string, ReadonlySet<string>>;
+}
+
 export class RecommendationEngine {
-  private cache: { at: number; data: RecommendationsSnapshot } | null = null;
+  private cache: {
+    at: number;
+    data: RecommendationsSnapshot;
+    availableAccountIdsByModel: ReadonlyMap<string, ReadonlySet<string>>;
+  } | null = null;
   private inFlight: Promise<RecommendationsSnapshot> | null = null;
+  /** Per-model passive queue eligibility, independently refreshed for gateway-only deployments. */
+  private readonly eligibilityCache = new Map<string, { at: number; ids: ReadonlySet<string> }>();
+  private eligibilityInFlight: Promise<void> | null = null;
 
   constructor(
     private readonly adapter: Agent2ApiAdapter,
@@ -438,6 +467,130 @@ export class RecommendationEngine {
     return this.cache && age >= 0 && age < CACHE_TTL_MS ? this.cache.data : null;
   }
 
+  /**
+   * Exact currently eligible Agent2API account ids, reused only from a fresh,
+   * completed queue sweep. `undefined` means the model was not completely scanned.
+   */
+  eligibleAccountIds(model: string, now = Date.now()): ReadonlySet<string> | undefined {
+    const key = observationModelKey(model);
+    let selected: { at: number; ids: ReadonlySet<string> } | null = null;
+    const targeted = this.eligibilityCache.get(key);
+    if (targeted) {
+      const age = now - targeted.at;
+      if (age >= 0 && age < CACHE_TTL_MS) selected = targeted;
+    }
+    const snapshotAge = this.cache ? now - this.cache.at : Infinity;
+    const snapshotIds = this.cache?.availableAccountIdsByModel.get(key);
+    if (snapshotIds !== undefined && snapshotAge >= 0 && snapshotAge < CACHE_TTL_MS &&
+      (!selected || this.cache!.at > selected.at)) {
+      selected = { at: this.cache!.at, ids: snapshotIds };
+    }
+    return selected ? new Set(selected.ids) : undefined;
+  }
+
+  /**
+   * Refresh passive account eligibility for a small set of scored releases.
+   * Callers use this from a background cadence; request selection never starts
+   * the queue sweep and never waits for it.
+   */
+  refreshEligibility(models: readonly string[]): Promise<void> {
+    const unique = new Map<string, string>();
+    for (const value of models) {
+      const model = value.trim();
+      const key = observationModelKey(model);
+      if (model && modelCapabilityRank(model) !== null && !unique.has(key)) unique.set(key, model);
+    }
+    const now = Date.now();
+    const pending = [...unique.entries()]
+      .filter(([key]) => !this.hasFreshEligibility(key, now))
+      .slice(0, MODEL_CAPABILITY_LIMIT)
+      .map(([key, model]) => ({ key, model }));
+    if (pending.length === 0) return Promise.resolve();
+    // The full recommendation sweep already computes the same account-sidecar.
+    // Let it finish rather than adding a second concurrent queue load.
+    if (this.inFlight) return this.inFlight.then(() => undefined);
+    if (this.eligibilityInFlight) return this.eligibilityInFlight;
+    const refresh = this.refreshEligibilityBatch(pending).finally(() => {
+      if (this.eligibilityInFlight === refresh) this.eligibilityInFlight = null;
+    });
+    this.eligibilityInFlight = refresh;
+    return refresh;
+  }
+
+  private hasFreshEligibility(key: string, now: number): boolean {
+    const targeted = this.eligibilityCache.get(key);
+    if (targeted) {
+      const age = now - targeted.at;
+      if (age >= 0 && age < CACHE_TTL_MS) return true;
+    }
+    const snapshotAge = this.cache ? now - this.cache.at : Infinity;
+    return this.cache !== null && snapshotAge >= 0 && snapshotAge < CACHE_TTL_MS &&
+      this.cache.availableAccountIdsByModel.has(key);
+  }
+
+  private async refreshEligibilityBatch(models: Array<{ key: string; model: string }>): Promise<void> {
+    try {
+      const rawAccounts = await this.adapter.accountRecords();
+      const enabledAccountIds = new Set((rawAccounts as RawAccount[])
+        .filter((account) => bool(account.enabled, true))
+        .map((account) => str(account.id))
+        .filter(Boolean));
+      const rows = await mapLimit(models, QUEUE_CONCURRENCY, async ({ key, model }) => {
+        try {
+          const queue = record(await this.adapter.routingQueue(model));
+          if (!queue || !Array.isArray(queue.ordered) || !Array.isArray(queue.blocked)) return null;
+          const facts: QueueFacts = {
+            ordered: list(queue.ordered).map((entry) => ({
+              id: str(entry.id),
+              provider: str(entry.provider),
+              state: str(entry.state),
+            })),
+            blocked: list(queue.blocked).map((entry) => ({
+              id: str(entry.id),
+              provider: str(entry.provider),
+              state: str(entry.state),
+            })),
+          };
+          return {
+            key,
+            at: Date.now(),
+            ids: new Set(availableQueueEntries(facts, enabledAccountIds).map((entry) => entry.id)),
+          };
+        } catch {
+          return null;
+        }
+      });
+      for (const row of rows) {
+        if (row) this.rememberEligibility(row.key, row.ids, row.at);
+      }
+    } catch (error) {
+      this.log("warn", `smart-route eligibility refresh failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  private rememberEligibility(key: string, ids: ReadonlySet<string>, at: number): void {
+    const current = this.eligibilityCache.get(key);
+    if (!current || current.at <= at) this.eligibilityCache.set(key, { at, ids });
+    const now = Date.now();
+    for (const [entryKey, entry] of this.eligibilityCache) {
+      const age = now - entry.at;
+      if (age < 0 || age >= CACHE_TTL_MS) this.eligibilityCache.delete(entryKey);
+    }
+    const maxEntries = MODEL_CAPABILITY_LIMIT * 8;
+    while (this.eligibilityCache.size > maxEntries) {
+      let oldestKey: string | null = null;
+      let oldestAt = Infinity;
+      for (const [entryKey, entry] of this.eligibilityCache) {
+        if (entry.at < oldestAt) {
+          oldestKey = entryKey;
+          oldestAt = entry.at;
+        }
+      }
+      if (oldestKey === null) break;
+      this.eligibilityCache.delete(oldestKey);
+    }
+  }
+
   snapshot(force = false): Promise<RecommendationsSnapshot> {
     const age = this.cache ? Date.now() - this.cache.at : Infinity;
     if (!force && this.cache && age >= 0 && age < CACHE_TTL_MS) {
@@ -445,12 +598,12 @@ export class RecommendationEngine {
     }
     if (!force && this.inFlight) return this.inFlight;
     const pending: Promise<RecommendationsSnapshot> = this.compute()
-      .then((data) => {
-        // 强刷之后，较早的查询不能覆盖新结果。缓存年龄直接锚在快照自身的
+      .then(({ data, availableAccountIdsByModel }) => {
+        // 强刷之后，较早的查询不能覆盖新结果。缓存年龄直接锚在快照自己的
         // `generatedAt` 上（完成时刻），不再另读一次时钟：`cachedSnapshot()`
         // 与下游 `selectModelFallbacks` 的临期证据准入（generatedAt 起算 60s）
         // 看到的是同一段年龄，慢扫描不会再出现「缓存还新、临期证据已老」。
-        if (this.inFlight === pending) this.cache = { at: data.generatedAt, data };
+        if (this.inFlight === pending) this.cache = { at: data.generatedAt, data, availableAccountIdsByModel };
         return data;
       })
       .catch((error: Error): RecommendationsSnapshot => {
@@ -472,7 +625,7 @@ export class RecommendationEngine {
     return pending;
   }
 
-  private async compute(): Promise<RecommendationsSnapshot> {
+  private async compute(): Promise<RecommendationComputeResult> {
     const expiryDays = Math.max(1, this.options.expiryDays ?? DEFAULT_WINDOW_DAYS);
     const limit = Math.max(1, this.options.limit ?? 5);
     const maxModels = Math.max(1, this.options.maxModels ?? DEFAULT_MAX_MODELS);
@@ -482,6 +635,10 @@ export class RecommendationEngine {
       this.adapter.usageResults(),
       this.adapter.models(),
     ]);
+    const enabledAccountIds = new Set((rawAccounts as RawAccount[])
+      .filter((account) => bool(account.enabled, true))
+      .map((account) => str(account.id))
+      .filter(Boolean));
     const catalogIds = models.map((model) => model.id.trim()).filter(Boolean);
     // 先按能力榜 Top40 的确切发行版过滤目录（同族变体不放宽），再做 maxModels 截断。
     const rankedCatalog = catalogIds.filter((id) => modelCapabilityRank(id) !== null);
@@ -502,6 +659,7 @@ export class RecommendationEngine {
     let observations: RoutingObservationsSnapshot;
 
     const queues = new Map<string, QueueFacts>();
+    const availableAccountIdsByModel = new Map<string, ReadonlySet<string>>();
     const rows = await mapLimit(candidates, QUEUE_CONCURRENCY, async (model) => {
       try {
         return { model, queue: await this.adapter.routingQueue(model) };
@@ -513,7 +671,7 @@ export class RecommendationEngine {
       if (!row) continue;
       const queue = record(row.queue);
       if (!queue) continue;
-      queues.set(row.model, {
+      const facts: QueueFacts = {
         ordered: list(queue.ordered).map((entry) => ({
           id: str(entry.id),
           provider: str(entry.provider),
@@ -524,14 +682,24 @@ export class RecommendationEngine {
           provider: str(entry.provider),
           state: str(entry.state),
         })),
-      });
+      };
+      queues.set(row.model, facts);
+      availableAccountIdsByModel.set(
+        observationModelKey(row.model),
+        new Set(availableQueueEntries(facts, enabledAccountIds).map((entry) => entry.id)),
+      );
     }
 
     // 证据与快照的年龄统一锚定在**扫描完成时刻**：慢扫描（每模型 routingQueue
     // 可达 10s 超时）期间老去的观测样本会被正确判过期，扫描中新产生的样本则
     // 不再被开扫时刻的 `now` 误杀。读取放在队列扫描之后，保证拿到的是最新快照。
     const completedAt = Date.now();
-    const accounts = buildAccountFacts(rawAccounts as RawAccount[], rawUsage as RawUsageRow[], completedAt);
+    const accounts = buildAccountFacts(
+      rawAccounts as RawAccount[],
+      rawUsage as RawUsageRow[],
+      completedAt,
+      this.options.creditMaxAgeMs,
+    );
     try {
       observations = this.options.observations?.(SPEED_WINDOW_MS) ?? {
         available: false,
@@ -576,6 +744,9 @@ export class RecommendationEngine {
     if (items.length) {
       this.log("info", `recommendations: ${items.length} 个候选（${mode}）· ${note}`);
     }
-    return { generatedAt: completedAt, mode, expiryDays, items, expiringAccounts, note };
+    return {
+      data: { generatedAt: completedAt, mode, expiryDays, items, expiringAccounts, note },
+      availableAccountIdsByModel,
+    };
   }
 }

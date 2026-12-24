@@ -74,6 +74,7 @@ test("快速档奖励吞吐，强档奖励能力；都只在有证据的候选�
     catalog,
     recentSuccesses,
     observations,
+    observationAccountIds: () => new Set(["a1"]),
     now: NOW,
     tier,
   }).map((entry) => entry.model);

@@ -47,6 +47,7 @@ test("magpie observations: per requested model, speed excludes first token, cach
     assert.equal(sol.errors, 2);
     assert.equal(sol.credentialErrors, 1);
     assert.equal(sol.capacityErrors, 1);
+    assert.equal(sol.availabilityErrors, 2);
     assert.equal(sol.speedSamples, 6);
     assert.equal(sol.tokensPerSecond, 100);
     assert.equal(sol.avgFirstResponseMs, 1000);
@@ -55,6 +56,17 @@ test("magpie observations: per requested model, speed excludes first token, cach
     const step = snapshot.rows.find((row) => row.model === "stepfun-cn/step-5")!;
     assert.equal(step.longPromptSamples, 1);
     assert.equal(step.cachedPromptSamples, 0);
+  });
+});
+
+test("magpie observations: availability failures exclude client-shaped errors and cancellations", () => {
+  withFile([
+    line({ status: 400 }), line({ status: 413 }), line({ status: 499 }),
+    line({ status: 404 }), line({ status: 408 }), line({ status: 500 }), line({ status: 504 }),
+  ], (path) => {
+    const row = readMagpieObservations(path, 24 * HOUR, NOW).rows[0];
+    assert.equal(row?.errors, 6);
+    assert.equal(row?.availabilityErrors, 4);
   });
 });
 

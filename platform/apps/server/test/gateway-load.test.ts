@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { balanceGatewayCandidates, beginGatewayLoad, gatewayEngineLoad } from "../src/gateway-load.js";
+import { balanceGatewayCandidates, beginGatewayLoad, gatewayCandidateLoad, gatewayEngineLoad } from "../src/gateway-load.js";
 import type { EngineCandidate } from "../src/engine-catalog.js";
 
 const candidates: EngineCandidate[] = [{ engine: "magpie", model: "m1" }, { engine: "agent2api", model: "m1" }];
@@ -24,6 +24,24 @@ test("精确负载：切换引擎、重复更新和 finish/close 都只结算一
   assert.equal(gatewayEngineLoad(owner, "agent2api"), 0);
   assert.equal(response.listenerCount("finish"), 0);
   assert.equal(response.listenerCount("close"), 0);
+});
+
+test("精确负载：同一引擎按模型独立计数，切换与释放不泄漏", () => {
+  const owner = {};
+  const first = beginGatewayLoad(owner, new EventEmitter());
+  const second = beginGatewayLoad(owner, new EventEmitter());
+  first.update("agent2api", "claude-fable-5.2");
+  second.update("agent2api", "qwen3.8-27b");
+  assert.equal(gatewayEngineLoad(owner, "agent2api"), 2);
+  assert.equal(gatewayCandidateLoad(owner, { engine: "agent2api", model: "claude-fable-5.2" }), 1);
+  assert.equal(gatewayCandidateLoad(owner, { engine: "agent2api", model: "qwen3.8-27b" }), 1);
+  first.update("agent2api", "qwen3.8-27b");
+  assert.equal(gatewayCandidateLoad(owner, { engine: "agent2api", model: "claude-fable-5.2" }), 0);
+  assert.equal(gatewayCandidateLoad(owner, { engine: "agent2api", model: "qwen3.8-27b" }), 2);
+  first.release();
+  second.release();
+  assert.equal(gatewayEngineLoad(owner, "agent2api"), 0);
+  assert.equal(gatewayCandidateLoad(owner, { engine: "agent2api", model: "qwen3.8-27b" }), 0);
 });
 
 test("精确负载：超过看板容量仍完整计数，服务实例互不干扰", () => {

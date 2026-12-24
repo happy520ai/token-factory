@@ -83,7 +83,11 @@ export function observedModelSpeed(
   for (const row of rows) {
     if (row.model.trim().toLowerCase() !== model.trim().toLowerCase() || (accountIds && !accountIds.has(row.accountId))) continue;
     if (row.lastUsedAt === null || !Number.isFinite(row.lastUsedAt) || row.lastUsedAt > now || now - row.lastUsedAt > SPEED_WINDOW_MS) continue;
-    const classified = row.successes + row.errors;
+    // Client-shaped 4xx and cancellations must not poison measured model speed.
+    const availabilityErrors = row.availabilityErrors ?? row.credentialErrors + row.capacityErrors;
+    if (!Number.isSafeInteger(row.successes) || row.successes < 0 ||
+        !Number.isSafeInteger(availabilityErrors) || availabilityErrors < 0) continue;
+    const classified = row.successes + availabilityErrors;
     if (classified < MODEL_SPEED_MIN_SAMPLES || row.successes / classified < 0.8) continue;
     if (Number.isInteger(row.speedSamples) && row.speedSamples >= MODEL_SPEED_MIN_SAMPLES && row.tokensPerSecond !== null && Number.isFinite(row.tokensPerSecond) && row.tokensPerSecond > 0) {
       samples += row.speedSamples;
@@ -119,11 +123,12 @@ export function observedPromptCache(
   model: string,
   rows: readonly RoutingObservation[] = [],
   now = Date.now(),
+  accountIds?: ReadonlySet<string>,
 ): boolean | null {
   let long = 0;
   let cached = 0;
   for (const row of rows) {
-    if (row.model.trim().toLowerCase() !== model.trim().toLowerCase()) continue;
+    if (row.model.trim().toLowerCase() !== model.trim().toLowerCase() || (accountIds && !accountIds.has(row.accountId))) continue;
     if (row.lastUsedAt === null || !Number.isFinite(row.lastUsedAt) || row.lastUsedAt > now || now - row.lastUsedAt > SPEED_WINDOW_MS) continue;
     long += row.longPromptSamples ?? 0;
     cached += row.cachedPromptSamples ?? 0;

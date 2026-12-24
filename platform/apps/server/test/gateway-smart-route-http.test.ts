@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { startServer } from "../src/app.js";
 import { PlatformService } from "../src/service.js";
 import { bindWitnessStore, clearStreamUnstable, clearTurnCapWitness, forgetSessionTargets, pruneSessionPins, requestSessionKey, stableSessionKey } from "../src/gateway.js";
+import { estimatePromptTokens } from "../src/smart-route.js";
 import { modelKey } from "../src/engine-catalog.js";
 
 /**
@@ -49,7 +50,8 @@ interface AuditRow {
 const ORIGINAL = "gpt-5.3";
 const ALTERNATIVE = "claude-sonnet-5.5";
 const SLOW_MODEL = "kimi-k3.1-pro";
-const MODELS = [ORIGINAL, ALTERNATIVE, SLOW_MODEL, "gemini-4-neon"];
+const QWEN_MODEL = "qwen3.8-27b";
+const MODELS = [ORIGINAL, ALTERNATIVE, SLOW_MODEL, QWEN_MODEL, "gemini-4-neon"];
 const CHAT = "/v1/chat/completions";
 const RESPONSES = "/v1/responses";
 const MESSAGES = "/v1/messages";
@@ -205,9 +207,14 @@ async function harness(t: TestContext, headersTimeoutMs?: number, env: Record<st
   const { service, address } = running;
   service.store.setDefaultEngine("magpie");
   const client = service.store.createToken("isolated-http-fixture");
-  const post = (endpoint: string, body: Record<string, unknown>, token = client.token): Promise<Response> => fetch(`${address}/gw${endpoint}`, {
+  const post = (
+    endpoint: string,
+    body: Record<string, unknown>,
+    token = client.token,
+    extraHeaders: Record<string, string> = {},
+  ): Promise<Response> => fetch(`${address}/gw${endpoint}`, {
     method: "POST",
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...extraHeaders },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(15_000),
   });
@@ -264,7 +271,29 @@ async function harness(t: TestContext, headersTimeoutMs?: number, env: Record<st
       db.close();
     }
   };
-  return { service, client, calls, script, seed, seedSpeeds, post, audit, app: running.app };
+  const refreshEligibility = async (models: string[]): Promise<void> => {
+    t.mock.method(service.adapters.agent2api, "accountRecords", async () => [
+      { id: "fixture-account", provider: "fixture", name: "fixture-account", enabled: true },
+    ]);
+    t.mock.method(service.adapters.agent2api, "routingQueue", async () => ({
+      ordered: [{ id: "fixture-account", provider: "fixture", state: "ok" }],
+      blocked: [],
+    }));
+    await service.recommendationEngine.refreshEligibility(models);
+  };
+  let smartSelectionCalls = 0;
+  const delaySmartSelection = (milliseconds: number): void => {
+    const original = service.smartRouteCandidates.bind(service);
+    t.mock.method(service, "smartRouteCandidates", async (...args: Parameters<PlatformService["smartRouteCandidates"]>) => {
+      smartSelectionCalls += 1;
+      await delay(milliseconds);
+      return original(...args);
+    });
+  };
+  return {
+    service, client, calls, script, seed, seedSpeeds, refreshEligibility, delaySmartSelection,
+    smartSelectionCount: () => smartSelectionCalls, post, audit, app: running.app,
+  };
 }
 
 function assertSmartRouteHeaders(response: Response, resolved: string, fallback = false): void {
@@ -324,6 +353,7 @@ for (const endpoint of [CHAT, RESPONSES]) {
       { model: ALTERNATIVE, tokensPerSecond: 20 },
       { model: SLOW_MODEL, tokensPerSecond: 200 },
     ]);
+    await h.refreshEligibility([SLOW_MODEL, ALTERNATIVE]);
     const body = requestBody(endpoint);
     const response = await h.post(endpoint, body);
     assert.equal(response.status, 200);
@@ -585,6 +615,7 @@ test("Smart-route: strong request profiles capability while a simple request sta
     { model: ALTERNATIVE, tokensPerSecond: 20 },
     { model: SLOW_MODEL, tokensPerSecond: 200 },
   ]);
+  await h.refreshEligibility([SLOW_MODEL, ALTERNATIVE]);
   const strong = await h.post(CHAT, requestBody(CHAT));
   assert.equal(strong.status, 200);
   assertSmartRouteHeaders(strong, `agent2api/${SLOW_MODEL}`);
@@ -594,6 +625,109 @@ test("Smart-route: strong request profiles capability while a simple request sta
   assertSmartRouteHeaders(fast, `agent2api/${SLOW_MODEL}`);
   assert.match(fast.headers.get("x-platform-route-profile") ?? "", /^fast;reason=simple;/);
   await fast.text();
+});
+
+test("Smart-route: concurrent fast and strong profiles keep independent first selections", { timeout: 20_000 }, async (t) => {
+  const h = await harness(t);
+  await h.seed([ALTERNATIVE, QWEN_MODEL]);
+  h.seedSpeeds([
+    { model: ALTERNATIVE, tokensPerSecond: 10 },
+    { model: QWEN_MODEL, tokensPerSecond: 100 },
+  ]);
+  await h.refreshEligibility([ALTERNATIVE, QWEN_MODEL]);
+  h.delaySmartSelection(25);
+  const headers = { "x-session-id": "profile-race" };
+  const strongPromise = h.post(CHAT, requestBody(CHAT), h.client.token, headers);
+  await delay(5);
+  const fastPromise = h.post(CHAT, {
+    model: SMART_ROUTE,
+    messages: [{ role: "user", content: "short question" }],
+  }, h.client.token, headers);
+  const [strong, fast] = await Promise.all([strongPromise, fastPromise]);
+  assert.equal(strong.status, 200);
+  assert.equal(fast.status, 200);
+  assertSmartRouteHeaders(strong, `agent2api/${ALTERNATIVE}`);
+  assertSmartRouteHeaders(fast, `agent2api/${QWEN_MODEL}`);
+  assert.match(strong.headers.get("x-platform-route-profile") ?? "", /^strong;/);
+  assert.match(fast.headers.get("x-platform-route-profile") ?? "", /^fast;/);
+  await Promise.all([strong.text(), fast.text()]);
+});
+
+test("Smart-route: concurrent independent sessions reserve the selected model before peer lookup", { timeout: 20_000 }, async (t) => {
+  const h = await harness(t);
+  await h.seed([ALTERNATIVE]);
+  const magpieSeed = await h.post(CHAT, {
+    model: `magpie/fixture/${ALTERNATIVE}`,
+    messages: [{ role: "user", content: "seed magpie release" }],
+  });
+  assert.equal(magpieSeed.status, 200);
+  await magpieSeed.text();
+  h.calls.length = 0;
+  h.delaySmartSelection(25);
+  h.script("agent2api", ALTERNATIVE, (call) => ({
+    body: success(String(call.body.model), CHAT), delayMs: 200,
+  }));
+  h.script("magpie", `fixture/${ALTERNATIVE}`, (call) => ({
+    body: success(String(call.body.model), CHAT), delayMs: 200,
+  }));
+  const first = h.post(CHAT, {
+    model: SMART_ROUTE, messages: [{ role: "user", content: "burst A" }],
+  }, h.client.token, { "x-session-id": "independent-burst-a" });
+  await delay(5);
+  const second = h.post(CHAT, {
+    model: SMART_ROUTE, messages: [{ role: "user", content: "burst B" }],
+  }, h.client.token, { "x-session-id": "independent-burst-b" });
+  const responses = await Promise.all([first, second]);
+  for (const response of responses) {
+    assert.equal(response.status, 200);
+    assertSmartRouteHeaders(response, decodeURIComponent(response.headers.get("x-platform-resolved-model") ?? ""));
+  }
+  const selected = responses.map((response) => decodeURIComponent(response.headers.get("x-platform-resolved-model") ?? ""));
+  assert.notEqual(selected[0], selected[1], "same-release burst should see the first in-flight exact-model reservation");
+  await Promise.all(responses.map((response) => response.text()));
+});
+
+test("Smart-route: concurrent same-tier requests with and without tools do not share ranking", { timeout: 20_000 }, async (t) => {
+  const h = await harness(t);
+  await h.seed([ALTERNATIVE]);
+  h.delaySmartSelection(25);
+  const tools = [{ type: "function", function: { name: "read", parameters: { type: "object", properties: {} } } }];
+  const plainByTokens = new Map<number, Record<string, unknown>>();
+  for (let length = 0; length < 8192; length++) {
+    const plain = {
+      model: SMART_ROUTE, reasoning_effort: "high",
+      messages: [{ role: "user", content: "x".repeat(length) }],
+    };
+    const tokens = estimatePromptTokens(plain);
+    if (!plainByTokens.has(tokens)) plainByTokens.set(tokens, plain);
+  }
+  let noTools: Record<string, unknown> | null = null;
+  let withTools: Record<string, unknown> | null = null;
+  for (let length = 0; length < 8192 && !noTools; length++) {
+    const toolRequest = {
+      model: SMART_ROUTE, reasoning_effort: "high",
+      messages: [{ role: "user", content: "x".repeat(length) }], tools,
+    };
+    const matchingPlain = plainByTokens.get(estimatePromptTokens(toolRequest));
+    if (matchingPlain) {
+      noTools = matchingPlain;
+      withTools = toolRequest;
+    }
+  }
+  assert.ok(noTools && withTools, "fixtures must have the same estimated prompt length");
+  const promptTokens = estimatePromptTokens(noTools);
+  assert.equal(estimatePromptTokens(withTools), promptTokens);
+  const headers = { "x-session-id": "tool-profile-race" };
+  const plainPromise = h.post(CHAT, noTools, h.client.token, headers);
+  await delay(5);
+  const toolPromise = h.post(CHAT, withTools, h.client.token, headers);
+  const [plain, toolRequest] = await Promise.all([plainPromise, toolPromise]);
+  assert.equal(plain.status, 200);
+  assert.equal(toolRequest.status, 200);
+  assert.match(plain.headers.get("x-platform-route-profile") ?? "", /^strong;reason=effort-high;/);
+  assert.match(toolRequest.headers.get("x-platform-route-profile") ?? "", /^strong;reason=effort-high;/);
+  assert.equal(h.smartSelectionCount(), 2, "tool capability is an independent selection input");
+  await Promise.all([plain.text(), toolRequest.text()]);
 });
 
 test("Smart-route: a release that mostly failed for clients is demoted below a weaker healthy one", { timeout: 20_000 }, async (t) => {
@@ -750,6 +884,7 @@ test("Smart-route: an agent turn takes the strong tier and a short question the 
     { model: ALTERNATIVE, tokensPerSecond: 20 },
     { model: SLOW_MODEL, tokensPerSecond: 200 },
   ]);
+  await h.refreshEligibility([SLOW_MODEL, ALTERNATIVE]);
   // The Responses fixture already carries a function_call / function_call_output turn.
   const agent = await h.post(RESPONSES, requestBody(RESPONSES));
   assert.equal(agent.status, 200);

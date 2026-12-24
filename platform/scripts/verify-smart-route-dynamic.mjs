@@ -72,11 +72,56 @@ test("dynamic tier scoring rewards speed or capability within evidence-backed ca
   const input = {
     endpoint: "/v1/chat/completions", body: request,
     catalog: [premium, fast], recentSuccesses: [premium, fast],
-    observations: [observation(premium.model, 10), observation(fast.model, 100)], now: NOW,
+    observations: [observation(premium.model, 10), observation(fast.model, 100)],
+    observationAccountIds: () => new Set(["a1"]), now: NOW,
   };
   assert.equal(smartRoute.selectSmartRouteCandidates({ ...input, tier: "fast" })[0]?.model, fast.model);
   assert.equal(smartRoute.selectSmartRouteCandidates({ ...input, tier: "strong" })[0]?.model, premium.model);
   assert.deepEqual(smartRoute.selectSmartRouteCandidates({ ...input, recentSuccesses: [] }), []);
+});
+
+test("passive eligible-account outcomes demote an unreliable model despite neutral gateway history", () => {
+  const unreliable = candidate("agent2api", "claude-fable-5.2");
+  const healthy = candidate("agent2api", "gpt-6.2-astra");
+  const dbPath = join(outputDir, "model-outcomes.db");
+  const db = new DatabaseSync(dbPath);
+  db.exec("CREATE TABLE requests (account_id TEXT, model TEXT, status INTEGER, ts INTEGER, error TEXT, is_test INTEGER, duration_ms INTEGER, first_response_ms INTEGER, completion_tokens INTEGER, prompt_tokens INTEGER, cache_read_tokens INTEGER)");
+  const insert = db.prepare("INSERT INTO requests VALUES (?, ?, ?, ?, NULL, 0, 1000, 0, 128, 1000, 0)");
+  for (let index = 0; index < 10; index++) {
+    insert.run("a1", unreliable.model, index === 0 ? 200 : 503, NOW - 1000 + index);
+    insert.run("a1", healthy.model, 200, NOW - 1000 + index);
+  }
+  db.close();
+  const observations = agentObservations.readRoutingObservations(dbPath, 24 * 60 * 60_000, NOW);
+  assert.equal(observations.available, true);
+  assert.equal(observations.rows.find((row) => row.model === unreliable.model)?.availabilityErrors, 9);
+  const selected = smartRoute.selectSmartRouteCandidates({
+    endpoint: "/v1/chat/completions", body: request,
+    catalog: [unreliable, healthy], recentSuccesses: [unreliable, healthy],
+    observations: observations.rows, observationAccountIds: () => new Set(["a1"]),
+    isUnreliable: () => false, reliability: () => 0.8, tier: "strong", now: NOW,
+  });
+  assert.equal(selected[0]?.model, healthy.model);
+});
+
+test("ineligible-account failures do not influence passive model reliability", () => {
+  const premium = candidate("agent2api", "claude-fable-5.2");
+  const healthy = candidate("agent2api", "gpt-6.2-astra");
+  const blockedFailure = {
+    ...observation(premium.model, 10), accountId: "blocked", requests: 10, successes: 1, errors: 9, availabilityErrors: 9,
+    firstResponseSamples: 0, speedSamples: 0, avgFirstResponseMs: null, tokensPerSecond: null,
+  };
+  const proven = {
+    ...observation(healthy.model, 100), accountId: "a1", requests: 10, successes: 10, errors: 0,
+    firstResponseSamples: 0, speedSamples: 0, avgFirstResponseMs: null, tokensPerSecond: null,
+  };
+  const selected = smartRoute.selectSmartRouteCandidates({
+    endpoint: "/v1/chat/completions", body: request,
+    catalog: [premium, healthy], recentSuccesses: [premium, healthy],
+    observations: [blockedFailure, proven], observationAccountIds: () => new Set(["a1"]),
+    isUnreliable: () => false, reliability: () => 0.8, tier: "strong", now: NOW,
+  });
+  assert.equal(selected[0]?.model, premium.model);
 });
 
 test("active load changes the same-scale model score", () => {
@@ -87,6 +132,7 @@ test("active load changes the same-scale model score", () => {
     catalog: [agent2api, magpie], recentSuccesses: [agent2api, magpie],
     observations: [observation("gpt-6.2-sol", 100)],
     magpieObservations: [observation("gpt-6.2-sol", 100)],
+    observationAccountIds: () => new Set(["a1"]),
     activeLoad: (entry) => entry.engine === "agent2api" ? 5 : 0,
     now: NOW,
   });
@@ -104,7 +150,7 @@ test("expiry and three-day coverage remain stronger than dynamic reward", () => 
   const selected = smartRoute.selectSmartRouteCandidates({
     endpoint: "/v1/chat/completions", body: request,
     catalog: [recent, staleNew, staleOld], recentSuccesses: [recent], lastRoutedAt,
-    observations: [observation(recent.model, 1_000)], now: NOW,
+    observations: [observation(recent.model, 1_000)], observationAccountIds: () => new Set(["a1"]), now: NOW,
   });
   assert.deepEqual(selected.map((entry) => entry.model), [staleOld.model, staleNew.model, recent.model]);
 });
