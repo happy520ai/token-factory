@@ -391,6 +391,21 @@ for (const endpoint of [CHAT, RESPONSES]) {
       token_id: h.client.record.id, engine: "agent2api", model: SLOW_MODEL, status: 200, stream: 0,
     }]);
   });
+
+  test(`Smart-route ${endpoint}: HTTP 402 skips slow account rotation and loads an alternate model`, { timeout: 20_000 }, async (t) => {
+    const h = await harness(t);
+    await h.seed([ALTERNATIVE, SLOW_MODEL]);
+    h.script("agent2api", ALTERNATIVE, { status: 402, body: { error: { message: "insufficient credits" } } });
+    h.script("magpie", `fixture/${ALTERNATIVE}`, { status: 402, body: { error: { message: "insufficient credits" } } });
+    const response = await h.post(endpoint, requestBody(endpoint));
+    assert.equal(response.status, 200);
+    assertSmartRouteHeaders(response, `agent2api/${SLOW_MODEL}`, true);
+    assert.equal(response.headers.get("x-platform-fallback-reason"), "recent-success");
+    assert.deepEqual(h.calls.map(({ engine, body }) => `${engine}/${body.model}`), [
+      `agent2api/${ALTERNATIVE}`, `magpie/fixture/${ALTERNATIVE}`, `agent2api/${SLOW_MODEL}`,
+    ]);
+    await response.text();
+  });
 }
 
 test("Smart-route chat JSON: penalized selection is bypassed before dispatch", { timeout: 20_000 }, async (t) => {

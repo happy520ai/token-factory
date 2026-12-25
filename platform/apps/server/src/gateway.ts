@@ -2645,10 +2645,12 @@ async function forwardGatewayRequest(
       }
 
       // A single starved key answers 403 while the rest of the pool works, so
-      // the conversation moves to the next account instead of dying here. The
-      // payload is untouched — nothing about it caused the refusal.
+      // the conversation moves to the next account instead of dying here. A
+      // smart-route HTTP 402 is a whole-candidate quota signal: skip the three
+      // account-rotation slots and load a proven alternate model immediately;
+      // explicit pool names keep the old per-account rotation contract.
       if (!balanceLimited && response.status >= 400) balanceLimited = await isBalanceRefusal(response);
-      if (balanceLimited && rotationKey && rotationsLeft > 0 && canRetry()) {
+      if (balanceLimited && !(smartRoute && response.status === 402) && rotationKey && rotationsLeft > 0 && canRetry()) {
         rotationsLeft -= 1;
         bumpRotation(rotationKey);
         attempts.push(`${candidate.engine}/${candidate.model}: account out of balance on ${suffix}`);
